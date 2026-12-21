@@ -235,10 +235,10 @@ private struct InstantTooltipModifier: ViewModifier {
     }
 
     private var bubbleBackground: Color {
-        if let tint { return tint }
+        if let tint { return tint.opacity(0.95) }
         return colorScheme == .dark
-            ? Color(white: 0.18).opacity(0.95)
-            : Color(white: 0.14).opacity(0.90)
+            ? Color(white: 0.20).opacity(0.96)
+            : Color(white: 0.14).opacity(0.94)
     }
 
     private var bubbleForeground: Color {

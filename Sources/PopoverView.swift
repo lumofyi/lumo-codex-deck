@@ -101,14 +101,20 @@ struct PopoverView: View {
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+                .zIndex(50)
             if model.showsStatusBanner {
                 statusBanner
+                    .zIndex(30)
             }
             accountsSection
+                .zIndex(10)
             tiboCard
+                .zIndex(40)
             footer
+                .zIndex(50)
             if model.showsBottomUpdateCard, let version = model.readyUpdateVersion {
                 bottomUpdateCard(version: version)
+                    .zIndex(20)
             }
         }
         .padding(14)
