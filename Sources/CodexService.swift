@@ -440,33 +440,63 @@ final class CodexService {
     }
 
     /// 打开系统终端并直接启动 `codext`（优先，支持无重启热切号）或 `codex`。
+    /// 使用临时 `.command` 可执行脚本而非 `NSAppleScript`，彻底避免 macOS Automation 权限拦截导致未自动执行命令。
     @discardableResult
     static func openTerminalWithCLI(preferCodext: Bool = true) -> Bool {
         let info = detectCodexCLI()
-        let command: String
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let targetPath: String?
         if preferCodext, let path = info.codextPath {
-            command = shellEscape(path)
+            targetPath = path
         } else if let path = info.codexPath {
-            command = shellEscape(path)
-        } else if let path = info.codextPath {
-            command = shellEscape(path)
+            targetPath = path
         } else {
-            command = "echo '未检测到 codex / codext，可运行: npm i -g @openai/codex 或 npm i -g @loongphy/codext'"
+            targetPath = info.codextPath
         }
 
-        let escapedForAppleScript = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let scriptSource = """
-        tell application "Terminal"
-            activate
-            do script "\(escapedForAppleScript)"
-        end tell
-        """
-        guard let script = NSAppleScript(source: scriptSource) else { return false }
-        var errorDict: NSDictionary?
-        script.executeAndReturnError(&errorDict)
-        return errorDict == nil
+        let scriptBody: String
+        if let path = targetPath {
+            let escapedPath = shellEscape(path)
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            scriptBody = """
+            #!/bin/zsh -l
+            cd \(shellEscape(home))
+            clear
+            echo "正在启动 \(name)…"
+            exec \(escapedPath)
+            """
+        } else {
+            scriptBody = """
+            #!/bin/zsh -l
+            cd \(shellEscape(home))
+            echo "未检测到 codex 或 codext，可运行以下命令安装："
+            echo "  npm install -g @loongphy/codext   # 推荐：支持免重启热切号"
+            echo "  npm install -g @openai/codex      # 官方原版 Codex CLI"
+            exec /bin/zsh -l
+            """
+        }
+
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("LumoCodexDeck-CLI", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            let scriptURL = dir.appendingPathComponent("launch-codex-cli.command")
+            try Data(scriptBody.utf8).write(to: scriptURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+            let terminalURL = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            if fm.fileExists(atPath: terminalURL.path) {
+                NSWorkspace.shared.open([scriptURL], withApplicationAt: terminalURL, configuration: config, completionHandler: nil)
+            } else {
+                NSWorkspace.shared.open(scriptURL)
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// 实验性：通过 `codex-auth app` 注入托管 `codext` CLI 启动桌面端，实现切换免重启。
