@@ -13,6 +13,15 @@
   [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
   [![macOS](https://img.shields.io/badge/macOS-Liquid%20Glass-black?style=flat-square)](#macos)
   [![Windows](https://img.shields.io/badge/Windows-Fluent%202%20%2F%20Mica-0078D4?style=flat-square)](#windows)
+
+  ### 立即下载（开箱即用 · 零依赖）
+
+  | 平台 | 一键下载 | 格式说明 |
+  | --- | --- | --- |
+  | **macOS（Apple Silicon）** | [下载 macOS 安装包（.dmg）](https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/Lumo-CodexDeck-macOS-arm64.dmg) | 拖入「应用程序」即可使用，已内置 `codex-auth` |
+  | **Windows（x64）** | [下载 Windows 安装包（.exe）](https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/Lumo-CodexDeck-win-x64-Setup.exe) | 标准安装向导，已内置 `codex-auth.exe` |
+
+  [查看所有版本与更新日志 →](https://github.com/lumofyi/lumo-codex-deck/releases)
 </div>
 
 ---

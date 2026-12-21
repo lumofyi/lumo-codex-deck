@@ -1,5 +1,11 @@
 # 更新日志
 
+## v1.5.0 (2026-12-21)
+
+### 新增
+- **提供标准 `.dmg` 与 `.exe` 安装包**：GitHub Releases 同时发布 `Lumo-CodexDeck-macOS-arm64.dmg`（拖拽安装）与 `Lumo-CodexDeck-win-x64-Setup.exe`（Inno Setup 标准安装向导），并在 `README.md` 顶部提供永久有效的最新版一键下载直链。
+- 同步保留 `.zip` 产物供内置全自动更新器使用。
+
 ## v1.4.2 (2026-12-21)
 
 ### 新增

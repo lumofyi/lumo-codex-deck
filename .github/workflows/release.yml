@@ -38,12 +38,18 @@ jobs:
             -o "build/Lumo CodexDeck.app/Contents/MacOS/CodexSwitch"
           xattr -cr "build/Lumo CodexDeck.app"
           codesign --force --deep --sign - "build/Lumo CodexDeck.app"
-      - name: Package zip
+      - name: Package zip and dmg
         id: pack
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           ASSET="Lumo-CodexDeck-${VERSION}-macOS-arm64.zip"
           ditto -c -k --keepParent "build/Lumo CodexDeck.app" "build/${ASSET}"
+          # 生成标准可拖拽安装的 macOS DMG（固定文件名，README 下载直链永不失效）
+          DMG_STAGE=$(mktemp -d)
+          cp -R "build/Lumo CodexDeck.app" "${DMG_STAGE}/"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+          hdiutil create -volname "Lumo CodexDeck" -srcfolder "${DMG_STAGE}" -ov -format UDZO "build/Lumo-CodexDeck-macOS-arm64.dmg"
+          rm -rf "${DMG_STAGE}"
           echo "asset_name=${ASSET}" >> "$GITHUB_OUTPUT"
       - name: Compute SHA-256
         id: hash
@@ -53,7 +59,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-release
-          path: build/${{ steps.pack.outputs.asset_name }}
+          path: |
+            build/${{ steps.pack.outputs.asset_name }}
+            build/Lumo-CodexDeck-macOS-arm64.dmg
 
   build-windows:
     runs-on: windows-latest
@@ -77,13 +85,17 @@ jobs:
           npm --prefix $tmp.FullName install --no-save "@loongphy/codex-auth-win32-x64@0.4.1"
           Copy-Item (Join-Path $tmp.FullName "node_modules\@loongphy\codex-auth-win32-x64\bin\codex-auth.exe") "windows\publish\codex-auth.exe" -Force
           Copy-Item (Join-Path $tmp.FullName "node_modules\@loongphy\codex-auth-win32-x64\LICENSE") "windows\publish\codex-auth-LICENSE" -Force
-      - name: Package zip
+      - name: Package zip and Setup.exe
         id: pack
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $asset = "Lumo-CodexDeck-$version-win-x64.zip"
           Compress-Archive -Path windows/publish/* -DestinationPath "windows/$asset"
+          # 生成标准 Windows Setup.exe 安装器（固定文件名，README 下载直链永不失效）
+          choco install innosetup -y --no-progress | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DMyAppVersion=$version" "windows\installer.iss"
           "asset_name=$asset" >> $env:GITHUB_OUTPUT
       - name: Compute SHA-256
         id: hash
@@ -94,7 +106,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: windows/${{ steps.pack.outputs.asset_name }}
+          path: |
+            windows/${{ steps.pack.outputs.asset_name }}
+            windows/Lumo-CodexDeck-win-x64-Setup.exe
 
   publish-release:
     needs: [ build-macos, build-windows ]
