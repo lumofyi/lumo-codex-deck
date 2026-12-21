@@ -173,6 +173,27 @@ struct PopoverView: View {
                 model.accounts.first(where: { $0.switchKey == key })?.displayName
             } ?? "新账号"
             banner("正在切换到 \(target)…", icon: "arrow.left.arrow.right", tint: .orange)
+        } else if let ready = model.readyUpdateVersion {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("新版本 v\(ready) 已就绪")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("立即更新") {
+                    model.installReadyUpdateIfAvailable()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                .tint(brandBlue)
+            }
+            .foregroundStyle(brandBlue)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(brandBlue.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(brandBlue.opacity(0.22), lineWidth: 0.6))
         } else if let error = model.refreshError {
             banner("刷新失败：\(error)", icon: "exclamationmark.triangle.fill", tint: .red)
         } else if let invalid = model.accounts.first(where: { $0.needsRelogin }) {
@@ -579,9 +600,11 @@ struct PopoverView: View {
                 )
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.availableUpdateVersion != nil ? "发现新版本 v\(model.availableUpdateVersion!)" : "软件更新")
+                Text(model.readyUpdateVersion != nil
+                     ? "v\(model.readyUpdateVersion!) 已下载就绪"
+                     : (model.availableUpdateVersion != nil ? "发现新版本 v\(model.availableUpdateVersion!)" : "软件更新"))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(model.availableUpdateVersion != nil ? brandBlue : .primary)
+                    .foregroundStyle((model.readyUpdateVersion != nil || model.availableUpdateVersion != nil) ? brandBlue : .primary)
                 Text(model.updateStatusText ?? "当前版本 v\(UpdateService.currentVersion)")
                     .font(.system(size: 10, weight: .regular))
                     .foregroundStyle(.secondary)
@@ -590,17 +613,24 @@ struct PopoverView: View {
 
             Spacer(minLength: 6)
 
-            if model.isCheckingUpdate || model.isInstallingUpdate {
+            if model.isCheckingUpdate || model.isDownloadingUpdate || model.isInstallingUpdate {
                 HStack(spacing: 5) {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.75)
-                    Text(model.isInstallingUpdate ? "更新中" : "检查中")
+                    Text(model.isInstallingUpdate ? "更新中" : (model.isDownloadingUpdate ? "下载中" : "检查中"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 26)
+            } else if model.readyUpdateVersion != nil {
+                Button("重启更新") {
+                    model.installReadyUpdateIfAvailable()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(brandBlue)
             } else if model.availableUpdateVersion != nil {
                 Button("立即更新") {
                     model.checkForUpdates(userInitiated: true)

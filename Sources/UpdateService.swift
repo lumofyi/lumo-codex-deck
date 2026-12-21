@@ -64,9 +64,25 @@ struct SemVer: Comparable {
     }
 }
 
+struct PendingUpdateInfo: Codable {
+    let version: String
+    let zipPath: String
+    let sha256: String
+    let downloadedAt: TimeInterval
+}
+
 final class UpdateService {
     static let feedURLDefaultsKey = "updateFeedURL"
     static let defaultInfoPlistKey = "CodexDeckUpdateFeedURL"
+
+    static var pendingDirURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/LumoCodexDeck/PendingUpdate", isDirectory: true)
+    }
+
+    static var pendingMetaURL: URL {
+        pendingDirURL.appendingPathComponent("pending.json")
+    }
 
     static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
@@ -130,9 +146,17 @@ final class UpdateService {
             : .upToDate(current: currentVersion)
     }
 
-    static func downloadAndInstall(asset: UpdateManifest.PlatformAsset) throws {
+    /// 后台静默下载更新包并严格校验 SHA-256，完成后保存 pending.json 供立即重启更新或下次启动自动应用。
+    static func stageUpdate(version: String, asset: UpdateManifest.PlatformAsset) throws -> PendingUpdateInfo {
         guard let url = URL(string: asset.url), isAllowedUpdateURL(url) else {
             throw UpdateServiceError.invalidFeedURL
+        }
+
+        // 若本地已缓存同一版本且校验通过，直接复用，避免重复下载。
+        if let existing = loadPendingUpdate(),
+           existing.version == version,
+           FileManager.default.fileExists(atPath: existing.zipPath) {
+            return existing
         }
 
         let archiveData = try fetchData(from: url, timeout: 120)
@@ -143,12 +167,66 @@ final class UpdateService {
         }
 
         let fm = FileManager.default
-        let stagingDir = fm.temporaryDirectory.appendingPathComponent("codexdeck-update-\(UUID().uuidString)")
-        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        try? fm.removeItem(at: pendingDirURL)
+        try fm.createDirectory(at: pendingDirURL, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
 
-        let zipURL = stagingDir.appendingPathComponent("update.zip")
+        let zipURL = pendingDirURL.appendingPathComponent("update-\(version).zip")
         try archiveData.write(to: zipURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: zipURL.path)
 
+        let info = PendingUpdateInfo(
+            version: version,
+            zipPath: zipURL.path,
+            sha256: actualSHA,
+            downloadedAt: Date().timeIntervalSince1970
+        )
+        let metaData = try JSONEncoder().encode(info)
+        try metaData.write(to: pendingMetaURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pendingMetaURL.path)
+        return info
+    }
+
+    static func loadPendingUpdate() -> PendingUpdateInfo? {
+        let fm = FileManager.default
+        guard let data = try? Data(contentsOf: pendingMetaURL),
+              let info = try? JSONDecoder().decode(PendingUpdateInfo.self, from: data) else {
+            return nil
+        }
+        guard let current = SemVer(currentVersion),
+              let pending = SemVer(info.version),
+              pending > current else {
+            clearPendingUpdate()
+            return nil
+        }
+        guard fm.fileExists(atPath: info.zipPath),
+              let zipData = try? Data(contentsOf: URL(fileURLWithPath: info.zipPath)),
+              sha256Hex(zipData) == info.sha256.lowercased() else {
+            clearPendingUpdate()
+            return nil
+        }
+        return info
+    }
+
+    static func clearPendingUpdate() {
+        try? FileManager.default.removeItem(at: pendingDirURL)
+    }
+
+    /// 应用已经预下载并校验通过的更新包：在当前进程退出后原子替换旧 .app 并自动重启。
+    static func applyPendingUpdate(_ info: PendingUpdateInfo, terminateApp: Bool = true) throws {
+        let fm = FileManager.default
+        let currentAppURL = Bundle.main.bundleURL
+        guard currentAppURL.pathExtension == "app" else {
+            throw UpdateServiceError.installFailed("当前未以 .app 包方式运行")
+        }
+        let zipURL = URL(fileURLWithPath: info.zipPath)
+        guard fm.fileExists(atPath: zipURL.path) else {
+            clearPendingUpdate()
+            throw UpdateServiceError.installFailed("预下载更新包已丢失")
+        }
+
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("codexdeck-apply-\(UUID().uuidString)")
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
         let extractDir = stagingDir.appendingPathComponent("extracted")
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
@@ -168,13 +246,9 @@ final class UpdateService {
             throw UpdateServiceError.installFailed("更新包中未找到 .app 应用")
         }
 
-        let currentAppURL = Bundle.main.bundleURL
-        guard currentAppURL.pathExtension == "app" else {
-            try? fm.removeItem(at: stagingDir)
-            throw UpdateServiceError.installFailed("当前未以 .app 包方式运行")
-        }
+        // 先清除 pending 缓存，防止重启后循环触发更新。
+        clearPendingUpdate()
 
-        // 在当前进程退出后原子替换旧 .app 并重新拉起。
         let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
         let pid = ProcessInfo.processInfo.processIdentifier
         let script = """
@@ -194,9 +268,32 @@ final class UpdateService {
         runner.arguments = [scriptURL.path]
         try runner.run()
 
-        DispatchQueue.main.async {
-            NSApp.terminate(nil)
+        if terminateApp {
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
         }
+    }
+
+    /// 供 App 启动极早期调用：若上次已静默下载好新版本，直接自动完成更新并重启。
+    static func applyPendingUpdateOnLaunchIfNeeded() -> Bool {
+        guard let info = loadPendingUpdate() else { return false }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return false }
+        do {
+            try applyPendingUpdate(info, terminateApp: true)
+            return true
+        } catch {
+            clearPendingUpdate()
+            return false
+        }
+    }
+
+    static func downloadAndInstall(asset: UpdateManifest.PlatformAsset) throws {
+        guard let url = URL(string: asset.url), isAllowedUpdateURL(url) else {
+            throw UpdateServiceError.invalidFeedURL
+        }
+        let info = try stageUpdate(version: "999.0.0", asset: asset)
+        try applyPendingUpdate(info, terminateApp: true)
     }
 
     static func sha256Hex(_ data: Data) -> String {

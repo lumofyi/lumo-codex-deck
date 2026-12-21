@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
 
+        // 若上次运行已静默下载并校验好新版本，启动时直接自动完成更新并重启。
+        if UpdateService.applyPendingUpdateOnLaunchIfNeeded() {
+            return
+        }
+
         model = AppModel()
         setupStatusItem()
         setupPopover()

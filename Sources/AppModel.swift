@@ -162,8 +162,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoCheckUpdates: Bool
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
     @Published private(set) var isCheckingUpdate = false
+    @Published private(set) var isDownloadingUpdate = false
     @Published private(set) var isInstallingUpdate = false
     @Published private(set) var availableUpdateVersion: String?
+    @Published private(set) var readyUpdateVersion: String?
     @Published private(set) var updateStatusText: String?
     @Published private(set) var now = Date()
     @Published var isChatGPTRunning = false
@@ -199,7 +201,9 @@ final class AppModel: ObservableObject {
     private var notificationAuthorized = false
     private var notifiedTiboKeys: [String] = []
     private var lastTiboFetch: Date?
+    private var lastUpdateCheck: Date?
     private let resetStore = ResetStore()
+    private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -240,6 +244,7 @@ final class AppModel: ObservableObject {
 
     var showsStatusBanner: Bool {
         if isSwitching { return true }
+        if readyUpdateVersion != nil { return true }
         if refreshError != nil { return true }
         if accounts.contains(where: { $0.needsRelogin }) { return true }
         if lastMessage != nil { return true }
@@ -303,6 +308,10 @@ final class AppModel: ObservableObject {
         refreshRuntimeState()
         if Date().timeIntervalSince(lastTiboFetch ?? .distantPast) > 150 {
             refreshTibo(userInitiated: false)
+        }
+        // 每 6 小时后台静默检查并预下载一次更新。
+        if autoCheckUpdates, Date().timeIntervalSince(lastUpdateCheck ?? .distantPast) > 6 * 3600 {
+            checkForUpdates(userInitiated: false)
         }
     }
 
@@ -839,12 +848,20 @@ final class AppModel: ObservableObject {
     }
 
     func checkForUpdates(userInitiated: Bool) {
-        guard !isCheckingUpdate, !isInstallingUpdate else { return }
-        if userInitiated, let asset = pendingUpdateAsset, let version = availableUpdateVersion {
-            installPendingUpdate(version: version, asset: asset)
+        guard !isCheckingUpdate, !isDownloadingUpdate, !isInstallingUpdate else { return }
+
+        // 若新版本已经静默下载校验完毕，用户点击即刻重启安装。
+        if userInitiated, let info = pendingUpdateInfo {
+            applyReadyUpdate(info)
             return
         }
+        if userInitiated, let asset = pendingUpdateAsset, let version = availableUpdateVersion {
+            downloadUpdate(version: version, asset: asset, applyImmediately: true)
+            return
+        }
+
         isCheckingUpdate = true
+        lastUpdateCheck = Date()
         if userInitiated {
             updateStatusText = "正在检查更新…"
         }
@@ -862,14 +879,15 @@ final class AppModel: ObservableObject {
                         self.updateStatusText = userInitiated ? "暂未配置更新源" : nil
                     case .upToDate(let current):
                         self.availableUpdateVersion = nil
+                        self.readyUpdateVersion = nil
                         self.pendingUpdateAsset = nil
+                        self.pendingUpdateInfo = nil
                         self.updateStatusText = userInitiated ? "已是最新版 v\(current)" : nil
                     case .available(_, let manifest, let asset):
                         self.availableUpdateVersion = manifest.version
                         self.pendingUpdateAsset = asset
-                        self.updateStatusText = "发现新版本 v\(manifest.version)"
-                        self.lastMessage = "发现新版本 v\(manifest.version)，可在设置中一键更新"
-                        self.lastMessageIsError = false
+                        // 发现新版本后自动在后台静默下载并校验，准备好随时点击更新或下次启动自动更新。
+                        self.downloadUpdate(version: manifest.version, asset: asset, applyImmediately: false)
                     }
                 case .failure(let error):
                     self.updateStatusText = userInitiated ? "检查失败" : nil
@@ -881,18 +899,48 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func installPendingUpdate(version: String, asset: UpdateManifest.PlatformAsset) {
-        guard !isInstallingUpdate else { return }
-        isInstallingUpdate = true
-        updateStatusText = "正在下载 v\(version)…"
-        lastMessage = "正在下载并校验更新 v\(version)…"
-        lastMessageIsError = false
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try UpdateService.downloadAndInstall(asset: asset) }
+    private func downloadUpdate(version: String, asset: UpdateManifest.PlatformAsset, applyImmediately: Bool) {
+        guard !isDownloadingUpdate else { return }
+        isDownloadingUpdate = true
+        updateStatusText = "正在自动下载 v\(version)…"
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = Result { try UpdateService.stageUpdate(version: version, asset: asset) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.isInstallingUpdate = false
+                self.isDownloadingUpdate = false
+                switch result {
+                case .success(let info):
+                    self.pendingUpdateInfo = info
+                    self.readyUpdateVersion = info.version
+                    self.updateStatusText = "v\(info.version) 已下载就绪，重启即更新"
+                    if applyImmediately {
+                        self.applyReadyUpdate(info)
+                    }
+                case .failure(let error):
+                    self.updateStatusText = "下载失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                    if applyImmediately {
+                        self.showAlert(title: "下载更新失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    func installReadyUpdateIfAvailable() {
+        guard let info = pendingUpdateInfo else { return }
+        applyReadyUpdate(info)
+    }
+
+    private func applyReadyUpdate(_ info: PendingUpdateInfo) {
+        guard !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        updateStatusText = "正在应用 v\(info.version) 并重启…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try UpdateService.applyPendingUpdate(info, terminateApp: true) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
                 if case .failure(let error) = result {
+                    self.isInstallingUpdate = false
                     self.updateStatusText = "更新失败"
                     self.lastMessage = "更新失败：\(AppFormat.shortMessage(error.localizedDescription))"
                     self.lastMessageIsError = true
