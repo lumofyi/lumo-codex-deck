@@ -33,6 +33,6 @@
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>CodexDeckUpdateFeedURL</key>
-    <string>https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/latest/download/latest.json</string>
+    <string>https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/latest.json</string>
 </dict>
 </plist>

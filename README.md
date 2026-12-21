@@ -81,7 +81,7 @@ dotnet build -c Release
 默认更新源：
 
 ```text
-https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/latest/download/latest.json
+https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/latest.json
 ```
 
 清单格式（`latest.json`）：
@@ -93,11 +93,11 @@ https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/latest/download/lates
   "publishedAt": "2026-12-21T00:00:00Z",
   "platforms": {
     "darwin-arm64": {
-      "url": "https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-macOS-arm64.zip",
+      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-macOS-arm64.zip",
       "sha256": "<sha256>"
     },
     "win-x64": {
-      "url": "https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-win-x64.zip",
+      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-win-x64.zip",
       "sha256": "<sha256>"
     }
   }
@@ -119,7 +119,7 @@ https://github.com/zxj199618-lgtm/lumo-codex-deck/releases/latest/download/lates
 ## 支持与交流
 
 - **官方网站 / AI 工具导航**：[https://lumofyi.com](https://lumofyi.com)（简光导航 · Lumo）
-- **反馈问题与建议**：[GitHub Issues](https://github.com/zxj199618-lgtm/lumo-codex-deck/issues)
+- **反馈问题与建议**：[GitHub Issues](https://github.com/lumofyi/lumo-codex-deck/issues)
 - **开源协议**：[MIT License](./LICENSE)
 
 如果这个工具对你有帮助，欢迎点一个 ⭐ Star，并把 **[简光导航（lumofyi.com）](https://lumofyi.com)** 加入书签！
