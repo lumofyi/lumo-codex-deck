@@ -836,7 +836,50 @@ final class AppModel: ObservableObject {
 
     func openCodexCLI() {
         refreshRuntimeState()
+        guard cliInfo.isInstalled else {
+            showMissingCLIAlert()
+            return
+        }
         _ = CodexService.openTerminalWithCLI(preferCodext: true)
+    }
+
+    private func showMissingCLIAlert() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let installCmd = "npm install -g @loongphy/codext"
+            let alert = NSAlert()
+            alert.messageText = "未检测到 Codex CLI"
+            alert.informativeText = """
+            当前未在本机找到 codex 或 codext。
+            推荐安装支持免重启热切号的 codext：
+            \(installCmd)
+
+            （如需官方原版：npm install -g @openai/codex）
+            """
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "在终端中打开安装指引")
+            alert.addButton(withTitle: "复制安装命令")
+            alert.addButton(withTitle: "取消")
+
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+                if response == .alertFirstButtonReturn {
+                    _ = CodexService.openTerminalWithCLI(preferCodext: true)
+                } else if response == .alertSecondButtonReturn {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(installCmd, forType: .string)
+                    self.lastMessage = "已复制安装命令：\(installCmd)"
+                    self.lastMessageIsError = false
+                }
+            }
+
+            if let window = NSApp.keyWindow {
+                alert.beginSheetModal(for: window, completionHandler: handleResponse)
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                handleResponse(alert.runModal())
+            }
+        }
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
