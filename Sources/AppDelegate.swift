@@ -1,0 +1,175 @@
+import AppKit
+import SwiftUI
+import Combine
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private var statusItem: NSStatusItem!
+    private var model: AppModel!
+    private var popover: NSPopover!
+    private var cancellables = Set<AnyCancellable>()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.zengdada.codexswitch"
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+        if !others.isEmpty {
+            NSApp.terminate(nil)
+            return
+        }
+
+        model = AppModel()
+        setupStatusItem()
+        setupPopover()
+        observeModel()
+        updateStatusTitle()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // MARK: - Status item
+
+    private func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        guard let button = statusItem.button else { return }
+
+        if let image = NSImage(named: "MenuBarIcon") {
+            image.isTemplate = true
+            image.size = NSSize(width: 17, height: 17)
+            button.image = image
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+        } else if let image = NSImage(systemSymbolName: "arrow.left.arrow.right.circle", accessibilityDescription: "Codex 账号切换") {
+            image.isTemplate = true
+            button.image = image
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
+        }
+        button.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        button.target = self
+        button.action = #selector(statusItemClicked(_:))
+        button.toolTip = "Codex 账号切换"
+    }
+
+    private func setupPopover() {
+        let hosting = NSHostingController(rootView: PopoverView(model: model))
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
+
+        let pop = NSPopover()
+        pop.contentViewController = hosting
+        pop.contentSize = NSSize(width: 368, height: model.desiredPanelHeight)
+        pop.behavior = .transient
+        pop.animates = true
+        pop.delegate = self
+        popover = pop
+    }
+
+    private func observeModel() {
+        model.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusTitle()
+                self?.syncPopoverSize()
+            }
+            .store(in: &cancellables)
+    }
+
+    private func syncPopoverSize() {
+        guard let popover, let model else { return }
+        let size = NSSize(width: 368, height: model.desiredPanelHeight)
+        if popover.contentSize != size {
+            popover.contentSize = size
+        }
+    }
+
+    private func updatePopoverHeightForLogin() {
+        syncPopoverSize()
+    }
+
+    @objc private func statusItemClicked(_ sender: Any?) {
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        guard let button = statusItem.button else { return }
+        model.popoverWillShow()
+        updatePopoverHeightForLogin()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        DispatchQueue.main.async { [weak self] in
+            self?.popover.contentViewController?.view.window?.makeKey()
+        }
+    }
+
+    // MARK: - Status bar appearance
+
+    private func updateStatusTitle() {
+        guard let button = statusItem?.button, let model else { return }
+        let baseFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+
+        // NOTE: keep the status title as ONE run with ONE color and ONE font.
+        // The system status bar renders multi-run differently-colored attributed
+        // titles with per-run layout when the item is highlighted (the colored
+        // percent ended up larger and raised). A single uniform run stays centered.
+        var text = ""
+        var color: NSColor = .labelColor
+
+        if let transient = model.transientTitle {
+            text = transient
+            color = (transient.contains("已切到") || transient.contains("已绑定") || transient.contains("已重登"))
+                ? .systemGreen : .systemOrange
+        } else if model.isSwitching {
+            text = "切换中…"
+            color = .systemOrange
+        } else if let kind = model.loginKind {
+            text = kind.isAdd ? "绑定账号…" : "重新登录…"
+            color = .systemBlue
+        } else if let active = model.activeAccount {
+            text = active.displayName
+            if active.needsRelogin {
+                text += " · 需重新登录"
+                color = .systemRed
+            } else if let remaining = active.headlineRemaining {
+                text += "  \(remaining)%"
+                if remaining <= 10 {
+                    color = .systemRed
+                } else if remaining <= 25 {
+                    color = .systemOrange
+                } else {
+                    color = .labelColor
+                }
+            }
+        } else {
+            text = model.accounts.isEmpty ? "Codex" : "Codex ?"
+            color = .secondaryLabelColor
+        }
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: color,
+            .baselineOffset: 0
+        ]
+        button.attributedTitle = NSAttributedString(string: text, attributes: attributes)
+
+        if let active = model.activeAccount {
+            var tip = "\(active.displayName) · \(active.email)"
+            if let remaining = active.fiveHourRemaining {
+                tip += "\n5 小时剩余 \(remaining)%"
+                if let reset = AppFormat.resetText(active.fiveHourResetsAt) { tip += "（\(reset)）" }
+            }
+            if let remaining = active.weeklyRemaining {
+                tip += "\n周额度剩余 \(remaining)%"
+                if let reset = AppFormat.resetText(active.weeklyResetsAt) { tip += "（\(reset)）" }
+            }
+            if active.needsRelogin {
+                tip += "\n⚠️ \(active.authIssue ?? "登录已失效")，请打开面板点按卡片重新登录"
+            }
+            tip += "\n点击打开账号切换面板"
+            button.toolTip = tip
+        } else {
+            button.toolTip = "Codex 账号切换"
+        }
+    }
+}

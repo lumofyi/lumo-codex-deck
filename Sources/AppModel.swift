@@ -1,0 +1,953 @@
+import Foundation
+import AppKit
+import Combine
+import UserNotifications
+
+enum AppFormat {
+    private static let lock = NSLock()
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+
+    static func time(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return timeFormatter.string(from: date)
+    }
+
+    static func shortResetDate(_ timestamp: TimeInterval) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return shortDateFormatter.string(from: Date(timeIntervalSince1970: timestamp))
+    }
+
+    private static let longDateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 HH:mm"
+        return f
+    }()
+
+    static func longDateTime(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return longDateTimeFormatter.string(from: date)
+    }
+
+    static func relativeAge(from date: Date, now: Date) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+        if seconds < 86400 { return "\(Int(seconds / 3600)) 小时前" }
+        return "\(Int(seconds / 86400)) 天前"
+    }
+
+    static func countdown(until timestamp: TimeInterval, now: Date = Date()) -> String {
+        let seconds = Int(timestamp - now.timeIntervalSince1970)
+        if seconds <= 0 { return "即将重置" }
+        let days = seconds / 86400
+        let hours = (seconds % 86400) / 3600
+        let minutes = (seconds % 3600) / 60
+        if days > 0 {
+            return hours > 0 ? "\(days) 天 \(hours) 小时后" : "\(days) 天后"
+        }
+        if hours > 0 {
+            return minutes > 0 ? "\(hours) 小时 \(minutes) 分后" : "\(hours) 小时后"
+        }
+        return "\(max(1, minutes)) 分钟后"
+    }
+
+    static func resetText(_ timestamp: TimeInterval?) -> String? {
+        guard let timestamp, timestamp > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: timestamp)
+        guard date.timeIntervalSinceNow > 0 else { return "待刷新" }
+        let cal = Calendar.current
+        let now = Date()
+        let time = self.time(date)
+        if cal.isDate(date, inSameDayAs: now) {
+            return "\(time) 重置"
+        }
+        let comps = cal.dateComponents([.year, .month, .day], from: date)
+        let nowYear = cal.component(.year, from: now)
+        if comps.year == nowYear {
+            return "\(comps.month ?? 0)月\(comps.day ?? 0)日 \(time) 重置"
+        }
+        return "\(comps.year ?? 0)年\(comps.month ?? 0)月\(comps.day ?? 0)日 \(time) 重置"
+    }
+
+    static func shortMessage(_ text: String) -> String {
+        let firstLine = text.split(separator: "\n").map(String.init).first ?? text
+        return firstLine.count > 90 ? String(firstLine.prefix(90)) + "…" : firstLine
+    }
+}
+
+enum LoginKind: Equatable {
+    case add
+    case relogin(email: String, displayName: String, alias: String?, number: Int)
+
+    var isAdd: Bool {
+        if case .add = self { return true }
+        return false
+    }
+
+    var accentNumber: Int {
+        switch self {
+        case .add: return 0
+        case .relogin(_, _, _, let number): return number
+        }
+    }
+
+    var accentAlias: String? {
+        switch self {
+        case .add: return nil
+        case .relogin(_, _, let alias, _): return alias
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .add: return "绑定新账号"
+        case .relogin(_, let displayName, _, _): return "重新登录 \(displayName)"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .add: return "通过官方设备码登录并保存为本地档案"
+        case .relogin(let email, _, _, _): return email
+        }
+    }
+
+    var badgeText: String {
+        switch self {
+        case .add: return "+"
+        case .relogin(_, _, _, let number): return "\(number)"
+        }
+    }
+}
+
+enum LoginStage: Equatable {
+    case starting
+    case waitingApproval
+    case finishing
+    case failed
+}
+
+final class AppModel: ObservableObject {
+    @Published var accounts: [AccountInfo] = []
+    @Published private(set) var isRefreshing = false
+    @Published private(set) var isSwitching = false
+    @Published private(set) var switchingTarget: String?
+    @Published var lastRefreshDate: Date?
+    @Published var refreshError: String?
+    @Published var lastMessage: String?
+    @Published var lastMessageIsError = false
+    @Published var transientTitle: String?
+    @Published var hoveredAccountKey: String?
+    @Published private(set) var autoRestart: Bool
+    @Published private(set) var loginItemEnabled: Bool
+    @Published private(set) var tiboRemindersEnabled: Bool
+    @Published private(set) var autoCheckUpdates: Bool
+    @Published private(set) var isCheckingUpdate = false
+    @Published private(set) var isInstallingUpdate = false
+    @Published private(set) var availableUpdateVersion: String?
+    @Published private(set) var updateStatusText: String?
+    @Published private(set) var now = Date()
+    @Published var isChatGPTRunning = false
+    @Published var tibo: TiboStatus?
+    @Published var tiboHistory: [TiboResetEvent] = []
+    @Published var tiboError: String?
+    @Published var tiboRefreshing = false
+    @Published var tiboUpdatedAt: Date?
+
+    @Published var loginKind: LoginKind?
+    @Published var loginCode: String?
+    @Published var loginStage: LoginStage = .starting
+    @Published var loginError: String?
+    @Published var loginCopied = false
+    @Published var showingSettings = false
+
+    private let defaults = UserDefaults.standard
+    private let autoRestartKey = "autoRestartChatGPT"
+    private let tiboRemindersKey = "tiboRemindersEnabled"
+    private let autoCheckUpdatesKey = "autoCheckUpdates"
+    private let notifiedTiboKeysKey = "tiboNotifiedKeys"
+    private let tiboLastResetIDKey = "tiboLastResetID"
+    private let agentLabel = "com.zengdada.codexswitch"
+    private var pendingUpdateAsset: UpdateManifest.PlatformAsset?
+    private var refreshTimer: Timer?
+    private var clockTimer: Timer?
+    private var transientWork: DispatchWorkItem?
+    private var loginCopiedWork: DispatchWorkItem?
+    private var loginSession: DeviceLoginSession?
+    private var loginWasChatGPTRunning = false
+    private var loginGeneration = 0
+    private var notificationAuthorized = false
+    private var notifiedTiboKeys: [String] = []
+    private var lastTiboFetch: Date?
+    private let resetStore = ResetStore()
+
+    private var agentPlistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist")
+    }
+
+    var activeAccount: AccountInfo? {
+        accounts.first(where: { $0.active })
+    }
+
+    var desiredPanelHeight: CGFloat {
+        if loginKind != nil { return 446 }
+        if showingSettings { return 348 }
+
+        var h: CGFloat = 28 + 38 // 外边距 + Header
+        if showsStatusBanner { h += 10 + 30 }
+
+        // 账号卡片高度（按真实窗口行数估算，避免多余空白）
+        let visibleAccounts = min(accounts.count, 3)
+        if accounts.isEmpty {
+            h += 10 + 110
+        } else {
+            for account in accounts.prefix(visibleAccounts) {
+                let rowCount = (account.hasFiveHourWindow && account.hasWeeklyWindow) ? 2 : 1
+                var cardH: CGFloat = rowCount == 2 ? 96 : 74
+                if account.needsRelogin { cardH += 16 }
+                h += 10 + cardH
+            }
+        }
+
+        // Tibo 紧凑卡片
+        h += 10 + (tibo == nil ? 86 : 144)
+
+        // 底部操作栏
+        h += 10 + 32
+        return min(680, h)
+    }
+
+    var showsStatusBanner: Bool {
+        if isSwitching { return true }
+        if refreshError != nil { return true }
+        if accounts.contains(where: { $0.needsRelogin }) { return true }
+        if lastMessage != nil { return true }
+        return false
+    }
+
+    init(startAutomatically: Bool = true) {
+        defaults.register(defaults: [autoRestartKey: true, tiboRemindersKey: true, autoCheckUpdatesKey: true])
+        autoRestart = defaults.bool(forKey: autoRestartKey)
+        tiboRemindersEnabled = defaults.bool(forKey: tiboRemindersKey)
+        autoCheckUpdates = defaults.bool(forKey: autoCheckUpdatesKey)
+        let initialPlist = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
+        loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
+        notifiedTiboKeys = defaults.stringArray(forKey: notifiedTiboKeysKey) ?? []
+        if startAutomatically {
+            refreshRuntimeState()
+            loadInitialState()
+            startTimer()
+            refreshTibo(userInitiated: false)
+            prepareNotifications()
+            if autoCheckUpdates {
+                checkForUpdates(userInitiated: false)
+            }
+        }
+    }
+
+    deinit {
+        refreshTimer?.invalidate()
+        clockTimer?.invalidate()
+        transientWork?.cancel()
+        loginCopiedWork?.cancel()
+        loginSession?.cancel()
+    }
+
+    private func startTimer() {
+        if refreshTimer == nil {
+            let timer = Timer(timeInterval: 300, repeats: true) { [weak self] _ in
+                self?.refreshFromAPI(userInitiated: false)
+            }
+            refreshTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        if clockTimer == nil {
+            let timer = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
+                self?.tick()
+            }
+            clockTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    private func tick() {
+        now = Date()
+        refreshRuntimeState()
+        if Date().timeIntervalSince(lastTiboFetch ?? .distantPast) > 150 {
+            refreshTibo(userInitiated: false)
+        }
+    }
+
+    private func refreshRuntimeState() {
+        let running = !CodexService.runningChatGPTApps().isEmpty
+        if running != isChatGPTRunning { isChatGPTRunning = running }
+    }
+
+    // MARK: - Loading
+
+    private func loadInitialState() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let cached = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)
+            DispatchQueue.main.async {
+                if let cached { self.applyAccounts(cached) }
+                self.refreshFromAPI(userInitiated: false)
+            }
+        }
+    }
+
+    private func reloadCached(completion: @escaping () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fetched = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)
+            DispatchQueue.main.async {
+                if let fetched { self.applyAccounts(fetched) }
+                completion()
+            }
+        }
+    }
+
+    func refreshAction() {
+        refreshFromAPI(userInitiated: true)
+    }
+
+    func refreshFromAPI(userInitiated: Bool) {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result { try CodexService.fetchAccounts(refreshAPI: true, timeout: 30) }
+            DispatchQueue.main.async {
+                self.isRefreshing = false
+                if self.isSwitching { return }
+                switch result {
+                case .success(let fresh):
+                    self.lastRefreshDate = Date()
+                    self.applyAccounts(fresh)
+                    self.refreshError = nil
+                case .failure(let error):
+                    self.refreshError = AppFormat.shortMessage(error.localizedDescription)
+                    if userInitiated {
+                        self.showAlert(title: "刷新额度失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    private func applyAccounts(_ fresh: [AccountInfo]) {
+        accounts = fresh
+        resetStore.process(accounts: fresh, now: Date())
+        refreshRuntimeState()
+    }
+
+    func popoverWillShow() {
+        if !isRefreshing, Date().timeIntervalSince(lastRefreshDate ?? .distantPast) > 60 {
+            refreshFromAPI(userInitiated: false)
+        }
+        if tibo == nil || Date().timeIntervalSince(lastTiboFetch ?? .distantPast) > 45 {
+            refreshTibo(userInitiated: false)
+        }
+    }
+
+    // MARK: - Tibo global reset tracker
+
+    func refreshTibo(userInitiated: Bool) {
+        guard !tiboRefreshing else { return }
+        tiboRefreshing = true
+        lastTiboFetch = Date()
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result { try TiboService.fetchAll() }
+            DispatchQueue.main.async {
+                self.tiboRefreshing = false
+                switch result {
+                case .success(let fetched):
+                    let previous = self.tibo
+                    var events = fetched.history
+                    if events.isEmpty, let last = fetched.status.lastResetAt {
+                        events = [TiboResetEvent(id: fetched.status.lastResetID ?? "last-reset",
+                                                 date: last,
+                                                 urlString: fetched.status.lastResetURL,
+                                                 summary: TiboService.cleanQuote(fetched.status.lastResetText))]
+                    }
+                    self.tibo = fetched.status
+                    self.tiboHistory = events
+                    self.tiboUpdatedAt = Date()
+                    self.tiboError = fetched.warning
+                    self.processTiboNotifications(previous: previous, current: fetched.status)
+                case .failure(let error):
+                    self.tiboError = AppFormat.shortMessage(error.localizedDescription)
+                    // 失败时允许稍后更早重试，而不是等待完整的 150 秒周期。
+                    self.lastTiboFetch = Date().addingTimeInterval(-105)
+                    if userInitiated {
+                        self.showAlert(title: "获取 Tibo 重置预告失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    private func prepareNotifications() {
+        guard tiboRemindersEnabled else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { [weak self] settings in
+            guard let self else { return }
+            if settings.authorizationStatus == .notDetermined {
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    DispatchQueue.main.async {
+                        self.notificationAuthorized = granted
+                        if granted {
+                            self.processTiboNotifications(previous: nil, current: self.tibo)
+                        } else if self.tiboRemindersEnabled {
+                            self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Codex 账号切换”"
+                            self.lastMessageIsError = true
+                        }
+                    }
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self.notificationAuthorized = settings.authorizationStatus == .authorized
+                        || settings.authorizationStatus == .provisional
+                    if self.notificationAuthorized {
+                        self.processTiboNotifications(previous: nil, current: self.tibo)
+                    } else if self.tiboRemindersEnabled {
+                        self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Codex 账号切换”"
+                        self.lastMessageIsError = true
+                    }
+                }
+            }
+        }
+    }
+
+    func setTiboReminders(_ enabled: Bool) {
+        tiboRemindersEnabled = enabled
+        defaults.set(enabled, forKey: tiboRemindersKey)
+        if enabled {
+            lastMessage = "已开启 Tibo 重置提醒"
+            lastMessageIsError = false
+            prepareNotifications()
+        } else {
+            lastMessage = "已关闭 Tibo 重置提醒"
+            lastMessageIsError = false
+        }
+    }
+
+    private func processTiboNotifications(previous: TiboStatus?, current: TiboStatus?) {
+        guard tiboRemindersEnabled, notificationAuthorized, let current else { return }
+
+        // A newly confirmed global reset (persisted across launches via tiboLastResetID).
+        let storedResetID = defaults.string(forKey: tiboLastResetIDKey)
+        let previousResetID = (previous?.lastResetID?.isEmpty == false) ? previous?.lastResetID : storedResetID
+        if let currentResetID = current.lastResetID, !currentResetID.isEmpty {
+            if let previousResetID, !previousResetID.isEmpty, previousResetID != currentResetID {
+                let key = "reset|\(currentResetID)"
+                if !notifiedTiboKeys.contains(key) {
+                    let content = UNMutableNotificationContent()
+                    content.title = "Tibo 全员重置已生效"
+                    var body = "所有符合条件的 Codex / ChatGPT 额度已回满"
+                    if let at = current.lastResetAt {
+                        body += " · \(AppFormat.longDateTime(at))"
+                    }
+                    content.body = body
+                    content.sound = .default
+                    addTiboNotification(id: key, content: content)
+                    markTiboNotified(key)
+                }
+            }
+            defaults.set(currentResetID, forKey: tiboLastResetIDKey)
+        }
+
+        // A fresh Tibo promise for the next global reset.
+        if current.isPromised {
+            let identity = current.promiseURL ?? current.promiseQuote ?? "promise"
+            let key = "promise|\(identity)"
+            if !notifiedTiboKeys.contains(key) {
+                let content = UNMutableNotificationContent()
+                content.title = "Tibo 已预告全员重置"
+                var body = TiboService.cleanQuote(current.promiseQuote)
+                if let deadline = current.windowTargetAt ?? current.windowEnd {
+                    let when = AppFormat.longDateTime(deadline)
+                    body += (body.isEmpty ? "" : "\n") + "预计 \(when) 前到账（\(TiboService.deadlineDescription(deadline, now: Date()))）"
+                } else if let p = current.probability24 {
+                    body += (body.isEmpty ? "" : "\n") + "未来 24 小时重置概率 \(p)%"
+                }
+                content.body = body
+                content.sound = .default
+                addTiboNotification(id: key, content: content)
+                markTiboNotified(key)
+            }
+        } else if current.teaseActive, let quote = current.teaseQuote, !TiboService.cleanQuote(quote).isEmpty {
+            let identity = current.teaseURL ?? quote
+            let key = "tease|\(identity)"
+            if !notifiedTiboKeys.contains(key) {
+                let content = UNMutableNotificationContent()
+                content.title = "Tibo 有动静：疑似重置信号"
+                content.body = TiboService.cleanQuote(quote)
+                content.sound = .default
+                addTiboNotification(id: key, content: content)
+                markTiboNotified(key)
+            }
+        }
+    }
+
+    private func addTiboNotification(id: String, content: UNMutableNotificationContent) {
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    private func markTiboNotified(_ key: String) {
+        notifiedTiboKeys.removeAll { $0 == key }
+        notifiedTiboKeys.append(key)
+        if notifiedTiboKeys.count > 40 {
+            notifiedTiboKeys = Array(notifiedTiboKeys.suffix(40))
+        }
+        defaults.set(notifiedTiboKeys, forKey: notifiedTiboKeysKey)
+    }
+
+    func openExternalURL(_ string: String?) {
+        guard let string, let url = URL(string: string) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Switching
+
+    func switchAccount(_ account: AccountInfo) {
+        guard !isSwitching, loginKind == nil else { return }
+        if account.needsRelogin {
+            beginRelogin(account)
+            return
+        }
+        guard !account.active else { return }
+        let target = account.switchKey
+        let targetName = account.displayName
+        let wasRunning = !CodexService.runningChatGPTApps().isEmpty
+        refreshRuntimeState()
+
+        isSwitching = true
+        switchingTarget = target
+        clearTransientTitle()
+        lastMessage = nil
+        lastMessageIsError = false
+        refreshError = nil
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try CodexService.switchAccount(to: target) }
+            DispatchQueue.main.async {
+                switch result {
+                case .failure(let error):
+                    self.isSwitching = false
+                    self.switchingTarget = nil
+                    let message = error.localizedDescription
+                    self.lastMessage = "切换失败：\(AppFormat.shortMessage(message))"
+                    self.lastMessageIsError = true
+                    self.showAlert(title: "切换账号失败", message: message)
+
+                case .success:
+                    self.reloadCached {
+                        self.isSwitching = false
+                        self.switchingTarget = nil
+                        self.finishSwitchSuccess(targetName: targetName, wasRunning: wasRunning)
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishSwitchSuccess(targetName: String, wasRunning: Bool) {
+        lastMessageIsError = false
+        let shouldRestart = autoRestart && wasRunning
+
+        if shouldRestart {
+            lastMessage = "已切换到 \(targetName)，正在重启 ChatGPT…"
+            showTransientTitle("重启 ChatGPT…")
+            CodexService.restartChatGPTIfRunning { [weak self] didRestart, error in
+                guard let self else { return }
+                if let error {
+                    self.lastMessage = "已切换到 \(targetName)，但重启 ChatGPT 失败"
+                    self.lastMessageIsError = true
+                    self.showTransientTitle("已切到 \(targetName)")
+                    self.showAlert(title: "账号已切换，但重启 ChatGPT 失败", message: error.localizedDescription)
+                } else if didRestart {
+                    self.lastMessage = "已切换到 \(targetName)，ChatGPT 已自动重启"
+                    self.showTransientTitle("已切到 \(targetName)")
+                } else {
+                    self.lastMessage = "已切换到 \(targetName)"
+                    self.showTransientTitle("已切到 \(targetName)")
+                }
+                self.refreshFromAPI(userInitiated: false)
+            }
+        } else {
+            lastMessage = wasRunning ? "已切换到 \(targetName)（未自动重启 ChatGPT）" : "已切换到 \(targetName)"
+            showTransientTitle("已切到 \(targetName)")
+            refreshFromAPI(userInitiated: false)
+        }
+    }
+
+    // MARK: - Device login (bind new / re-login expired)
+
+    func beginAddAccount() {
+        guard loginKind == nil, !isSwitching else { return }
+        startLogin(.add)
+    }
+
+    func beginRelogin(_ account: AccountInfo) {
+        guard loginKind == nil, !isSwitching else { return }
+        startLogin(.relogin(email: account.email,
+                            displayName: account.displayName,
+                            alias: account.alias,
+                            number: account.number))
+    }
+
+    func retryLogin() {
+        guard let kind = loginKind, !isSwitching else { return }
+        startLogin(kind)
+    }
+
+    func cancelLogin() {
+        guard loginKind != nil else { return }
+        loginGeneration += 1
+        loginSession?.cancel()
+        loginSession = nil
+        loginKind = nil
+        loginCode = nil
+        loginError = nil
+        loginStage = .starting
+        loginCopied = false
+        loginWasChatGPTRunning = false
+        loginCopiedWork?.cancel()
+        lastMessage = "已取消登录"
+        lastMessageIsError = false
+    }
+
+    func openLoginPage() {
+        if let url = URL(string: DeviceLoginSession.deviceURL) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func copyLoginCode() {
+        guard let code = loginCode else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(code, forType: .string)
+        loginCopied = true
+        loginCopiedWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.loginCopied = false }
+        loginCopiedWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
+    }
+
+    private func startLogin(_ kind: LoginKind) {
+        loginGeneration += 1
+        loginSession?.cancel()
+        loginKind = kind
+        loginStage = .starting
+        loginCode = nil
+        loginError = nil
+        loginCopied = false
+        loginCopiedWork?.cancel()
+        clearTransientTitle()
+        lastMessage = nil
+        lastMessageIsError = false
+        refreshError = nil
+        loginWasChatGPTRunning = !CodexService.runningChatGPTApps().isEmpty
+        refreshRuntimeState()
+
+        let session = DeviceLoginSession()
+        loginSession = session
+        session.onCode = { [weak self, weak session] code, urlString in
+            guard let self, let session, self.loginSession === session else { return }
+            self.loginCode = code
+            self.loginStage = .waitingApproval
+            self.loginError = nil
+            if let url = URL(string: urlString) {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        session.onFinished = { [weak self, weak session] outcome in
+            guard let self, let session, self.loginSession === session else { return }
+            self.handleLoginOutcome(outcome, kind: kind)
+        }
+        session.start()
+    }
+
+    private func handleLoginOutcome(_ outcome: DeviceLoginOutcome, kind: LoginKind) {
+        loginSession = nil
+        switch outcome {
+        case .cancelled:
+            loginKind = nil
+            loginCode = nil
+            loginError = nil
+            loginStage = .starting
+            loginCopied = false
+
+        case .failure(let message):
+            loginStage = .failed
+            loginError = AppFormat.shortMessage(message)
+            loginCopied = false
+
+        case .success:
+            loginStage = .finishing
+            loginError = nil
+            finishLoginSuccess(kind: kind)
+        }
+    }
+
+    private func finishLoginSuccess(kind: LoginKind) {
+        let wasRunning = loginWasChatGPTRunning
+        let generation = loginGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var fetched = (try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)) ?? []
+            if let active = fetched.first(where: { $0.active }),
+               active.alias == nil || active.alias?.isEmpty == true {
+                let existingAliases = Set(fetched.compactMap { $0.alias?.lowercased() })
+                var candidate = active.number
+                while existingAliases.contains("account\(candidate)") {
+                    candidate += 1
+                }
+                let alias = "account\(candidate)"
+                let selector = active.accountKey ?? active.email
+                _ = try? CodexService.setAlias(alias, for: selector)
+                if let refreshed = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10) {
+                    fetched = refreshed
+                }
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.loginGeneration == generation else { return }
+                self.loginKind = nil
+                self.loginCode = nil
+                self.loginStage = .starting
+                self.loginError = nil
+                self.loginCopied = false
+                self.loginWasChatGPTRunning = false
+                self.loginCopiedWork?.cancel()
+                if !fetched.isEmpty {
+                    self.applyAccounts(fetched)
+                }
+
+                guard let active = fetched.first(where: { $0.active }) else {
+                    self.lastMessage = "登录成功，但未能读取账号"
+                    self.lastMessageIsError = true
+                    self.refreshFromAPI(userInitiated: false)
+                    return
+                }
+
+                var message: String
+                var isError = false
+                switch kind {
+                case .add:
+                    message = "已绑定 \(active.displayName)（\(active.email)）"
+                    self.showTransientTitle("已绑定 \(active.displayName)")
+                case .relogin(let email, let displayName, _, _):
+                    if active.email.caseInsensitiveCompare(email) == .orderedSame {
+                        message = "\(displayName) 已重新登录"
+                        self.showTransientTitle("\(displayName) 已重登")
+                    } else {
+                        message = "登录的是 \(active.email)，与 \(email) 不一致，已存为 \(active.displayName)"
+                        isError = true
+                        self.showTransientTitle("已绑定 \(active.displayName)")
+                    }
+                }
+                self.lastMessage = message
+                self.lastMessageIsError = isError
+
+                if self.autoRestart && wasRunning {
+                    self.lastMessage = message + "，正在重启 ChatGPT…"
+                    CodexService.restartChatGPTIfRunning { [weak self] didRestart, error in
+                        guard let self else { return }
+                        if let error {
+                            self.lastMessage = message + "，但重启 ChatGPT 失败"
+                            self.lastMessageIsError = true
+                            self.showAlert(title: "登录已保存，但重启 ChatGPT 失败", message: error.localizedDescription)
+                        } else if didRestart {
+                            self.lastMessage = message + "，ChatGPT 已自动重启"
+                        } else {
+                            self.lastMessage = message
+                        }
+                        self.refreshFromAPI(userInitiated: false)
+                    }
+                } else {
+                    self.refreshFromAPI(userInitiated: false)
+                }
+            }
+        }
+    }
+
+    // MARK: - Settings & actions
+
+    func setAutoRestart(_ enabled: Bool) {
+        autoRestart = enabled
+        defaults.set(enabled, forKey: autoRestartKey)
+    }
+
+    func setAutoCheckUpdates(_ enabled: Bool) {
+        autoCheckUpdates = enabled
+        defaults.set(enabled, forKey: autoCheckUpdatesKey)
+        if enabled {
+            checkForUpdates(userInitiated: false)
+        }
+    }
+
+    func checkForUpdates(userInitiated: Bool) {
+        guard !isCheckingUpdate, !isInstallingUpdate else { return }
+        if userInitiated, let asset = pendingUpdateAsset, let version = availableUpdateVersion {
+            installPendingUpdate(version: version, asset: asset)
+            return
+        }
+        isCheckingUpdate = true
+        if userInitiated {
+            updateStatusText = "正在检查更新…"
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = Result { try UpdateService.checkForUpdates() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isCheckingUpdate = false
+                switch result {
+                case .success(let outcome):
+                    switch outcome {
+                    case .notConfigured:
+                        self.availableUpdateVersion = nil
+                        self.pendingUpdateAsset = nil
+                        self.updateStatusText = userInitiated ? "暂未配置更新源" : nil
+                    case .upToDate(let current):
+                        self.availableUpdateVersion = nil
+                        self.pendingUpdateAsset = nil
+                        self.updateStatusText = userInitiated ? "已是最新版 v\(current)" : nil
+                    case .available(_, let manifest, let asset):
+                        self.availableUpdateVersion = manifest.version
+                        self.pendingUpdateAsset = asset
+                        self.updateStatusText = "发现新版本 v\(manifest.version)"
+                        self.lastMessage = "发现新版本 v\(manifest.version)，可在设置中一键更新"
+                        self.lastMessageIsError = false
+                    }
+                case .failure(let error):
+                    self.updateStatusText = userInitiated ? "检查失败" : nil
+                    if userInitiated {
+                        self.showAlert(title: "检查更新失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+
+    private func installPendingUpdate(version: String, asset: UpdateManifest.PlatformAsset) {
+        guard !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        updateStatusText = "正在下载 v\(version)…"
+        lastMessage = "正在下载并校验更新 v\(version)…"
+        lastMessageIsError = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try UpdateService.downloadAndInstall(asset: asset) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isInstallingUpdate = false
+                if case .failure(let error) = result {
+                    self.updateStatusText = "更新失败"
+                    self.lastMessage = "更新失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                    self.lastMessageIsError = true
+                    self.showAlert(title: "自动更新失败", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func setHover(_ key: String, inside: Bool) {
+        if inside {
+            if hoveredAccountKey != key { hoveredAccountKey = key }
+        } else if hoveredAccountKey == key {
+            hoveredAccountKey = nil
+        }
+    }
+
+    func setLoginItem(_ enabled: Bool) {
+        let fm = FileManager.default
+        do {
+            if enabled {
+                try fm.createDirectory(at: agentPlistURL.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
+                let executablePath = Bundle.main.executableURL?.path ?? CommandLine.arguments[0]
+                let plist: [String: Any] = [
+                    "Label": agentLabel,
+                    "ProgramArguments": [executablePath],
+                    "RunAtLoad": true,
+                    "ProcessType": "Interactive",
+                    "LimitLoadToSessionType": "Aqua"
+                ]
+                let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                try data.write(to: agentPlistURL, options: .atomic)
+                lastMessage = "已开启登录时自动启动"
+            } else if fm.fileExists(atPath: agentPlistURL.path) {
+                try fm.removeItem(at: agentPlistURL)
+                lastMessage = "已关闭登录时自动启动"
+            }
+            lastMessageIsError = false
+        } catch {
+            lastMessage = "修改登录启动失败：\(AppFormat.shortMessage(error.localizedDescription))"
+            lastMessageIsError = true
+            showAlert(title: "修改登录启动失败", message: error.localizedDescription)
+        }
+        loginItemEnabled = fm.fileExists(atPath: agentPlistURL.path)
+    }
+
+    func openChatGPT() {
+        CodexService.activateChatGPT()
+    }
+
+    func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Helpers
+
+    private func showTransientTitle(_ text: String, seconds: TimeInterval = 2.4) {
+        transientWork?.cancel()
+        transientTitle = text
+        let work = DispatchWorkItem { [weak self] in
+            self?.transientTitle = nil
+            self?.transientWork = nil
+        }
+        transientWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func clearTransientTitle() {
+        transientWork?.cancel()
+        transientWork = nil
+        transientTitle = nil
+    }
+
+    private func showAlert(title: String, message: String) {
+        // 异步显示警告，避免在回调栈内阻塞菜单栏或定时器 RunLoop。
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "好")
+            if let window = NSApp.keyWindow {
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
+}

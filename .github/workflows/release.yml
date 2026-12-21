@@ -1,0 +1,118 @@
+name: Release (macOS + Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+      asset_name: ${{ steps.pack.outputs.asset_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile macOS app
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p "build/CodexDeck.app/Contents/MacOS" "build/CodexDeck.app/Contents/Resources"
+          cp assets/Info.plist "build/CodexDeck.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "build/CodexDeck.app/Contents/Info.plist"
+          cp assets/AppIcon.icns "build/CodexDeck.app/Contents/Resources/" 2>/dev/null || true
+          cp assets/redesign/MenuBarIcon*.png "build/CodexDeck.app/Contents/Resources/" 2>/dev/null || true
+          swiftc -O -swift-version 5 Sources/*.swift \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications \
+            -o "build/CodexDeck.app/Contents/MacOS/CodexSwitch"
+          xattr -cr "build/CodexDeck.app"
+          codesign --force --deep --sign - "build/CodexDeck.app"
+      - name: Package zip
+        id: pack
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ASSET="CodexDeck-${VERSION}-macOS-arm64.zip"
+          ditto -c -k --keepParent "build/CodexDeck.app" "build/${ASSET}"
+          echo "asset_name=${ASSET}" >> "$GITHUB_OUTPUT"
+      - name: Compute SHA-256
+        id: hash
+        run: |
+          SHA=$(shasum -a 256 "build/${{ steps.pack.outputs.asset_name }}" | awk '{print $1}')
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: build/${{ steps.pack.outputs.asset_name }}
+
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+      asset_name: ${{ steps.pack.outputs.asset_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish WinUI 3 (x64)
+        working-directory: windows
+        run: |
+          dotnet publish CodexDeck.csproj -c Release -r win-x64 --self-contained true -o publish
+      - name: Package zip
+        id: pack
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $asset = "CodexDeck-$version-win-x64.zip"
+          Compress-Archive -Path windows/publish/* -DestinationPath "windows/$asset"
+          "asset_name=$asset" >> $env:GITHUB_OUTPUT
+      - name: Compute SHA-256
+        id: hash
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "windows/${{ steps.pack.outputs.asset_name }}" -Algorithm SHA256).Hash.ToLower()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: windows/${{ steps.pack.outputs.asset_name }}
+
+  publish-release:
+    needs: [ build-macos, build-windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Generate latest.json
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          cat > artifacts/latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "releaseNotes": "CodexDeck ${GITHUB_REF_NAME} 自动构建发布",
+            "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "darwin-arm64": {
+                "url": "${BASE}/${{ needs.build-macos.outputs.asset_name }}",
+                "sha256": "${{ needs.build-macos.outputs.sha256 }}"
+              },
+              "win-x64": {
+                "url": "${BASE}/${{ needs.build-windows.outputs.asset_name }}",
+                "sha256": "${{ needs.build-windows.outputs.sha256 }}"
+              }
+            }
+          }
+          EOF
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/macos-release/*
+            artifacts/windows-release/*
+            artifacts/latest.json

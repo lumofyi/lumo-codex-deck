@@ -1,0 +1,31 @@
+# macOS / Xcode / Swift
+build/
+.build/
+DerivedData/
+*.xcworkspace
+*.xcuserdata
+*.app
+*.dmg
+*.zip
+*.dSYM
+
+# Windows / .NET / WinUI
+windows/**/bin/
+windows/**/obj/
+windows/**/AppPackages/
+windows/**/*.user
+windows/**/*.suo
+
+# System / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+*.swp
+
+# Privacy / local files (contain personal screenshots or local debug helpers)
+assets/previews/
+tools/preview/
+TestSwitch.swift
+icondump.swift

@@ -1,0 +1,145 @@
+import SwiftUI
+import AppKit
+
+/// 原生 AppKit 毛玻璃背景，用于 Popover 悬浮功能层提供系统级通透度。
+struct VisualEffectBlur: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var state: NSVisualEffectView.State = .active
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        view.isEmphasized = false
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}
+
+/// 面板内内容卡片材质：
+/// 遵循 Apple Liquid Glass 层级规范——Popover 本体已是悬浮功能层，
+/// 内部卡片使用克制的半透明中性表面 + 0.5pt 极细高光边，避免“玻璃叠玻璃”。
+struct SurfaceCardModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var highlighted: Bool
+    var tint: Color?
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let baseFill: Color = colorScheme == .dark
+            ? Color.white.opacity(highlighted ? 0.095 : 0.055)
+            : Color.white.opacity(highlighted ? 0.82 : 0.62)
+        let borderColor: Color = {
+            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.52 : 0.42) }
+            return colorScheme == .dark
+                ? Color.white.opacity(highlighted ? 0.16 : 0.09)
+                : Color.black.opacity(highlighted ? 0.11 : 0.065)
+        }()
+
+        content
+            .background(
+                ZStack {
+                    shape.fill(baseFill)
+                    if let tint {
+                        shape.fill(tint.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                    }
+                }
+            )
+            .overlay(
+                shape.strokeBorder(borderColor, lineWidth: highlighted ? 1 : 0.6)
+            )
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.22 : 0.10) : (highlighted ? 0.065 : 0.03)),
+                radius: highlighted ? 8 : 3,
+                y: highlighted ? 3 : 1
+            )
+    }
+}
+
+/// 悬浮功能控件玻璃胶囊：仅用于顶部图标按钮、主操作等少量交互控件。
+struct AppleGlassCapsuleModifier: ViewModifier {
+    var tint: Color?
+    var interactive: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = Capsule()
+        let borderColor = colorScheme == .dark
+            ? Color.white.opacity(0.16)
+            : Color.black.opacity(0.10)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(glassStyle, in: shape)
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))
+        } else {
+            content
+                .background(
+                    ZStack {
+                        shape.fill(.thinMaterial)
+                        if let tint {
+                            shape.fill(tint.opacity(0.14))
+                        }
+                    }
+                )
+                .overlay(
+                    shape.strokeBorder(borderColor, lineWidth: 0.65)
+                )
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private var glassStyle: Glass {
+        var base: Glass = .regular
+        if let tint {
+            base = base.tint(tint.opacity(0.24))
+        }
+        if interactive {
+            base = base.interactive()
+        }
+        return base
+    }
+}
+
+/// 悬浮圆形玻璃图标按钮（用于顶部 `+`、设置、返回等）。
+struct AppleGlassCircleModifier: ViewModifier {
+    var interactive: Bool = true
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = Circle()
+        let borderColor = colorScheme == .dark
+            ? Color.white.opacity(0.16)
+            : Color.black.opacity(0.10)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))
+        } else {
+            content
+                .background(shape.fill(.thinMaterial))
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 0.65))
+        }
+    }
+}
+
+extension View {
+    func surfaceCard(cornerRadius: CGFloat = 14, highlighted: Bool = false, tint: Color? = nil) -> some View {
+        modifier(SurfaceCardModifier(cornerRadius: cornerRadius, highlighted: highlighted, tint: tint))
+    }
+
+    func appleGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
+        modifier(AppleGlassCapsuleModifier(tint: tint, interactive: interactive))
+    }
+
+    func appleGlassCircle(interactive: Bool = true) -> some View {
+        modifier(AppleGlassCircleModifier(interactive: interactive))
+    }
+}

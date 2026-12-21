@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  macos-check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict Swift typecheck
+        run: |
+          swiftc -typecheck -warnings-as-errors -swift-version 5 Sources/*.swift \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications
+      - name: Build macOS binary
+        run: |
+          mkdir -p build
+          swiftc -O -swift-version 5 Sources/*.swift \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications \
+            -o build/CodexSwitch
+
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore & build WinUI 3
+        working-directory: windows
+        run: |
+          dotnet restore CodexDeck.csproj
+          dotnet build CodexDeck.csproj -c Release -p:Platform=x64

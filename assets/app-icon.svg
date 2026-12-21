@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0.05" y1="0" x2="0.95" y2="1">
+      <stop offset="0" stop-color="#222C48"/>
+      <stop offset="0.52" stop-color="#141B2E"/>
+      <stop offset="1" stop-color="#0B1020"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.15" cy="0.2" r="0.55">
+      <stop offset="0" stop-color="#FF8A4C" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#FF8A4C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.88" cy="0.82" r="0.55">
+      <stop offset="0" stop-color="#3E8BFF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#3E8BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFC15E"/>
+      <stop offset="0.5" stop-color="#FF7A47"/>
+      <stop offset="1" stop-color="#D93468"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#63C7FF"/>
+      <stop offset="0.5" stop-color="#3E6BFF"/>
+      <stop offset="1" stop-color="#00A88F"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000000" flood-opacity="0.40"/>
+    </filter>
+    <filter id="badgeShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+    <clipPath id="squircle">
+      <rect x="100" y="100" width="824" height="824" rx="188"/>
+    </clipPath>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="188" fill="url(#bg)" filter="url(#shadow)"/>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#glowA)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#glowB)"/>
+    <circle cx="812" cy="180" r="230" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="48"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#gloss)"/>
+  </g>
+  <rect x="100" y="100" width="824" height="824" rx="188" fill="none" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="4"/>
+
+  <text x="512" y="232" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.9"
+        font-family="'SF Pro Text','Helvetica Neue',Arial,sans-serif"
+        font-size="40" font-weight="700" letter-spacing="9">CODEX SWITCH</text>
+
+  <circle cx="308" cy="528" r="154" fill="url(#orange)" filter="url(#badgeShadow)"/>
+  <circle cx="716" cy="528" r="154" fill="url(#blue)" filter="url(#badgeShadow)"/>
+  <circle cx="308" cy="528" r="154" fill="none" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="3"/>
+  <circle cx="716" cy="528" r="154" fill="none" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="3"/>
+
+  <text x="308" y="593" text-anchor="middle" fill="#FFFFFF"
+        font-family="'SF Pro Display','Helvetica Neue',Arial,sans-serif"
+        font-size="188" font-weight="800">1</text>
+  <text x="716" y="593" text-anchor="middle" fill="#FFFFFF"
+        font-family="'SF Pro Display','Helvetica Neue',Arial,sans-serif"
+        font-size="188" font-weight="800">2</text>
+
+  <g stroke="#FFFFFF" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.92">
+    <path d="M 466 496 L 558 496"/>
+    <path d="M 528 468 L 558 496 L 528 524"/>
+    <path d="M 558 558 L 466 558"/>
+    <path d="M 496 530 L 466 558 L 496 586"/>
+  </g>
+
+  <text x="512" y="822" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.74"
+        font-family="'SF Pro Display','PingFang SC','Helvetica Neue',sans-serif"
+        font-size="44" font-weight="500" letter-spacing="6">CODEX 账号切换</text>
+</svg>

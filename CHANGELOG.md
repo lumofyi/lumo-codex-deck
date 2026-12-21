@@ -1,0 +1,16 @@
+# 更新日志
+
+## v1.1.0 (Unreleased)
+
+### 新增
+- **Apple Liquid Glass 玻璃材质**：macOS 26+ 原生启用 `.glassEffect`，macOS 13–25 自动优雅降级为 `.ultraThinMaterial` 与高光描边。
+- **跨平台自动更新**：新增基于统一 `latest.json` 清单的自动检查更新、SHA-256 校验与重启替换（支持 GitHub Releases 与自建服务器）。
+- **Windows 端工程骨架**：新增 `.NET 8 + WinUI 3（Fluent 2 / Mica）` 工程、系统托盘与更新服务。
+- **开源规范文件**：新增 `LICENSE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`.gitignore` 与 GitHub Actions 双端 CI/CD 流水线。
+
+### 修复
+- 修复 `window_minutes` 忽略导致的 Pro Lite 周额度错标为 5 小时额度问题。
+- 修复 `CodexService.run()` 大输出管道死锁风险与离线缓存误判过期问题。
+- 修复 `DeviceLoginSession` UTF-8 分块解码丢字、`#ImplicitStrongCapture` 及取消后 PID 复用风险。
+- 修复 `AccountInfo.displayName` 对 `account` / `accounting` 等别名的错误解析。
+- 修复 `TiboService` 超时 `URLSession` 泄漏并改为并行请求。
