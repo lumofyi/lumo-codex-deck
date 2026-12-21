@@ -75,26 +75,36 @@ struct AppleGlassCapsuleModifier: ViewModifier {
         let borderColor = colorScheme == .dark
             ? Color.white.opacity(0.16)
             : Color.black.opacity(0.10)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
                 .glassEffect(glassStyle, in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))
         } else {
-            content
-                .background(
-                    ZStack {
-                        shape.fill(.thinMaterial)
-                        if let tint {
-                            shape.fill(tint.opacity(0.14))
-                        }
-                    }
-                )
-                .overlay(
-                    shape.strokeBorder(borderColor, lineWidth: 0.65)
-                )
+            fallback(content: content, shape: shape, borderColor: borderColor)
         }
+        #else
+        fallback(content: content, shape: shape, borderColor: borderColor)
+        #endif
     }
 
+    @ViewBuilder
+    private func fallback(content: Content, shape: Capsule, borderColor: Color) -> some View {
+        content
+            .background(
+                ZStack {
+                    shape.fill(.thinMaterial)
+                    if let tint {
+                        shape.fill(tint.opacity(0.14))
+                    }
+                }
+            )
+            .overlay(
+                shape.strokeBorder(borderColor, lineWidth: 0.65)
+            )
+    }
+
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     private var glassStyle: Glass {
         var base: Glass = .regular
@@ -106,6 +116,7 @@ struct AppleGlassCapsuleModifier: ViewModifier {
         }
         return base
     }
+    #endif
 }
 
 /// 悬浮圆形玻璃图标按钮（用于顶部 `+`、设置、返回等）。
@@ -118,15 +129,24 @@ struct AppleGlassCircleModifier: ViewModifier {
         let borderColor = colorScheme == .dark
             ? Color.white.opacity(0.16)
             : Color.black.opacity(0.10)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
                 .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))
         } else {
-            content
-                .background(shape.fill(.thinMaterial))
-                .overlay(shape.strokeBorder(borderColor, lineWidth: 0.65))
+            fallback(content: content, shape: shape, borderColor: borderColor)
         }
+        #else
+        fallback(content: content, shape: shape, borderColor: borderColor)
+        #endif
+    }
+
+    @ViewBuilder
+    private func fallback(content: Content, shape: Circle, borderColor: Color) -> some View {
+        content
+            .background(shape.fill(.thinMaterial))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 0.65))
     }
 }
 

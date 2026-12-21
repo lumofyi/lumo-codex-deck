@@ -99,7 +99,7 @@ struct PopoverView: View {
                 .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 3, y: 1.5)
 
             VStack(alignment: .leading, spacing: 1.5) {
-                Text("CodexDeck")
+                Text("Lumo CodexDeck")
                     .font(.system(size: 14.5, weight: .semibold))
                 HStack(spacing: 4) {
                     if model.isRefreshing {
@@ -495,8 +495,15 @@ struct PopoverView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9))
-                Text("所有账号令牌仅保存在本机 · 不上传任何隐私数据")
+                Text("所有账号令牌仅保存在本机 ·")
                     .font(.system(size: 10))
+                Button("简光导航 lumofyi.com") {
+                    model.openExternalURL("https://lumofyi.com")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(brandBlue)
+                .help("访问简光导航（lumofyi.com）")
             }
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .center)

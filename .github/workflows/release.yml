@@ -25,7 +25,7 @@ jobs:
           cp assets/AppIcon.icns "build/CodexDeck.app/Contents/Resources/" 2>/dev/null || true
           cp assets/redesign/MenuBarIcon*.png "build/CodexDeck.app/Contents/Resources/" 2>/dev/null || true
           swiftc -O -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit \
             -o "build/CodexDeck.app/Contents/MacOS/CodexSwitch"
           xattr -cr "build/CodexDeck.app"
           codesign --force --deep --sign - "build/CodexDeck.app"

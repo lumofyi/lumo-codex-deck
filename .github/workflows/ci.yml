@@ -14,12 +14,12 @@ jobs:
       - name: Strict Swift typecheck
         run: |
           swiftc -typecheck -warnings-as-errors -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit
       - name: Build macOS binary
         run: |
           mkdir -p build
           swiftc -O -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit \
             -o build/CodexSwitch
 
   windows-check:
