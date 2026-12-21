@@ -407,14 +407,14 @@ final class CodexService {
         var preferredExecutable: String? { codextPath ?? codexPath }
 
         var statusSummary: String {
-            if let _ = codextPath, let _ = codexPath {
-                return "已检测到 codext（无重启）与 codex"
+            if codextPath != nil, codexPath != nil {
+                return "已检测到 codext（免重启）与 codex"
             }
             if codextPath != nil {
-                return "已检测到 codext（支持免重启切换）"
+                return "已检测到 codext（免重启切换）"
             }
             if codexPath != nil {
-                return "已检测到 codex（切换后重启终端会话生效）"
+                return "已检测到 codex（重开终端生效）"
             }
             return "未检测到 Codex CLI"
         }

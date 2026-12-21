@@ -543,7 +543,7 @@ struct PopoverView: View {
             HStack(spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9))
-                Text("所有账号令牌仅保存在本机 ·")
+                Text("令牌仅存本机 ·")
                     .font(.system(size: 10))
                 Button("简光导航 lumofyi.com") {
                     model.openExternalURL("https://lumofyi.com")
@@ -552,6 +552,15 @@ struct PopoverView: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(brandBlue)
                 .help("访问简光导航（lumofyi.com）")
+                Text("·")
+                    .font(.system(size: 10))
+                Button("GitHub 开源") {
+                    model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(brandBlue)
+                .help("打开开源仓库 github.com/lumofyi/lumo-codex-deck")
             }
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .center)
