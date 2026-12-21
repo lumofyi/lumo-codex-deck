@@ -181,6 +181,8 @@ final class AppModel: ObservableObject {
     @Published var loginError: String?
     @Published var loginCopied = false
     @Published var showingSettings = false
+    /// 由 SwiftUI GeometryReader 实时测得的真实内容高度，避免手工估算导致底部留白或截断。
+    @Published var measuredPanelHeight: CGFloat?
 
     private let defaults = UserDefaults.standard
     private let autoRestartKey = "autoRestartChatGPT"
@@ -216,30 +218,11 @@ final class AppModel: ObservableObject {
 
     var desiredPanelHeight: CGFloat {
         if loginKind != nil { return 446 }
-        if showingSettings { return 438 }
-
-        var h: CGFloat = 28 + 38 // 外边距 + Header
-        if showsStatusBanner { h += 10 + 30 }
-
-        // 账号卡片高度（按真实窗口行数估算，避免多余空白）
-        let visibleAccounts = min(accounts.count, 3)
-        if accounts.isEmpty {
-            h += 10 + 110
-        } else {
-            for account in accounts.prefix(visibleAccounts) {
-                let rowCount = (account.hasFiveHourWindow && account.hasWeeklyWindow) ? 2 : 1
-                var cardH: CGFloat = rowCount == 2 ? 96 : 74
-                if account.needsRelogin { cardH += 16 }
-                h += 10 + cardH
-            }
+        if let measured = measuredPanelHeight, measured > 120 {
+            return min(680, ceil(measured))
         }
-
-        // Tibo 紧凑卡片
-        h += 10 + (tibo == nil ? 86 : 144)
-
-        // 底部操作栏
-        h += 10 + 32
-        return min(680, h)
+        if showingSettings { return 438 }
+        return 390
     }
 
     var showsStatusBanner: Bool {

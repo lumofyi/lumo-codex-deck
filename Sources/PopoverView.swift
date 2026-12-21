@@ -43,6 +43,14 @@ struct AccountAccent {
     }
 }
 
+struct PanelHeightPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
 struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -59,16 +67,32 @@ struct PopoverView: View {
                 settingsPage
             } else if model.accounts.count <= 3 {
                 mainContent
-                    .frame(width: panelWidth, height: model.desiredPanelHeight, alignment: .top)
+                    .background(heightReader)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     mainContent
+                        .background(heightReader)
                 }
-                .frame(width: panelWidth, height: model.desiredPanelHeight)
+                .frame(maxHeight: 680)
             }
         }
-        .frame(width: panelWidth, height: model.desiredPanelHeight, alignment: .top)
+        .frame(width: panelWidth, alignment: .top)
+        .onPreferenceChange(PanelHeightPreferenceKey.self) { height in
+            guard height > 120, model.loginKind == nil else { return }
+            let clamped = min(680, ceil(height))
+            if abs((model.measuredPanelHeight ?? 0) - clamped) > 0.5 {
+                DispatchQueue.main.async {
+                    model.measuredPanelHeight = clamped
+                }
+            }
+        }
         .background(VisualEffectBlur(material: .popover, blendingMode: .behindWindow))
+    }
+
+    private var heightReader: some View {
+        GeometryReader { geo in
+            Color.clear.preference(key: PanelHeightPreferenceKey.self, value: geo.size.height)
+        }
     }
 
     // MARK: - Main panel
@@ -538,8 +562,6 @@ struct PopoverView: View {
             .padding(.vertical, 4)
             .surfaceCard(cornerRadius: 14)
 
-            Spacer(minLength: 0)
-
             HStack(spacing: 5) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9))
@@ -564,9 +586,11 @@ struct PopoverView: View {
             }
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 2)
         }
         .padding(14)
-        .frame(width: panelWidth, height: model.desiredPanelHeight, alignment: .top)
+        .frame(width: panelWidth, alignment: .top)
+        .background(heightReader)
     }
 
     private var cliStatusRow: some View {
