@@ -55,7 +55,6 @@ struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveringQuit = false
-    @State private var hoverHint: String?
 
     private let panelWidth: CGFloat = 368
     private let brandBlue = Color.accentColor
@@ -131,17 +130,16 @@ struct PopoverView: View {
                 Text("Lumo CodexDeck")
                     .font(.system(size: 14.5, weight: .semibold))
                 HStack(spacing: 4) {
-                    if model.isRefreshing && hoverHint == nil {
+                    if model.isRefreshing {
                         ProgressView()
                             .controlSize(.mini)
                             .scaleEffect(0.6)
                             .frame(width: 9, height: 9)
                     }
-                    Text(hoverHint ?? statusText)
-                        .font(.system(size: 11, weight: hoverHint != nil ? .medium : .regular))
-                        .foregroundStyle(hoveringQuit ? Color.red : (hoverHint != nil ? Color.primary.opacity(0.82) : Color.secondary))
+                    Text(statusText)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .animation(.easeOut(duration: 0.12), value: hoverHint)
                 }
             }
 
@@ -157,13 +155,11 @@ struct PopoverView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isSwitching)
-                .onHover { setHoverHint($0 ? "绑定新账号（官方设备码登录）" : nil) }
-                .help("绑定新账号")
+                .instantTooltip("绑定新账号", placement: .bottomTrailing)
                 .accessibilityLabel("绑定新账号")
 
                 Button(action: {
                     withAnimation(.easeOut(duration: 0.18)) {
-                        hoverHint = nil
                         model.showingSettings = true
                     }
                 }) {
@@ -174,8 +170,7 @@ struct PopoverView: View {
                         .appleGlassCircle()
                 }
                 .buttonStyle(.plain)
-                .onHover { setHoverHint($0 ? "设置与自动更新" : nil) }
-                .help("设置与自动更新")
+                .instantTooltip("设置与更新", placement: .bottomTrailing)
                 .accessibilityLabel("设置与自动更新")
             }
         }
@@ -249,7 +244,7 @@ struct PopoverView: View {
                 .surfaceCard(cornerRadius: 14)
             } else {
                 ForEach(model.accounts, id: \.uniqueID) { account in
-                    AccountCardView(account: account, model: model, onHoverHint: setHoverHint)
+                    AccountCardView(account: account, model: model)
                 }
             }
         }
@@ -391,8 +386,7 @@ struct PopoverView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(Capsule().fill(Color.primary.opacity(0.055)))
-        .onHover { setHoverHint($0 ? (label == "48H" ? "未来 48 小时全员重置预测概率" : "未来 24 小时全员重置预测概率") : nil) }
-        .help(label == "48H" ? "未来 48 小时全员重置预测概率（仅供参考）" : "未来 24 小时全员重置预测概率（仅供参考）")
+        .instantTooltip(label == "48H" ? "未来 48H 重置概率" : "未来 24H 重置概率", placement: .topTrailing)
     }
 
     // MARK: - Footer toolbar
@@ -421,8 +415,7 @@ struct PopoverView: View {
             .buttonStyle(RefreshGlassButtonStyle())
             .disabled(model.isRefreshing || model.isSwitching)
             .keyboardShortcut("r", modifiers: .command)
-            .onHover { setHoverHint($0 ? "立即刷新所有账号额度（⌘R）" : nil) }
-            .help("刷新账号额度（⌘R）")
+            .instantTooltip("刷新额度 (⌘R)", placement: .topLeading)
 
             Button(action: { model.openChatGPT() }) {
                 HStack(spacing: 4.5) {
@@ -438,10 +431,7 @@ struct PopoverView: View {
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .onHover {
-                setHoverHint($0 ? (model.experimentalHotSwitch ? "以无重启模式启动 ChatGPT" : "打开或激活 ChatGPT 桌面端") : nil)
-            }
-            .help(model.experimentalHotSwitch ? "通过 codex-auth app 以无重启模式启动 ChatGPT" : "打开或激活 ChatGPT 桌面端")
+            .instantTooltip(model.experimentalHotSwitch ? "无重启启动桌面端" : "打开 ChatGPT", placement: .topCenter)
 
             Button(action: { model.openCodexCLI() }) {
                 HStack(spacing: 4) {
@@ -457,10 +447,7 @@ struct PopoverView: View {
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .onHover {
-                setHoverHint($0 ? (model.cliInfo.isInstalled ? "打开终端并自动启动 Codex CLI" : "未检测到 CLI，点击查看安装指引") : nil)
-            }
-            .help(model.cliInfo.statusSummary)
+            .instantTooltip(model.cliInfo.isInstalled ? "打开 Codex CLI" : "未检测到 CLI", placement: .topCenter)
 
             Spacer(minLength: 0)
 
@@ -473,19 +460,12 @@ struct PopoverView: View {
                     .overlay(Circle().strokeBorder(hoveringQuit ? Color.red.opacity(0.24) : Color.primary.opacity(0.07), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .onHover { inside in
-                hoveringQuit = inside
-                setHoverHint(inside ? "退出 Lumo CodexDeck" : nil)
-            }
+            .onHover { hoveringQuit = $0 }
             .animation(.easeOut(duration: 0.14), value: hoveringQuit)
-            .help("退出 Lumo CodexDeck")
+            .instantTooltip("退出 Lumo CodexDeck", placement: .topTrailing, tint: .red)
             .accessibilityLabel("退出 Lumo CodexDeck")
         }
         .frame(height: 32)
-    }
-
-    private func setHoverHint(_ text: String?) {
-        hoverHint = text
     }
 
     // MARK: - Bottom update card (with release notes & prominent button)
@@ -796,7 +776,6 @@ struct RefreshGlassButtonStyle: ButtonStyle {
 struct AccountCardView: View {
     let account: AccountInfo
     @ObservedObject var model: AppModel
-    var onHoverHint: ((String?) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     private var hovering: Bool { model.hoveredAccountKey == account.uniqueID }
@@ -832,17 +811,6 @@ struct AccountCardView: View {
         .onHover { inside in
             let interactive = !account.active || account.needsRelogin
             model.setHover(account.uniqueID, inside: inside && interactive && !model.isSwitching)
-            if inside {
-                if invalid {
-                    onHoverHint?("登录已失效，点按重新登录 \(account.displayName)")
-                } else if account.active {
-                    onHoverHint?("当前正在使用 \(account.displayName)")
-                } else {
-                    onHoverHint?("点按切换到 \(account.displayName)")
-                }
-            } else {
-                onHoverHint?(nil)
-            }
         }
         .animation(.easeOut(duration: 0.14), value: hovering)
     }

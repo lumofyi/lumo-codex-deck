@@ -162,4 +162,90 @@ extension View {
     func appleGlassCircle(interactive: Bool = true) -> some View {
         modifier(AppleGlassCircleModifier(interactive: interactive))
     }
+
+    /// 零延迟贴身悬浮气泡，解决 macOS NSPopover 中原生 `.help` tooltip 经常不触发或延迟过长的问题。
+    func instantTooltip(_ text: String, placement: InstantTooltipPlacement = .topCenter, tint: Color? = nil) -> some View {
+        modifier(InstantTooltipModifier(text: text, placement: placement, tint: tint))
+    }
+}
+
+enum InstantTooltipPlacement {
+    case topCenter
+    case topLeading
+    case topTrailing
+    case bottomTrailing
+    case bottomLeading
+}
+
+private struct InstantTooltipModifier: ViewModifier {
+    let text: String
+    let placement: InstantTooltipPlacement
+    let tint: Color?
+    @State private var isHovering = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovering = hovering
+                }
+            }
+            .overlay(alignment: overlayAlignment) {
+                if isHovering {
+                    Text(text)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(bubbleForeground)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(bubbleBackground)
+                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 6, y: 2)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(borderColor, lineWidth: 0.6)
+                        )
+                        .offset(y: verticalOffset)
+                        .allowsHitTesting(false)
+                        .zIndex(999)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .zIndex(isHovering ? 100 : 0)
+    }
+
+    private var overlayAlignment: Alignment {
+        switch placement {
+        case .topCenter: return .top
+        case .topLeading: return .topLeading
+        case .topTrailing: return .topTrailing
+        case .bottomTrailing: return .bottomTrailing
+        case .bottomLeading: return .bottomLeading
+        }
+    }
+
+    private var verticalOffset: CGFloat {
+        switch placement {
+        case .topCenter, .topLeading, .topTrailing: return -30
+        case .bottomTrailing, .bottomLeading: return 32
+        }
+    }
+
+    private var bubbleBackground: Color {
+        if let tint { return tint }
+        return colorScheme == .dark
+            ? Color(white: 0.18).opacity(0.95)
+            : Color(white: 0.14).opacity(0.90)
+    }
+
+    private var bubbleForeground: Color {
+        .white
+    }
+
+    private var borderColor: Color {
+        Color.white.opacity(tint == nil ? 0.14 : 0.25)
+    }
 }
