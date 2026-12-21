@@ -1,6 +1,12 @@
 # 更新日志
 
-## v1.1.0 (Unreleased)
+## v1.2.0 (2026-12-21)
+
+### 新增
+- **内置 `codex-auth` 原生二进制（零依赖）**：macOS 与 Windows 发布包自动内置 [`@loongphy/codex-auth`](https://github.com/Loongphy/codex-auth) 独立可执行文件，下载打开即可使用，无需用户安装 Node.js 或全局 CLI。
+- **合规许可文件**：新增 `THIRD_PARTY_NOTICES.md`，完整保留 `@loongphy/codex-auth` 的 MIT 版权声明。
+
+## v1.1.0 (2026-12-21)
 
 ### 新增
 - **Apple Liquid Glass 玻璃材质**：macOS 26+ 原生启用 `.glassEffect`，macOS 13–25 自动优雅降级为 `.ultraThinMaterial` 与高光描边。

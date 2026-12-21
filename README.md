@@ -37,13 +37,13 @@
 
 ---
 
-## 前置依赖
+## 开箱即用（零依赖）
 
-两端的账号列表与切换均复用 CLI 工具 [`@loongphy/codex-auth`](https://www.npmjs.com/package/@loongphy/codex-auth)：
+**下载安装即可直接使用，无需单独安装 Node.js 或任何命令行工具。**
 
-```bash
-npm install -g @loongphy/codex-auth
-```
+发布包已合规内置 [`@loongphy/codex-auth`](https://github.com/Loongphy/codex-auth)（MIT 协议，详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）对应平台的原生独立二进制文件（仅约 1.2 MB）。运行时优先调用内置版本，若找不到则自动回退到系统已安装的 `codex-auth`。
+
+> **提示**：如遇首次打开安全提示，macOS 可在「系统设置 → 隐私与安全性」点击「仍要打开」（或执行 `xattr -cr "/Applications/Lumo CodexDeck.app"`）；Windows SmartScreen 弹窗点击「更多信息 → 仍要运行」即可。
 
 ---
 

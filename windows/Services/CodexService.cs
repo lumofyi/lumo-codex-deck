@@ -49,10 +49,16 @@ public sealed record AccountInfo(
 
 public static class CodexService
 {
+    private static string ResolveAuthExecutable()
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "codex-auth.exe");
+        return File.Exists(bundled) ? bundled : "codex-auth";
+    }
+
     public static async Task<List<AccountInfo>> FetchAccountsAsync(bool refreshApi, CancellationToken ct = default)
     {
         var args = refreshApi ? "list --json" : "list --json --skip-api";
-        var (exitCode, stdout, stderr) = await RunAsync("codex-auth", args, ct);
+        var (exitCode, stdout, stderr) = await RunAsync(ResolveAuthExecutable(), args, ct);
         if (exitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"codex-auth 退出码 {exitCode}" : stderr.Trim());
 
@@ -102,7 +108,7 @@ public static class CodexService
 
     public static async Task SwitchAccountAsync(string target, CancellationToken ct = default)
     {
-        var (exitCode, _, stderr) = await RunAsync("codex-auth", $"switch \"{target}\"", ct);
+        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), $"switch \"{target}\"", ct);
         if (exitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"切换失败（{exitCode}）" : stderr.Trim());
     }

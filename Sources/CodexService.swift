@@ -160,8 +160,24 @@ enum CodexServiceError: LocalizedError {
 }
 
 final class CodexService {
-    static let authPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".local/bin/codex-auth").path
+    /// 优先使用应用内置的独立原生 `codex-auth` 二进制，无需用户安装 Node.js 或全局 CLI。
+    static var authPath: String {
+        let fm = FileManager.default
+        let bundleURL = Bundle.main.bundleURL
+        let candidates: [String] = [
+            bundleURL.appendingPathComponent("Contents/Helpers/codex-auth").path,
+            Bundle.main.resourceURL?.appendingPathComponent("codex-auth").path,
+            bundleURL.appendingPathComponent("Contents/MacOS/codex-auth").path,
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex-auth").path,
+            "/opt/homebrew/bin/codex-auth",
+            "/usr/local/bin/codex-auth"
+        ].compactMap { $0 }
+
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        return candidates.first ?? "/usr/local/bin/codex-auth"
+    }
     static let chatGPTAppURL = URL(fileURLWithPath: "/Applications/ChatGPT.app")
     static let chatGPTBundleID = "com.openai.codex"
 
