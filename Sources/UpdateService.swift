@@ -68,6 +68,7 @@ struct PendingUpdateInfo: Codable {
     let version: String
     let zipPath: String
     let sha256: String
+    let releaseNotes: String?
     let downloadedAt: TimeInterval
 }
 
@@ -147,7 +148,7 @@ final class UpdateService {
     }
 
     /// 后台静默下载更新包并严格校验 SHA-256，完成后保存 pending.json 供立即重启更新或下次启动自动应用。
-    static func stageUpdate(version: String, asset: UpdateManifest.PlatformAsset) throws -> PendingUpdateInfo {
+    static func stageUpdate(version: String, asset: UpdateManifest.PlatformAsset, releaseNotes: String? = nil) throws -> PendingUpdateInfo {
         guard let url = URL(string: asset.url), isAllowedUpdateURL(url) else {
             throw UpdateServiceError.invalidFeedURL
         }
@@ -179,6 +180,7 @@ final class UpdateService {
             version: version,
             zipPath: zipURL.path,
             sha256: actualSHA,
+            releaseNotes: releaseNotes,
             downloadedAt: Date().timeIntervalSince1970
         )
         let metaData = try JSONEncoder().encode(info)

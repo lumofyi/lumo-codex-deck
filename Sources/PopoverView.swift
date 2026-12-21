@@ -106,6 +106,9 @@ struct PopoverView: View {
             accountsSection
             tiboCard
             footer
+            if model.showsBottomUpdateCard, let version = model.readyUpdateVersion {
+                bottomUpdateCard(version: version)
+            }
         }
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
@@ -197,27 +200,6 @@ struct PopoverView: View {
                 model.accounts.first(where: { $0.switchKey == key })?.displayName
             } ?? "新账号"
             banner("正在切换到 \(target)…", icon: "arrow.left.arrow.right", tint: .orange)
-        } else if let ready = model.readyUpdateVersion {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                Text("新版本 v\(ready) 已就绪")
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("立即更新") {
-                    model.installReadyUpdateIfAvailable()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.mini)
-                .tint(brandBlue)
-            }
-            .foregroundStyle(brandBlue)
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(brandBlue.opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(brandBlue.opacity(0.22), lineWidth: 0.6))
         } else if let error = model.refreshError {
             banner("刷新失败：\(error)", icon: "exclamationmark.triangle.fill", tint: .red)
         } else if let invalid = model.accounts.first(where: { $0.needsRelogin }) {
@@ -480,6 +462,66 @@ struct PopoverView: View {
             .accessibilityLabel("退出 CodexDeck")
         }
         .frame(height: 32)
+    }
+
+    // MARK: - Bottom update card (with release notes & prominent button)
+
+    private func bottomUpdateCard(version: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                Text("发现新版本 v\(version)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer(minLength: 4)
+                Text("已下载就绪")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(brandBlue)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(brandBlue.opacity(0.12)))
+            }
+
+            if let notes = model.readyUpdateNotes, !notes.isEmpty {
+                Text(notes)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("更新包已在后台校验完成，点击立即更新或下次打开时自动升级。")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Button("稍后") {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        model.dismissUpdateBanner()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+
+                Button(action: { model.installReadyUpdateIfAvailable() }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("立即更新")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .tint(brandBlue)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14, highlighted: true, tint: brandBlue)
     }
 
     // MARK: - Settings page (progressive disclosure)

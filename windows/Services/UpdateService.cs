@@ -22,7 +22,7 @@ public static class UpdateService
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
-    public static string CurrentVersion => "1.5.1";
+    public static string CurrentVersion => "1.5.2";
 
     public static string? ResolveFeedUrl()
     {

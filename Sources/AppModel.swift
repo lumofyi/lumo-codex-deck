@@ -166,6 +166,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isInstallingUpdate = false
     @Published private(set) var availableUpdateVersion: String?
     @Published private(set) var readyUpdateVersion: String?
+    @Published private(set) var readyUpdateNotes: String?
+    @Published private(set) var updateBannerDismissed = false
     @Published private(set) var updateStatusText: String?
     @Published private(set) var now = Date()
     @Published var isChatGPTRunning = false
@@ -227,11 +229,14 @@ final class AppModel: ObservableObject {
 
     var showsStatusBanner: Bool {
         if isSwitching { return true }
-        if readyUpdateVersion != nil { return true }
         if refreshError != nil { return true }
         if accounts.contains(where: { $0.needsRelogin }) { return true }
         if lastMessage != nil { return true }
         return false
+    }
+
+    var showsBottomUpdateCard: Bool {
+        readyUpdateVersion != nil && !updateBannerDismissed
     }
 
     init(startAutomatically: Bool = true) {
@@ -906,6 +911,8 @@ final class AppModel: ObservableObject {
                     case .upToDate(let current):
                         self.availableUpdateVersion = nil
                         self.readyUpdateVersion = nil
+                        self.readyUpdateNotes = nil
+                        self.updateBannerDismissed = false
                         self.pendingUpdateAsset = nil
                         self.pendingUpdateInfo = nil
                         self.updateStatusText = userInitiated ? "已是最新版 v\(current)" : nil
@@ -913,7 +920,10 @@ final class AppModel: ObservableObject {
                         self.availableUpdateVersion = manifest.version
                         self.pendingUpdateAsset = asset
                         // 发现新版本后自动在后台静默下载并校验，准备好随时点击更新或下次启动自动更新。
-                        self.downloadUpdate(version: manifest.version, asset: asset, applyImmediately: false)
+                        self.downloadUpdate(version: manifest.version,
+                                            asset: asset,
+                                            releaseNotes: manifest.releaseNotes,
+                                            applyImmediately: false)
                     }
                 case .failure(let error):
                     self.updateStatusText = userInitiated ? "检查失败" : nil
@@ -925,12 +935,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func downloadUpdate(version: String, asset: UpdateManifest.PlatformAsset, applyImmediately: Bool) {
+    private func downloadUpdate(version: String,
+                                asset: UpdateManifest.PlatformAsset,
+                                releaseNotes: String? = nil,
+                                applyImmediately: Bool) {
         guard !isDownloadingUpdate else { return }
         isDownloadingUpdate = true
         updateStatusText = "正在自动下载 v\(version)…"
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = Result { try UpdateService.stageUpdate(version: version, asset: asset) }
+            let result = Result {
+                try UpdateService.stageUpdate(version: version, asset: asset, releaseNotes: releaseNotes)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.isDownloadingUpdate = false
@@ -938,6 +953,8 @@ final class AppModel: ObservableObject {
                 case .success(let info):
                     self.pendingUpdateInfo = info
                     self.readyUpdateVersion = info.version
+                    self.readyUpdateNotes = info.releaseNotes?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.updateBannerDismissed = false
                     self.updateStatusText = "v\(info.version) 已下载就绪，重启即更新"
                     if applyImmediately {
                         self.applyReadyUpdate(info)
@@ -950,6 +967,10 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func dismissUpdateBanner() {
+        updateBannerDismissed = true
     }
 
     func installReadyUpdateIfAvailable() {

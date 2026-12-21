@@ -114,30 +114,45 @@ jobs:
     needs: [ build-macos, build-windows ]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Generate latest.json
+      - name: Generate latest.json with changelog notes
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-          cat > artifacts/latest.json <<EOF
-          {
-            "version": "${VERSION}",
-            "releaseNotes": "CodexDeck ${GITHUB_REF_NAME} 自动构建发布",
-            "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "platforms": {
-              "darwin-arm64": {
-                "url": "${BASE}/${{ needs.build-macos.outputs.asset_name }}",
-                "sha256": "${{ needs.build-macos.outputs.sha256 }}"
-              },
-              "win-x64": {
-                "url": "${BASE}/${{ needs.build-windows.outputs.asset_name }}",
-                "sha256": "${{ needs.build-windows.outputs.sha256 }}"
+          python3 - << 'PY' > artifacts/latest.json
+          import json, os, re, datetime
+          version = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['GITHUB_REF_NAME']}"
+          notes = f"Lumo CodexDeck v{version} 更新"
+          try:
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              m = re.search(rf"## v{re.escape(version)}\b.*?\n(.*?)(?=\n## v|\Z)", text, re.S)
+              if m:
+                  lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip() and not ln.strip().startswith("###")]
+                  if lines:
+                      notes = "\n".join(lines)[:600]
+          except Exception:
+              pass
+          data = {
+              "version": version,
+              "releaseNotes": notes,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "darwin-arm64": {
+                      "url": f"{base}/Lumo-CodexDeck-{version}-macOS-arm64.zip",
+                      "sha256": "${{ needs.build-macos.outputs.sha256 }}".strip()
+                  },
+                  "win-x64": {
+                      "url": f"{base}/Lumo-CodexDeck-{version}-win-x64.zip",
+                      "sha256": "${{ needs.build-windows.outputs.sha256 }}".strip()
+                  }
               }
-            }
           }
-          EOF
+          print(json.dumps(data, ensure_ascii=False, indent=2))
+          PY
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
