@@ -395,6 +395,106 @@ final class CodexService {
         NSWorkspace.shared.openApplication(at: chatGPTAppURL, configuration: config) { _, _ in }
     }
 
+    // MARK: - Codex CLI & experimental hot switch
+
+    struct CLIInfo: Equatable {
+        let codexPath: String?
+        let codextPath: String?
+
+        var isInstalled: Bool { codexPath != nil || codextPath != nil }
+        var hasCodext: Bool { codextPath != nil }
+
+        var preferredExecutable: String? { codextPath ?? codexPath }
+
+        var statusSummary: String {
+            if let _ = codextPath, let _ = codexPath {
+                return "已检测到 codext（无重启）与 codex"
+            }
+            if codextPath != nil {
+                return "已检测到 codext（支持免重启切换）"
+            }
+            if codexPath != nil {
+                return "已检测到 codex（切换后重启终端会话生效）"
+            }
+            return "未检测到 Codex CLI"
+        }
+    }
+
+    static func detectCodexCLI() -> CLIInfo {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let searchDirs = [
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.bun/bin"
+        ]
+        func findBinary(_ name: String) -> String? {
+            for dir in searchDirs {
+                let candidate = "\(dir)/\(name)"
+                if fm.isExecutableFile(atPath: candidate) { return candidate }
+            }
+            return nil
+        }
+        return CLIInfo(codexPath: findBinary("codex"), codextPath: findBinary("codext"))
+    }
+
+    /// 打开系统终端并直接启动 `codext`（优先，支持无重启热切号）或 `codex`。
+    @discardableResult
+    static func openTerminalWithCLI(preferCodext: Bool = true) -> Bool {
+        let info = detectCodexCLI()
+        let command: String
+        if preferCodext, let path = info.codextPath {
+            command = shellEscape(path)
+        } else if let path = info.codexPath {
+            command = shellEscape(path)
+        } else if let path = info.codextPath {
+            command = shellEscape(path)
+        } else {
+            command = "echo '未检测到 codex / codext，可运行: npm i -g @openai/codex 或 npm i -g @loongphy/codext'"
+        }
+
+        let escapedForAppleScript = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let scriptSource = """
+        tell application "Terminal"
+            activate
+            do script "\(escapedForAppleScript)"
+        end tell
+        """
+        guard let script = NSAppleScript(source: scriptSource) else { return false }
+        var errorDict: NSDictionary?
+        script.executeAndReturnError(&errorDict)
+        return errorDict == nil
+    }
+
+    /// 实验性：通过 `codex-auth app` 注入托管 `codext` CLI 启动桌面端，实现切换免重启。
+    static func launchHotSwitchApp(completion: @escaping (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = run(["app", "--platform", "mac"], timeout: 45)
+            DispatchQueue.main.async {
+                guard result.launched else {
+                    completion(.failure(CodexServiceError.launchFailed(result.stderr)))
+                    return
+                }
+                guard result.status == 0 else {
+                    let message = [result.stderr, result.stdout]
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                    completion(.failure(CodexServiceError.commandFailed(message.isEmpty ? "codex-auth app 启动失败（\(result.status)）" : message)))
+                    return
+                }
+                completion(.success(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        }
+    }
+
+    private static func shellEscape(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// Restarts the running ChatGPT/Codex desktop app so it picks up the new auth.json.
     /// Calls completion on the main queue with (wasRunning, error).
     static func restartChatGPTIfRunning(completion: @escaping (Bool, Error?) -> Void) {

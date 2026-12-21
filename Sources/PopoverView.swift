@@ -390,19 +390,35 @@ struct PopoverView: View {
 
             Button(action: { model.openChatGPT() }) {
                 HStack(spacing: 4.5) {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 10.5, weight: .medium))
+                    Image(systemName: model.experimentalHotSwitch ? "bolt.fill" : "arrow.up.forward.app")
+                        .font(.system(size: 10, weight: .medium))
                     Text("ChatGPT")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .help("打开或激活 ChatGPT 桌面端")
+            .help(model.experimentalHotSwitch ? "通过 codex-auth app 以无重启模式启动 ChatGPT" : "打开或激活 ChatGPT 桌面端")
+
+            Button(action: { model.openCodexCLI() }) {
+                HStack(spacing: 4) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10, weight: .medium))
+                    Text("CLI")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(.primary.opacity(0.85))
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .help(model.cliInfo.statusSummary)
 
             Spacer(minLength: 0)
 
@@ -459,9 +475,20 @@ struct PopoverView: View {
                 nativeSettingRow(
                     icon: "arrow.triangle.2.circlepath",
                     title: "切换后自动重启 ChatGPT",
-                    subtitle: "让桌面端立即加载新凭据",
+                    subtitle: model.experimentalHotSwitch ? "已由无重启模式接管" : "让桌面端立即加载新凭据",
                     isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
                 )
+                .disabled(model.experimentalHotSwitch)
+                .opacity(model.experimentalHotSwitch ? 0.5 : 1.0)
+                rowDivider
+                nativeSettingRow(
+                    icon: "bolt.horizontal.circle",
+                    title: "实验性：无重启切换",
+                    subtitle: "通过 codex-auth app 注入，切换免重启",
+                    isOn: Binding(get: { model.experimentalHotSwitch }, set: { model.setExperimentalHotSwitch($0) })
+                )
+                rowDivider
+                cliStatusRow
                 rowDivider
                 nativeSettingRow(
                     icon: "power",
@@ -510,6 +537,34 @@ struct PopoverView: View {
         }
         .padding(14)
         .frame(width: panelWidth, height: model.desiredPanelHeight, alignment: .top)
+    }
+
+    private var cliStatusRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "terminal")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(model.cliInfo.isInstalled ? .green : .secondary)
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill((model.cliInfo.isInstalled ? Color.green : Color.primary).opacity(0.08))
+                )
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Codex CLI")
+                    .font(.system(size: 12, weight: .medium))
+                Text(model.cliInfo.statusSummary)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button(model.cliInfo.isInstalled ? "打开终端" : "安装指引") {
+                model.openCodexCLI()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(height: 44)
     }
 
     private var updateActionRow: some View {

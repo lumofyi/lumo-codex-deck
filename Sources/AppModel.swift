@@ -156,9 +156,11 @@ final class AppModel: ObservableObject {
     @Published var transientTitle: String?
     @Published var hoveredAccountKey: String?
     @Published private(set) var autoRestart: Bool
+    @Published private(set) var experimentalHotSwitch: Bool
     @Published private(set) var loginItemEnabled: Bool
     @Published private(set) var tiboRemindersEnabled: Bool
     @Published private(set) var autoCheckUpdates: Bool
+    @Published private(set) var cliInfo = CodexService.detectCodexCLI()
     @Published private(set) var isCheckingUpdate = false
     @Published private(set) var isInstallingUpdate = false
     @Published private(set) var availableUpdateVersion: String?
@@ -180,6 +182,7 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let autoRestartKey = "autoRestartChatGPT"
+    private let experimentalHotSwitchKey = "experimentalHotSwitch"
     private let tiboRemindersKey = "tiboRemindersEnabled"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
     private let notifiedTiboKeysKey = "tiboNotifiedKeys"
@@ -209,7 +212,7 @@ final class AppModel: ObservableObject {
 
     var desiredPanelHeight: CGFloat {
         if loginKind != nil { return 446 }
-        if showingSettings { return 348 }
+        if showingSettings { return 438 }
 
         var h: CGFloat = 28 + 38 // 外边距 + Header
         if showsStatusBanner { h += 10 + 30 }
@@ -244,8 +247,14 @@ final class AppModel: ObservableObject {
     }
 
     init(startAutomatically: Bool = true) {
-        defaults.register(defaults: [autoRestartKey: true, tiboRemindersKey: true, autoCheckUpdatesKey: true])
+        defaults.register(defaults: [
+            autoRestartKey: true,
+            experimentalHotSwitchKey: false,
+            tiboRemindersKey: true,
+            autoCheckUpdatesKey: true
+        ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
+        experimentalHotSwitch = defaults.bool(forKey: experimentalHotSwitchKey)
         tiboRemindersEnabled = defaults.bool(forKey: tiboRemindersKey)
         autoCheckUpdates = defaults.bool(forKey: autoCheckUpdatesKey)
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
@@ -300,6 +309,8 @@ final class AppModel: ObservableObject {
     private func refreshRuntimeState() {
         let running = !CodexService.runningChatGPTApps().isEmpty
         if running != isChatGPTRunning { isChatGPTRunning = running }
+        let detected = CodexService.detectCodexCLI()
+        if detected != cliInfo { cliInfo = detected }
     }
 
     // MARK: - Loading
@@ -571,6 +582,14 @@ final class AppModel: ObservableObject {
 
     private func finishSwitchSuccess(targetName: String, wasRunning: Bool) {
         lastMessageIsError = false
+        if experimentalHotSwitch {
+            lastMessage = cliInfo.hasCodext
+                ? "已切换到 \(targetName)（无重启模式 · 桌面端与 codext 生效）"
+                : "已切换到 \(targetName)（无重启模式 · 已写入 auth.json）"
+            showTransientTitle("已切到 \(targetName)")
+            refreshFromAPI(userInitiated: false)
+            return
+        }
         let shouldRestart = autoRestart && wasRunning
 
         if shouldRestart {
@@ -797,6 +816,20 @@ final class AppModel: ObservableObject {
         defaults.set(enabled, forKey: autoRestartKey)
     }
 
+    func setExperimentalHotSwitch(_ enabled: Bool) {
+        experimentalHotSwitch = enabled
+        defaults.set(enabled, forKey: experimentalHotSwitchKey)
+        if enabled {
+            lastMessage = "已开启实验性无重启模式（请用「ChatGPT」按钮启动）"
+            lastMessageIsError = false
+        }
+    }
+
+    func openCodexCLI() {
+        refreshRuntimeState()
+        _ = CodexService.openTerminalWithCLI(preferCodext: true)
+    }
+
     func setAutoCheckUpdates(_ enabled: Bool) {
         autoCheckUpdates = enabled
         defaults.set(enabled, forKey: autoCheckUpdatesKey)
@@ -908,6 +941,24 @@ final class AppModel: ObservableObject {
     }
 
     func openChatGPT() {
+        if experimentalHotSwitch {
+            lastMessage = "正在通过 codex-auth app 启动桌面端…"
+            lastMessageIsError = false
+            CodexService.launchHotSwitchApp { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.lastMessage = "已以无重启模式启动 ChatGPT"
+                    self.lastMessageIsError = false
+                case .failure(let error):
+                    self.lastMessage = "无重启启动失败，已回退普通启动"
+                    self.lastMessageIsError = true
+                    self.showAlert(title: "codex-auth app 启动失败", message: error.localizedDescription)
+                    CodexService.activateChatGPT()
+                }
+            }
+            return
+        }
         CodexService.activateChatGPT()
     }
 
