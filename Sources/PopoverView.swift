@@ -54,6 +54,7 @@ struct PanelHeightPreferenceKey: PreferenceKey {
 struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveringQuit = false
 
     private let panelWidth: CGFloat = 368
     private let brandBlue = Color.accentColor
@@ -385,6 +386,7 @@ struct PopoverView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(Capsule().fill(Color.primary.opacity(0.055)))
+        .help(label == "48H" ? "未来 48 小时全员重置预测概率（仅供参考）" : "未来 24 小时全员重置预测概率（仅供参考）")
     }
 
     // MARK: - Footer toolbar
@@ -452,14 +454,16 @@ struct PopoverView: View {
             Button(action: { model.quit() }) {
                 Image(systemName: "power")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(hoveringQuit ? Color.red : Color.secondary)
                     .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.primary.opacity(0.055)))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+                    .background(Circle().fill(hoveringQuit ? Color.red.opacity(0.12) : Color.primary.opacity(0.055)))
+                    .overlay(Circle().strokeBorder(hoveringQuit ? Color.red.opacity(0.24) : Color.primary.opacity(0.07), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .help("退出 CodexDeck")
-            .accessibilityLabel("退出 CodexDeck")
+            .onHover { hoveringQuit = $0 }
+            .animation(.easeOut(duration: 0.14), value: hoveringQuit)
+            .help("退出 Lumo CodexDeck")
+            .accessibilityLabel("退出 Lumo CodexDeck")
         }
         .frame(height: 32)
     }
@@ -541,8 +545,8 @@ struct PopoverView: View {
                         .appleGlassCircle()
                 }
                 .buttonStyle(.plain)
-                .help("返回")
-                .accessibilityLabel("返回")
+                .help("返回主面板")
+                .accessibilityLabel("返回主面板")
 
                 Text("设置")
                     .font(.system(size: 14.5, weight: .semibold))
@@ -803,6 +807,7 @@ struct AccountCardView: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!model.isSwitching)
+        .help(invalid ? "登录已失效，点按重新登录 \(account.displayName)" : (account.active ? "当前正在使用 \(account.displayName)" : "点按切换到 \(account.displayName)"))
         .onHover { inside in
             let interactive = !account.active || account.needsRelogin
             model.setHover(account.uniqueID, inside: inside && interactive && !model.isSwitching)
