@@ -425,7 +425,7 @@ struct PopoverView: View {
 
             Button(action: { model.openChatGPT() }) {
                 HStack(spacing: 4.5) {
-                    Image(systemName: model.experimentalHotSwitch ? "bolt.fill" : "arrow.up.forward.app")
+                    Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 10, weight: .medium))
                     Text("ChatGPT")
                         .font(.system(size: 11.5, weight: .medium))
@@ -437,7 +437,7 @@ struct PopoverView: View {
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .instantTooltip(model.experimentalHotSwitch ? "无重启启动桌面端" : "打开 ChatGPT", placement: .topCenter)
+            .instantTooltip("打开 ChatGPT", placement: .topCenter)
 
             Button(action: { model.openCodexCLI() }) {
                 HStack(spacing: 4) {
@@ -572,17 +572,8 @@ struct PopoverView: View {
                 nativeSettingRow(
                     icon: "arrow.triangle.2.circlepath",
                     title: "切换后自动重启 ChatGPT",
-                    subtitle: model.experimentalHotSwitch ? "已由无重启模式接管" : "让桌面端立即加载新凭据",
+                    subtitle: "让桌面端立即加载新凭据",
                     isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
-                )
-                .disabled(model.experimentalHotSwitch)
-                .opacity(model.experimentalHotSwitch ? 0.5 : 1.0)
-                rowDivider
-                nativeSettingRow(
-                    icon: "bolt.horizontal.circle",
-                    title: "实验性：无重启切换",
-                    subtitle: "通过 codex-auth app 注入，切换免重启",
-                    isOn: Binding(get: { model.experimentalHotSwitch }, set: { model.setExperimentalHotSwitch($0) })
                 )
                 rowDivider
                 cliStatusRow

@@ -395,7 +395,7 @@ final class CodexService {
         NSWorkspace.shared.openApplication(at: chatGPTAppURL, configuration: config) { _, _ in }
     }
 
-    // MARK: - Codex CLI & experimental hot switch
+    // MARK: - Codex CLI
 
     struct CLIInfo: Equatable {
         let codexPath: String?
@@ -496,28 +496,6 @@ final class CodexService {
             return true
         } catch {
             return false
-        }
-    }
-
-    /// 实验性：通过 `codex-auth app` 注入托管 `codext` CLI 启动桌面端，实现切换免重启。
-    static func launchHotSwitchApp(completion: @escaping (Result<String, Error>) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = run(["app", "--platform", "mac"], timeout: 45)
-            DispatchQueue.main.async {
-                guard result.launched else {
-                    completion(.failure(CodexServiceError.launchFailed(result.stderr)))
-                    return
-                }
-                guard result.status == 0 else {
-                    let message = [result.stderr, result.stdout]
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                        .joined(separator: "\n")
-                    completion(.failure(CodexServiceError.commandFailed(message.isEmpty ? "codex-auth app 启动失败（\(result.status)）" : message)))
-                    return
-                }
-                completion(.success(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
-            }
         }
     }
 
