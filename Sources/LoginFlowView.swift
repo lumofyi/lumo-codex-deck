@@ -89,6 +89,7 @@ struct LoginFlowView: View {
                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
             }
             .buttonStyle(.plain)
+            .disabled(model.loginStage == .finishing)
             .help("取消登录")
         }
         .frame(height: 48)
@@ -399,6 +400,7 @@ struct LoginFlowView: View {
                     Label("取消", systemImage: "xmark")
                 }
                 .buttonStyle(PillButtonStyle(tint: .primary, emphasized: false))
+                .disabled(model.loginStage == .finishing)
 
                 if model.loginStage == .failed {
                     Button(action: { model.retryLogin() }) {

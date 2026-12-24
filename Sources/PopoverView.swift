@@ -185,6 +185,7 @@ struct PopoverView: View {
 
     private var statusText: String {
         if model.isSwitching {
+            if let message = model.lastMessage { return message }
             if let alias = model.switchingTarget {
                 let name = model.accounts.first(where: { $0.switchKey == alias })?.displayName ?? alias
                 return "正在切换到 \(name)…"
@@ -206,7 +207,7 @@ struct PopoverView: View {
             let target = model.switchingTarget.flatMap { key in
                 model.accounts.first(where: { $0.switchKey == key })?.displayName
             } ?? "新账号"
-            banner("正在切换到 \(target)…", icon: "arrow.left.arrow.right", tint: .orange)
+            banner(model.lastMessage ?? "正在切换到 \(target)…", icon: "arrow.left.arrow.right", tint: .orange)
         } else if let error = model.refreshError {
             banner("刷新失败：\(error)", icon: "exclamationmark.triangle.fill", tint: .red)
         } else if let invalid = model.accounts.first(where: { $0.needsRelogin }) {

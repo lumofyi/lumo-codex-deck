@@ -48,11 +48,18 @@ public sealed partial class MainWindow : Window
         await CheckUpdatesAsync(userInitiated: true);
     }
 
-    private async Task LoadAccountsAsync(bool refreshApi)
+    private async Task LoadAccountsAsync(bool refreshApi, AccountInfo? target = null)
     {
-        StatusText.Text = refreshApi ? "正在刷新额度…" : "正在读取本地账号…";
+        if (!RefreshButton.IsEnabled) return;
+        RefreshButton.IsEnabled = false;
+        AccountsPanel.IsHitTestVisible = false;
+        StatusText.Text = target is null
+            ? (refreshApi ? "正在刷新额度…" : "正在读取本地账号…")
+            : $"正在切换到 {target.DisplayName}…";
         try
         {
+            if (target is not null)
+                await CodexService.SwitchAccountAsync(string.IsNullOrWhiteSpace(target.Alias) ? target.Email : target.Alias);
             var accounts = await CodexService.FetchAccountsAsync(refreshApi);
             AccountsPanel.Children.Clear();
             foreach (var acc in accounts)
@@ -60,11 +67,18 @@ public sealed partial class MainWindow : Window
                 var card = BuildAccountCard(acc);
                 AccountsPanel.Children.Add(card);
             }
-            StatusText.Text = $"已加载 {accounts.Count} 个账号";
+            StatusText.Text = target is null ? $"已加载 {accounts.Count} 个账号"
+                : target.IsVerifiedActive(accounts) ? $"已切换到 {target.DisplayName}，请手动重启已打开的桌面端"
+                : "未能确认目标账号，请刷新核对";
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"读取失败：{ex.Message}";
+            StatusText.Text = target is null ? $"读取失败：{ex.Message}" : $"切换未确认，请刷新核对。{ex.Message}";
+        }
+        finally
+        {
+            RefreshButton.IsEnabled = true;
+            AccountsPanel.IsHitTestVisible = true;
         }
     }
 
@@ -99,6 +113,12 @@ public sealed partial class MainWindow : Window
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"]
         });
 
+        if (!acc.Active)
+        {
+            var button = new Button { Content = "切换到此账号" };
+            button.Click += async (_, _) => await LoadAccountsAsync(refreshApi: false, target: acc);
+            stack.Children.Add(button);
+        }
         border.Child = stack;
         return border;
     }

@@ -56,7 +56,15 @@ struct AccountInfo {
         return "\(email)|\(number)"
     }
 
-    var switchKey: String { alias ?? email }
+    var switchKey: String { alias.flatMap { $0.isEmpty ? nil : $0 } ?? email }
+
+    func isVerifiedActive(in accounts: [AccountInfo]) -> Bool {
+        let active = accounts.filter(\.active)
+        guard active.count == 1, let current = active.first else { return false }
+        if let key = accountKey, !key.isEmpty { return current.accountKey == key }
+        let matches = accounts.filter { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+        return matches.count == 1 && matches[0].active
+    }
 
     var displayName: String {
         if let alias, alias.lowercased().hasPrefix("account") {
@@ -513,9 +521,11 @@ final class CodexService {
         }
         for app in apps { app.terminate() }
         waitForQuit(apps, deadline: Date().addingTimeInterval(5)) { stillAlive in
-            for app in stillAlive { app.forceTerminate() }
-            let delay = stillAlive.isEmpty ? 0.15 : 0.5
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard stillAlive.isEmpty else {
+                completion(false, CodexServiceError.commandFailed("ChatGPT 未在 5 秒内退出。请保存工作后手动重启 ChatGPT。"))
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
                 NSWorkspace.shared.openApplication(at: chatGPTAppURL, configuration: config) { _, error in

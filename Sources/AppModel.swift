@@ -204,7 +204,12 @@ final class AppModel: ObservableObject {
     private var notifiedTiboKeys: [String] = []
     private var lastTiboFetch: Date?
     private var lastUpdateCheck: Date?
-    private let resetStore = ResetStore()
+    private let resetStore: ResetStore
+    private var accountGeneration = 0
+    var fetchAccounts = CodexService.fetchAccounts
+    var performSwitch = CodexService.switchAccount
+    var restartChatGPT = CodexService.restartChatGPTIfRunning
+    var chatGPTRunning = { !CodexService.runningChatGPTApps().isEmpty }
     private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
@@ -237,7 +242,8 @@ final class AppModel: ObservableObject {
         readyUpdateVersion != nil && !updateBannerDismissed
     }
 
-    init(startAutomatically: Bool = true) {
+    init(startAutomatically: Bool = true, resetStore: ResetStore = ResetStore()) {
+        self.resetStore = resetStore
         defaults.register(defaults: [
             autoRestartKey: true,
             tiboRemindersKey: true,
@@ -308,22 +314,19 @@ final class AppModel: ObservableObject {
 
     // MARK: - Loading
 
-    private func loadInitialState() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let cached = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)
-            DispatchQueue.main.async {
-                if let cached { self.applyAccounts(cached) }
-                self.refreshFromAPI(userInitiated: false)
-            }
-        }
+    private func invalidateAccountReads() {
+        accountGeneration += 1
+        isRefreshing = false
     }
 
-    private func reloadCached(completion: @escaping () -> Void) {
+    private func loadInitialState() {
+        let generation = accountGeneration
         DispatchQueue.global(qos: .userInitiated).async {
-            let fetched = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)
+            let cached = try? self.fetchAccounts(false, 10)
             DispatchQueue.main.async {
-                if let fetched { self.applyAccounts(fetched) }
-                completion()
+                guard generation == self.accountGeneration else { return }
+                if let cached { self.applyAccounts(cached) }
+                self.refreshFromAPI(userInitiated: false)
             }
         }
     }
@@ -333,13 +336,15 @@ final class AppModel: ObservableObject {
     }
 
     func refreshFromAPI(userInitiated: Bool) {
-        guard !isRefreshing else { return }
+        guard !isRefreshing, !isSwitching, loginKind == nil else { return }
+        accountGeneration += 1
+        let generation = accountGeneration
         isRefreshing = true
         DispatchQueue.global(qos: .utility).async {
-            let result = Result { try CodexService.fetchAccounts(refreshAPI: true, timeout: 30) }
+            let result = Result { try self.fetchAccounts(true, 30) }
             DispatchQueue.main.async {
+                guard generation == self.accountGeneration else { return }
                 self.isRefreshing = false
-                if self.isSwitching { return }
                 switch result {
                 case .success(let fresh):
                     self.lastRefreshDate = Date()
@@ -540,9 +545,10 @@ final class AppModel: ObservableObject {
         guard !account.active else { return }
         let target = account.switchKey
         let targetName = account.displayName
-        let wasRunning = !CodexService.runningChatGPTApps().isEmpty
+        let wasRunning = chatGPTRunning()
         refreshRuntimeState()
 
+        invalidateAccountReads()
         isSwitching = true
         switchingTarget = target
         clearTransientTitle()
@@ -551,26 +557,37 @@ final class AppModel: ObservableObject {
         refreshError = nil
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try CodexService.switchAccount(to: target) }
+            let result = Result {
+                _ = try self.performSwitch(target, 130)
+                return Result { try self.fetchAccounts(false, 10) }
+            }
             DispatchQueue.main.async {
+                let message: String
                 switch result {
                 case .failure(let error):
-                    self.isSwitching = false
-                    self.switchingTarget = nil
-                    let message = error.localizedDescription
-                    self.lastMessage = "切换失败：\(AppFormat.shortMessage(message))"
-                    self.lastMessageIsError = true
-                    self.showAlert(title: "切换账号失败", message: message)
-
-                case .success:
-                    self.reloadCached {
-                        self.isSwitching = false
-                        self.switchingTarget = nil
+                    message = error.localizedDescription
+                case .success(.failure(let error)):
+                    message = "切换命令已执行，无法核实当前账号：\(error.localizedDescription)"
+                case .success(.success(let fresh)):
+                    self.applyAccounts(fresh)
+                    if account.isVerifiedActive(in: fresh) {
                         self.finishSwitchSuccess(targetName: targetName, wasRunning: wasRunning)
+                        return
                     }
+                    message = "当前账号与目标账号不一致，请刷新后核对。"
                 }
+                self.lastMessage = "切换未确认：\(AppFormat.shortMessage(message))"
+                self.lastMessageIsError = true
+                self.finishAccountOperation()
+                self.showAlert(title: "未能确认账号切换", message: message)
             }
         }
+    }
+
+    private func finishAccountOperation() {
+        switchingTarget = nil
+        isSwitching = false
+        refreshFromAPI(userInitiated: false)
     }
 
     private func finishSwitchSuccess(targetName: String, wasRunning: Bool) {
@@ -580,7 +597,7 @@ final class AppModel: ObservableObject {
         if shouldRestart {
             lastMessage = "已切换到 \(targetName)，正在重启 ChatGPT…"
             showTransientTitle("重启 ChatGPT…")
-            CodexService.restartChatGPTIfRunning { [weak self] didRestart, error in
+            restartChatGPT { [weak self] didRestart, error in
                 guard let self else { return }
                 if let error {
                     self.lastMessage = "已切换到 \(targetName)，但重启 ChatGPT 失败"
@@ -594,12 +611,12 @@ final class AppModel: ObservableObject {
                     self.lastMessage = "已切换到 \(targetName)"
                     self.showTransientTitle("已切到 \(targetName)")
                 }
-                self.refreshFromAPI(userInitiated: false)
+                self.finishAccountOperation()
             }
         } else {
             lastMessage = wasRunning ? "已切换到 \(targetName)（未自动重启 ChatGPT）" : "已切换到 \(targetName)"
             showTransientTitle("已切到 \(targetName)")
-            refreshFromAPI(userInitiated: false)
+            finishAccountOperation()
         }
     }
 
@@ -619,12 +636,12 @@ final class AppModel: ObservableObject {
     }
 
     func retryLogin() {
-        guard let kind = loginKind, !isSwitching else { return }
+        guard let kind = loginKind, loginStage == .failed, !isSwitching else { return }
         startLogin(kind)
     }
 
     func cancelLogin() {
-        guard loginKind != nil else { return }
+        guard loginKind != nil, loginStage != .finishing else { return }
         loginGeneration += 1
         loginSession?.cancel()
         loginSession = nil
@@ -635,6 +652,7 @@ final class AppModel: ObservableObject {
         loginCopied = false
         loginWasChatGPTRunning = false
         loginCopiedWork?.cancel()
+        finishAccountOperation()
         lastMessage = "已取消登录"
         lastMessageIsError = false
     }
@@ -658,6 +676,7 @@ final class AppModel: ObservableObject {
     }
 
     private func startLogin(_ kind: LoginKind) {
+        invalidateAccountReads()
         loginGeneration += 1
         loginSession?.cancel()
         loginKind = kind
@@ -700,7 +719,7 @@ final class AppModel: ObservableObject {
             loginError = nil
             loginStage = .starting
             loginCopied = false
-
+            finishAccountOperation()
         case .failure(let message):
             loginStage = .failed
             loginError = AppFormat.shortMessage(message)
@@ -749,7 +768,7 @@ final class AppModel: ObservableObject {
                 guard let active = fetched.first(where: { $0.active }) else {
                     self.lastMessage = "登录成功，但未能读取账号"
                     self.lastMessageIsError = true
-                    self.refreshFromAPI(userInitiated: false)
+                    self.finishAccountOperation()
                     return
                 }
 
@@ -772,9 +791,10 @@ final class AppModel: ObservableObject {
                 self.lastMessage = message
                 self.lastMessageIsError = isError
 
-                if self.autoRestart && wasRunning {
+                if !isError && self.autoRestart && wasRunning {
+                    self.isSwitching = true
                     self.lastMessage = message + "，正在重启 ChatGPT…"
-                    CodexService.restartChatGPTIfRunning { [weak self] didRestart, error in
+                    self.restartChatGPT { [weak self] didRestart, error in
                         guard let self else { return }
                         if let error {
                             self.lastMessage = message + "，但重启 ChatGPT 失败"
@@ -785,10 +805,10 @@ final class AppModel: ObservableObject {
                         } else {
                             self.lastMessage = message
                         }
-                        self.refreshFromAPI(userInitiated: false)
+                        self.finishAccountOperation()
                     }
                 } else {
-                    self.refreshFromAPI(userInitiated: false)
+                    self.finishAccountOperation()
                 }
             }
         }
@@ -1042,6 +1062,7 @@ final class AppModel: ObservableObject {
     }
 
     private func showAlert(title: String, message: String) {
+        guard NSApp != nil else { return }
         // 异步显示警告，避免在回调栈内阻塞菜单栏或定时器 RunLoop。
         DispatchQueue.main.async {
             let alert = NSAlert()

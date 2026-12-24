@@ -14,6 +14,15 @@ public sealed record AccountInfo(
     double? WeeklyUsedPercent
 )
 {
+    public bool IsVerifiedActive(List<AccountInfo> accounts)
+    {
+        var active = accounts.Where(x => x.Active).ToList();
+        if (active.Count != 1) return false;
+        if (!string.IsNullOrEmpty(AccountKey)) return active[0].AccountKey == AccountKey;
+        return string.Equals(active[0].Email, Email, StringComparison.OrdinalIgnoreCase)
+            && accounts.Count(x => string.Equals(x.Email, Email, StringComparison.OrdinalIgnoreCase)) == 1;
+    }
+
     public string DisplayName
     {
         get
@@ -57,7 +66,7 @@ public static class CodexService
 
     public static async Task<List<AccountInfo>> FetchAccountsAsync(bool refreshApi, CancellationToken ct = default)
     {
-        var args = refreshApi ? "list --json" : "list --json --skip-api";
+        var args = refreshApi ? new[] { "list", "--json" } : new[] { "list", "--json", "--skip-api" };
         var (exitCode, stdout, stderr) = await RunAsync(ResolveAuthExecutable(), args, ct);
         if (exitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"codex-auth 退出码 {exitCode}" : stderr.Trim());
@@ -108,26 +117,34 @@ public static class CodexService
 
     public static async Task SwitchAccountAsync(string target, CancellationToken ct = default)
     {
-        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), $"switch \"{target}\"", ct);
+        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), new[] { "switch", target }, ct);
         if (exitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"切换失败（{exitCode}）" : stderr.Trim());
     }
 
-    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string fileName, string arguments, CancellationToken ct)
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string fileName, string[] arguments, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
-            Arguments = arguments,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        foreach (var argument in arguments) psi.ArgumentList.Add(argument);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(arguments[0] == "switch" ? 130 : 30));
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动 {fileName}");
-        var outTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var errTask = proc.StandardError.ReadToEndAsync(ct);
-        await Task.WhenAll(proc.WaitForExitAsync(ct), outTask, errTask);
+        using var registration = timeout.Token.Register(() =>
+        {
+            try { proc.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        });
+        var outTask = proc.StandardOutput.ReadToEndAsync(timeout.Token);
+        var errTask = proc.StandardError.ReadToEndAsync(timeout.Token);
+        await Task.WhenAll(proc.WaitForExitAsync(timeout.Token), outTask, errTask);
         return (proc.ExitCode, await outTask, await errTask);
     }
 }

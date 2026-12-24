@@ -35,10 +35,10 @@
             <FontIcon Glyph="&#xE77B;" FontSize="22" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <TextBlock Text="CodexDeck" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <TextBlock x:Name="StatusText" Text="正在读取本地账号…" Style="{StaticResource CaptionTextBlockStyle}"
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="正在读取本地账号…" Style="{StaticResource CaptionTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
-            <Button Grid.Column="2" Content="刷新" Click="OnRefreshClicked" Style="{StaticResource AccentButtonStyle}" />
+            <Button Grid.Column="2" x:Name="RefreshButton" Content="刷新" Click="OnRefreshClicked" Style="{StaticResource AccentButtonStyle}" />
         </Grid>
 
         <!-- 账号卡片列表（Fluent 2 LayerFillColorDefaultBrush 卡片） -->
@@ -59,7 +59,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="VersionText" Text="版本 v1.1.0" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="VersionText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock x:Name="UpdateStatusText" Text="自动检查 GitHub Releases / 更新服务器"
                                Style="{StaticResource CaptionTextBlockStyle}"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
