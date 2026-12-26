@@ -131,6 +131,9 @@ struct PopoverView: View {
                 bottomUpdateCard(version: version)
                     .zIndex(20)
             }
+            brandCreditFooter
+                .onHover { updateHoveredSection("brand", inside: $0) }
+                .zIndex(hoveredSection == "brand" ? 500 : 25)
         }
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
@@ -862,6 +865,28 @@ struct PopoverView: View {
         .frame(height: 32)
     }
 
+    private var brandCreditFooter: some View {
+        Button(action: { model.openExternalURL("https://lumofyi.com") }) {
+            HStack(spacing: 3.5) {
+                Text("简光")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("lumofyi.com")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                Text("出品")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .instantTooltip("访问简光导航（https://lumofyi.com）", placement: .topCenter, maxWidth: 210)
+    }
+
     // MARK: - Bottom update card (with release notes & prominent button)
 
     private func bottomUpdateCard(version: String) -> some View {
@@ -999,12 +1024,18 @@ struct PopoverView: View {
                     .font(.system(size: 9))
                 Text("令牌仅存本机 ·")
                     .font(.system(size: 10))
-                Button("简光导航 lumofyi.com") {
-                    model.openExternalURL("https://lumofyi.com")
+                Button(action: { model.openExternalURL("https://lumofyi.com") }) {
+                    HStack(spacing: 2.5) {
+                        Text("简光")
+                            .foregroundStyle(.secondary)
+                        Text("lumofyi.com")
+                            .foregroundStyle(brandBlue)
+                        Text("出品")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 10, weight: .medium))
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(brandBlue)
                 .help("访问简光导航（lumofyi.com）")
                 Text("·")
                     .font(.system(size: 10))

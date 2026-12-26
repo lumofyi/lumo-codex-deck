@@ -47,25 +47,31 @@
         </ScrollViewer>
 
         <!-- 底部设置与自动更新 -->
-        <Border Grid.Row="2"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Padding="12,10">
-            <Grid ColumnSpacing="8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="VersionText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <TextBlock x:Name="UpdateStatusText" Text="自动检查 GitHub Releases / 更新服务器"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-                <Button Grid.Column="1" x:Name="CheckUpdateButton" Content="检查更新" Click="OnCheckUpdateClicked" />
-            </Grid>
-        </Border>
+        <StackPanel Grid.Row="2" Spacing="8">
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,10">
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="VersionText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="UpdateStatusText" Text="自动检查 GitHub Releases / 更新服务器"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="CheckUpdateButton" Content="检查更新" Click="OnCheckUpdateClicked" />
+                </Grid>
+            </Border>
+            <HyperlinkButton Content="简光 lumofyi.com 出品"
+                             NavigateUri="https://lumofyi.com"
+                             HorizontalAlignment="Center"
+                             Padding="6,2"
+                             FontSize="11" />
+        </StackPanel>
     </Grid>
 </Window>
