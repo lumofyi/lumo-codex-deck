@@ -137,6 +137,25 @@ enum LoginKind: Equatable {
     }
 }
 
+enum UsageMode: String, CaseIterable, Equatable {
+    case desktop
+    case cli
+
+    var title: String {
+        switch self {
+        case .desktop: return "桌面端"
+        case .cli: return "CLI 模式"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .desktop: return "macwindow"
+        case .cli: return "terminal"
+        }
+    }
+}
+
 enum LoginStage: Equatable {
     case starting
     case waitingApproval
@@ -156,6 +175,7 @@ final class AppModel: ObservableObject {
     @Published var transientTitle: String?
     @Published var hoveredAccountKey: String?
     @Published private(set) var autoRestart: Bool
+    @Published private(set) var usageMode: UsageMode
     @Published private(set) var loginItemEnabled: Bool
     @Published private(set) var tiboRemindersEnabled: Bool
     @Published private(set) var autoCheckUpdates: Bool
@@ -188,6 +208,7 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let autoRestartKey = "autoRestartChatGPT"
+    private let usageModeKey = "usageMode"
     private let tiboRemindersKey = "tiboRemindersEnabled"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
     private let notifiedTiboKeysKey = "tiboNotifiedKeys"
@@ -247,10 +268,12 @@ final class AppModel: ObservableObject {
         self.resetStore = resetStore
         defaults.register(defaults: [
             autoRestartKey: true,
+            usageModeKey: UsageMode.desktop.rawValue,
             tiboRemindersKey: true,
             autoCheckUpdatesKey: true
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
+        usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
         tiboRemindersEnabled = defaults.bool(forKey: tiboRemindersKey)
         autoCheckUpdates = defaults.bool(forKey: autoCheckUpdatesKey)
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
@@ -619,6 +642,14 @@ final class AppModel: ObservableObject {
 
     private func finishSwitchSuccess(targetName: String, wasRunning: Bool) {
         lastMessageIsError = false
+        if usageMode == .cli {
+            lastMessage = cliInfo.hasCodext
+                ? "已切到 \(targetName)（CLI 已同步，codext 直接生效）"
+                : "已切到 \(targetName)（CLI 已同步，新开终端会话生效）"
+            showTransientTitle("CLI 已切到 \(targetName)")
+            finishAccountOperation()
+            return
+        }
         let shouldRestart = autoRestart && wasRunning
 
         if shouldRestart {
@@ -818,7 +849,7 @@ final class AppModel: ObservableObject {
                 self.lastMessage = message
                 self.lastMessageIsError = isError
 
-                if !isError && self.autoRestart && wasRunning {
+                if !isError && self.usageMode == .desktop && self.autoRestart && wasRunning {
                     self.isSwitching = true
                     self.lastMessage = message + "，正在重启 ChatGPT…"
                     self.restartChatGPT { [weak self] didRestart, error in
@@ -846,6 +877,15 @@ final class AppModel: ObservableObject {
     func setAutoRestart(_ enabled: Bool) {
         autoRestart = enabled
         defaults.set(enabled, forKey: autoRestartKey)
+    }
+
+    func setUsageMode(_ mode: UsageMode) {
+        guard usageMode != mode else { return }
+        usageMode = mode
+        defaults.set(mode.rawValue, forKey: usageModeKey)
+        refreshRuntimeState()
+        lastMessage = nil
+        lastMessageIsError = false
     }
 
     func openCodexCLI() {

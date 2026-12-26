@@ -39,7 +39,7 @@
 - **macOS 原生体验**：纯 Swift + AppKit + SwiftUI，采用 **Apple Liquid Glass（液态玻璃）** 材质（macOS 26+ 原生 `.glassEffect`，macOS 13–25 自动优雅降级为 `.ultraThinMaterial`）。
 - **Windows 原生体验**：基于 **.NET 8 + WinUI 3（Fluent 2 Design System）**，原生 **Mica Alt** 材质、系统托盘与深浅色自适应。
 - **一键切换账号**：两端切换后均核对当前账号。macOS 可自动重启 ChatGPT，退出超时请手动重启。Windows 请手动重启已打开的桌面端。
-- **Codex CLI 原生支持**：自动检测本机 `codex` / `codext`，支持底部一键拉起终端并优先使用免重启的 `codext`。
+- **顶部「桌面端 / CLI 模式」分流**：顶部一键选择当前工作方式——**桌面端模式**切号自动重启 ChatGPT，**CLI 模式**仅更新本地凭据不打断桌面端，底部操作栏随模式自动适配。
 - **精准额度窗口**：正确解析 `window_minutes`，自动区分 **5 小时额度** 与 **周额度**（完整适配 Pro Lite 等仅有周额度的套餐）。
 - **官方设备码登录（macOS）**：内置绑定新账号与失效凭据重登流程。
 - **全员重置预告**：追踪 Tibo（`@thsottiaux`）重置预告、24H / 48H 概率与系统通知提醒。

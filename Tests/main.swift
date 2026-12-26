@@ -86,6 +86,21 @@ model.cancelLogin()
 model.switchAccount(target)
 precondition(model.loginKind != nil && !model.isSwitching)
 
+// CLI 模式下切号不应触发桌面端 ChatGPT 重启
+model.loginKind = nil
+model.loginStage = .starting
+model.setUsageMode(.cli)
+var cliRestartCalled = false
+model.restartChatGPT = { _ in cliRestartCalled = true }
+model.performSwitch = { _, _ in "" }
+model.fetchAccounts = { _, _ in [current] }
+model.accounts = [old]
+model.switchAccount(target)
+waitUntil { !model.isSwitching && !model.isRefreshing }
+precondition(!cliRestartCalled, "CLI mode must not restart ChatGPT desktop app")
+precondition(model.activeAccount?.accountKey == "B")
+model.setUsageMode(.desktop)
+
 // 跨年 7 天内周额度重置文本不应拼出 4 位年份（避免与百分比重叠）
 var decComps = DateComponents()
 decComps.year = 2026; decComps.month = 12; decComps.day = 27; decComps.hour = 0; decComps.minute = 0

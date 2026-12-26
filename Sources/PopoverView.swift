@@ -54,6 +54,8 @@ struct PanelHeightPreferenceKey: PreferenceKey {
 struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modeSwitchNamespace
     @State private var hoveringQuit = false
     @State private var showOriginalTiboQuote = false
 
@@ -102,7 +104,9 @@ struct PopoverView: View {
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-                .zIndex(50)
+                .zIndex(60)
+            modePicker
+                .zIndex(55)
             if model.showsStatusBanner {
                 statusBanner
                     .zIndex(30)
@@ -182,6 +186,70 @@ struct PopoverView: View {
             }
         }
         .frame(height: 38)
+    }
+
+    // MARK: - Top mode selector (step 1: Desktop App vs CLI)
+
+    private var modePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(UsageMode.allCases, id: \.self) { mode in
+                let selected = model.usageMode == mode
+                Button(action: {
+                    if reduceMotion {
+                        model.setUsageMode(mode)
+                    } else {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                            model.setUsageMode(mode)
+                        }
+                    }
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.icon)
+                            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                        Text(mode.title)
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        if mode == .cli && !model.cliInfo.isInstalled {
+                            Text("未安装")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        }
+                    }
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.88))
+                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.07), radius: 3, y: 1)
+                                .matchedGeometryEffect(id: "mode-pill", in: modeSwitchNamespace)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isSwitching)
+                .instantTooltip(
+                    mode == .desktop
+                        ? "桌面端模式：切号后自动重启 ChatGPT 桌面端生效"
+                        : "CLI 模式：仅更新 auth.json 供终端使用，不打断桌面端",
+                    placement: mode == .desktop ? .bottomLeading : .bottomTrailing,
+                    maxWidth: 215
+                )
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+        )
     }
 
     private var statusText: String {
@@ -492,38 +560,44 @@ struct PopoverView: View {
             .keyboardShortcut("r", modifiers: .command)
             .instantTooltip("刷新额度 (⌘R)", placement: .topLeading)
 
-            Button(action: { model.openChatGPT() }) {
-                HStack(spacing: 4.5) {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 10, weight: .medium))
-                    Text("打开 App")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-            }
-            .buttonStyle(.plain)
-            .instantTooltip("启动或激活 ChatGPT / Codex 桌面端（与 CLI 共用当前账号）", placement: .topCenter, maxWidth: 205)
-
-            if model.cliInfo.isInstalled {
-                Button(action: { model.openCodexCLI() }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "terminal")
+            if model.usageMode == .desktop {
+                Button(action: { model.openChatGPT() }) {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "arrow.up.forward.app")
                             .font(.system(size: 10, weight: .medium))
-                        Text("启动 CLI")
+                        Text("打开桌面端")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(.primary.opacity(0.85))
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 11)
                     .frame(height: 30)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
-                .instantTooltip("打开终端运行 \(model.cliInfo.hasCodext ? "codext" : "codex")（与桌面端共用当前账号，无需切模式）", placement: .topCenter, maxWidth: 210)
+                .instantTooltip("启动或激活 ChatGPT / Codex 桌面端", placement: .topCenter, maxWidth: 195)
+            } else {
+                Button(action: { model.openCodexCLI() }) {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(model.cliInfo.isInstalled ? "启动 CLI 终端" : "安装 CLI")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .padding(.horizontal, 11)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .instantTooltip(
+                    model.cliInfo.isInstalled
+                        ? "打开终端并自动进入 \(model.cliInfo.hasCodext ? "codext" : "codex")"
+                        : "本机未检测到 Codex CLI，点击查看安装指引",
+                    placement: .topCenter,
+                    maxWidth: 205
+                )
             }
 
             Spacer(minLength: 0)
@@ -947,7 +1021,7 @@ struct AccountCardView: View {
         } else if account.active {
             HStack(spacing: 4.5) {
                 PulsingDot(color: .green)
-                Text(model.isChatGPTRunning ? "使用中" : "当前")
+                Text(model.usageMode == .cli ? "CLI 当前" : (model.isChatGPTRunning ? "使用中" : "当前"))
                     .font(.system(size: 10.5, weight: .semibold))
             }
             .foregroundStyle(.green)
