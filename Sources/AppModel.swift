@@ -196,6 +196,8 @@ final class AppModel: ObservableObject {
     @Published var tiboError: String?
     @Published var tiboRefreshing = false
     @Published var tiboUpdatedAt: Date?
+    @Published var tokenStats: TokenUsageSummary?
+    @Published var tokenStatsLoading = false
 
     @Published var loginKind: LoginKind?
     @Published var loginCode: String?
@@ -225,6 +227,7 @@ final class AppModel: ObservableObject {
     private var notificationAuthorized = false
     private var notifiedTiboKeys: [String] = []
     private var lastTiboFetch: Date?
+    private var lastTokenStatsFetch: Date?
     private var lastUpdateCheck: Date?
     private let resetStore: ResetStore
     private var accountGeneration = 0
@@ -285,6 +288,7 @@ final class AppModel: ObservableObject {
             loadInitialState()
             startTimer()
             refreshTibo(userInitiated: false)
+            refreshTokenStats()
             prepareNotifications()
             if autoCheckUpdates {
                 checkForUpdates(userInitiated: false)
@@ -357,6 +361,7 @@ final class AppModel: ObservableObject {
 
     func refreshAction() {
         refreshFromAPI(userInitiated: true)
+        refreshTokenStats(force: true)
     }
 
     func refreshFromAPI(userInitiated: Bool) {
@@ -396,6 +401,26 @@ final class AppModel: ObservableObject {
         }
         if tibo == nil || Date().timeIntervalSince(lastTiboFetch ?? .distantPast) > 45 {
             refreshTibo(userInitiated: false)
+        }
+        if tokenStats == nil || Date().timeIntervalSince(lastTokenStatsFetch ?? .distantPast) > 25 {
+            refreshTokenStats()
+        }
+    }
+
+    // MARK: - Local daily token & API cost stats
+
+    func refreshTokenStats(force: Bool = false) {
+        guard !tokenStatsLoading else { return }
+        if !force, let last = lastTokenStatsFetch, Date().timeIntervalSince(last) < 15 { return }
+        tokenStatsLoading = true
+        lastTokenStatsFetch = Date()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let summary = TokenStatsService.loadSummary(dayCount: 7)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.tokenStatsLoading = false
+                self.tokenStats = summary
+            }
         }
     }
 

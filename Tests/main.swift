@@ -119,4 +119,41 @@ let polished = TiboService.polishChineseTranslation(
 precondition(polished.contains("大部分账号已同步生效") && polished.contains("第二波全员重置") && polished.contains("到账") && polished.contains("祝假期愉快"))
 precondition(TiboService.containsMostlyChinese(polished))
 precondition(!TiboService.containsMostlyChinese("Mostly propagated. Second reset landing tomorrow."))
+
+// 每日 Token 统计、去重与 API 费用估算校验
+let tokenDir = FileManager.default.temporaryDirectory.appendingPathComponent("token-stats-test-\(UUID().uuidString)", isDirectory: true)
+try! FileManager.default.createDirectory(at: tokenDir, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: tokenDir) }
+let sampleSession = tokenDir.appendingPathComponent("rollout-test.jsonl")
+let sampleCache = tokenDir.appendingPathComponent("cache.json")
+let todayISO = ISO8601DateFormatter().string(from: Date())
+let jsonlLines = [
+    #"{"timestamp":"\#(todayISO)","type":"turn_context","payload":{"model":"gpt-5.4"}}"#,
+    #"{"timestamp":"\#(todayISO)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000000,"cached_input_tokens":800000,"output_tokens":100000,"total_tokens":1100000}}}}"#,
+    // 连续重复事件必须被去重跳过
+    #"{"timestamp":"\#(todayISO)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000000,"cached_input_tokens":800000,"output_tokens":100000,"total_tokens":1100000}}}}"#,
+    // 第二轮递增：新增 input 200k (其中 cached 200k), output 50k
+    #"{"timestamp":"\#(todayISO)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1200000,"cached_input_tokens":1000000,"output_tokens":150000,"total_tokens":1350000}}}}"#
+].joined(separator: "\n") + "\n"
+try! Data(jsonlLines.utf8).write(to: sampleSession)
+let stats1 = TokenStatsService.loadSummary(dayCount: 7, now: Date(), roots: [tokenDir], cacheURL: sampleCache)
+precondition(stats1.today.totalTokens == 1_350_000, "Unexpected tokens: \(stats1.today.totalTokens)")
+precondition(stats1.today.uncachedInputTokens == 200_000)
+precondition(stats1.today.cachedInputTokens == 1_000_000)
+precondition(stats1.today.outputTokens == 150_000)
+// 预期费用：0.2M * $2.50 + 1.0M * $0.25 + 0.15M * $15.00 = $0.50 + $0.25 + $2.25 = $3.00
+precondition(abs(stats1.today.estimatedCostUSD - 3.00) < 0.001, "Unexpected cost: \(stats1.today.estimatedCostUSD)")
+// 二次读取命中缓存应结果完全一致
+let stats2 = TokenStatsService.loadSummary(dayCount: 7, now: Date(), roots: [tokenDir], cacheURL: sampleCache)
+precondition(stats2.today == stats1.today)
+// 模拟活跃会话追加新的一轮（fseeko 增量续读，不重复计数历史轮次）
+let appendedLine = #"{"timestamp":"\#(todayISO)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1400000,"cached_input_tokens":1200000,"output_tokens":200000,"total_tokens":1600000}}}}"# + "\n"
+let fh = try! FileHandle(forWritingTo: sampleSession)
+fh.seekToEndOfFile()
+fh.write(Data(appendedLine.utf8))
+try! fh.close()
+let stats3 = TokenStatsService.loadSummary(dayCount: 7, now: Date(), roots: [tokenDir], cacheURL: sampleCache)
+precondition(stats3.today.totalTokens == 1_600_000, "Incremental resume mismatch: \(stats3.today.totalTokens)")
+// 新增：200k cached input ($0.05) + 50k output ($0.75) = +$0.80 -> $3.80
+precondition(abs(stats3.today.estimatedCostUSD - 3.80) < 0.001, "Incremental cost mismatch: \(stats3.today.estimatedCostUSD)")
 print("Account regression tests passed")

@@ -58,6 +58,7 @@ struct PopoverView: View {
     @Namespace private var modeSwitchNamespace
     @State private var hoveringQuit = false
     @State private var showOriginalTiboQuote = false
+    @State private var showTokenDailyDetails = false
 
     private let panelWidth: CGFloat = 368
     private let brandBlue = Color.accentColor
@@ -113,6 +114,8 @@ struct PopoverView: View {
             }
             accountsSection
                 .zIndex(10)
+            tokenStatsCard
+                .zIndex(45)
             tiboCard
                 .zIndex(40)
             footer
@@ -324,6 +327,206 @@ struct PopoverView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Daily token & estimated API cost card
+
+    private var tokenStatsCard: some View {
+        Group {
+            if let summary = model.tokenStats {
+                let today = summary.today
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chart.bar.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(brandBlue)
+                        Text("今日用量")
+                            .font(.system(size: 11.5, weight: .semibold))
+
+                        if let hitRate = today.cacheHitRate, today.inputTokens > 0 {
+                            Text("缓存 \(hitRate)%")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.055)))
+                                .instantTooltip("输入 Token 中命中的 Prompt Cache 比例（缓存命中计费约为标准输入的 10%）", placement: .topCenter, maxWidth: 200)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        if model.tokenStatsLoading {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.6)
+                                .frame(width: 10, height: 10)
+                        }
+
+                        Button(action: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showTokenDailyDetails.toggle()
+                            }
+                        }) {
+                            HStack(spacing: 2.5) {
+                                Text(showTokenDailyDetails ? "收起" : "近 7 天")
+                                    .font(.system(size: 10, weight: .medium))
+                                Image(systemName: showTokenDailyDetails ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.055)))
+                        }
+                        .buttonStyle(.plain)
+                        .instantTooltip(showTokenDailyDetails ? "收起 7 天每日明细" : "展开查看近 7 天每日 Token 与折算费用", placement: .topTrailing, maxWidth: 190)
+                    }
+                    .zIndex(30)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(TokenStatsService.formatTokens(today.totalTokens))
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                            Text("Tokens")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .instantTooltip(tokenDetailTooltip(for: today, label: "今日明细"), placement: .topLeading, maxWidth: 220)
+
+                        Spacer(minLength: 4)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("≈ \(TokenStatsService.formatUSD(today.estimatedCostUSD))")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(brandBlue)
+                            Text("(\(TokenStatsService.formatCNY(today.estimatedCostUSD)))")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        .instantTooltip("按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）", placement: .topTrailing, maxWidth: 215)
+                    }
+                    .zIndex(20)
+
+                    // 近 7 天迷你柱状趋势图（从左到右：6 天前 → 今天）
+                    let chronoDays = Array(summary.days.reversed())
+                    let maxTokens = max(Int64(1), summary.maxDailyTokens)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(Array(chronoDays.enumerated()), id: \.element.id) { idx, day in
+                            let isToday = day.dayKey == today.dayKey
+                            let ratio = CGFloat(day.totalTokens) / CGFloat(maxTokens)
+                            let barHeight = day.totalTokens > 0 ? max(4, ratio * 22) : 2.5
+                            let tipPlacement: InstantTooltipPlacement = idx <= 1 ? .topLeading : (idx >= chronoDays.count - 2 ? .topTrailing : .topCenter)
+                            VStack(spacing: 3) {
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(isToday ? brandBlue : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08))
+                                    .frame(height: barHeight)
+                                Text(TokenStatsService.shortDayLabel(for: day.dayKey))
+                                    .font(.system(size: 8.5, weight: isToday ? .semibold : .regular))
+                                    .foregroundStyle(isToday ? Color.primary : Color.secondary.opacity(0.75))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .bottom)
+                            .contentShape(Rectangle())
+                            .instantTooltip(
+                                "\(TokenStatsService.shortDayLabel(for: day.dayKey))（\(day.dayKey)）\n\(TokenStatsService.formatTokens(day.totalTokens)) Tokens · ≈ \(TokenStatsService.formatUSD(day.estimatedCostUSD)) (\(TokenStatsService.formatCNY(day.estimatedCostUSD)))",
+                                placement: tipPlacement,
+                                maxWidth: 205
+                            )
+                        }
+                    }
+                    .zIndex(15)
+
+                    if showTokenDailyDetails {
+                        Divider()
+                            .overlay(Color.primary.opacity(0.06))
+
+                        VStack(spacing: 4.5) {
+                            ForEach(summary.days) { day in
+                                let isToday = day.dayKey == today.dayKey
+                                let ratio = summary.maxDailyTokens > 0
+                                    ? CGFloat(day.totalTokens) / CGFloat(summary.maxDailyTokens)
+                                    : 0
+                                HStack(spacing: 7) {
+                                    Text(TokenStatsService.shortDayLabel(for: day.dayKey))
+                                        .font(.system(size: 10.5, weight: isToday ? .semibold : .regular))
+                                        .foregroundStyle(isToday ? .primary : .secondary)
+                                        .frame(width: 34, alignment: .leading)
+
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08))
+                                            if day.totalTokens > 0 {
+                                                Capsule()
+                                                    .fill(isToday ? brandBlue : Color.primary.opacity(0.32))
+                                                    .frame(width: max(4, geo.size.width * ratio))
+                                            }
+                                        }
+                                        .frame(height: 4.5)
+                                        .frame(maxHeight: .infinity, alignment: .center)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 7)
+
+                                    Text(TokenStatsService.formatTokens(day.totalTokens))
+                                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.primary.opacity(0.85))
+                                        .frame(width: 48, alignment: .trailing)
+
+                                    Text(TokenStatsService.formatUSD(day.estimatedCostUSD))
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isToday ? brandBlue : .secondary)
+                                        .frame(width: 48, alignment: .trailing)
+                                }
+                                .frame(height: 15)
+                            }
+                        }
+
+                        Divider()
+                            .overlay(Color.primary.opacity(0.06))
+
+                        HStack(spacing: 4) {
+                            Text("近 7 天合计")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 4)
+                            Text("\(TokenStatsService.formatTokens(summary.total7dTokens)) Tokens")
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Text("≈ \(TokenStatsService.formatUSD(summary.total7dCostUSD)) (\(TokenStatsService.formatCNY(summary.total7dCostUSD)))")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(brandBlue)
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在统计今日 Token 与折算费用…")
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(minHeight: 40)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    private func tokenDetailTooltip(for stat: DailyTokenStat, label: String) -> String {
+        let uncached = TokenStatsService.formatTokens(stat.uncachedInputTokens)
+        let cached = TokenStatsService.formatTokens(stat.cachedInputTokens)
+        let output = TokenStatsService.formatTokens(stat.outputTokens)
+        return "\(label)\n未缓存输入 \(uncached) · 缓存命中 \(cached)\n输出 \(output)（含推理）"
     }
 
     // MARK: - Tibo global reset (compact, no nested boxes)
