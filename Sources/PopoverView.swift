@@ -59,6 +59,8 @@ struct PopoverView: View {
     @State private var hoveringQuit = false
     @State private var showOriginalTiboQuote = false
     @State private var showTokenDailyDetails = false
+    @State private var hoveredTokenDayKey: String?
+    @State private var hoveredSection: String?
 
     private let panelWidth: CGFloat = 368
     private let brandBlue = Color.accentColor
@@ -105,9 +107,11 @@ struct PopoverView: View {
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-                .zIndex(60)
+                .onHover { updateHoveredSection("header", inside: $0) }
+                .zIndex(hoveredSection == "header" ? 500 : 60)
             modePicker
-                .zIndex(55)
+                .onHover { updateHoveredSection("mode", inside: $0) }
+                .zIndex(hoveredSection == "mode" ? 500 : 55)
             if model.showsStatusBanner {
                 statusBanner
                     .zIndex(30)
@@ -115,11 +119,14 @@ struct PopoverView: View {
             accountsSection
                 .zIndex(10)
             tokenStatsCard
-                .zIndex(45)
+                .onHover { updateHoveredSection("token", inside: $0) }
+                .zIndex(hoveredSection == "token" ? 500 : 40)
             tiboCard
-                .zIndex(40)
+                .onHover { updateHoveredSection("tibo", inside: $0) }
+                .zIndex(hoveredSection == "tibo" ? 500 : 45)
             footer
-                .zIndex(50)
+                .onHover { updateHoveredSection("footer", inside: $0) }
+                .zIndex(hoveredSection == "footer" ? 500 : 50)
             if model.showsBottomUpdateCard, let version = model.readyUpdateVersion {
                 bottomUpdateCard(version: version)
                     .zIndex(20)
@@ -127,6 +134,14 @@ struct PopoverView: View {
         }
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
+    }
+
+    private func updateHoveredSection(_ id: String, inside: Bool) {
+        if inside {
+            hoveredSection = id
+        } else if hoveredSection == id {
+            hoveredSection = nil
+        }
     }
 
     // MARK: - Header
@@ -335,15 +350,28 @@ struct PopoverView: View {
         Group {
             if let summary = model.tokenStats {
                 let today = summary.today
+                let activeDay = hoveredTokenDayKey.flatMap { key in
+                    summary.days.first(where: { $0.dayKey == key })
+                } ?? today
+                let isInspectingOtherDay = activeDay.dayKey != today.dayKey
+                let headerTitle: String = {
+                    if !isInspectingOtherDay { return "今日用量" }
+                    let label = TokenStatsService.shortDayLabel(for: activeDay.dayKey)
+                    if label == "昨天" { return "昨日用量 · \(activeDay.dayKey.suffix(5))" }
+                    return "\(label) 用量"
+                }()
+
                 VStack(alignment: .leading, spacing: 8) {
+                    // Row 1 (顶部)：tooltip 向上弹出，zIndex 低于 Row 2，避免遮挡 Row 2 向上弹出的气泡
                     HStack(spacing: 6) {
                         Image(systemName: "chart.bar.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(brandBlue)
-                        Text("今日用量")
+                        Text(headerTitle)
                             .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
 
-                        if let hitRate = today.cacheHitRate, today.inputTokens > 0 {
+                        if let hitRate = activeDay.cacheHitRate, activeDay.inputTokens > 0 {
                             Text("缓存 \(hitRate)%")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.secondary)
@@ -381,27 +409,28 @@ struct PopoverView: View {
                         .buttonStyle(.plain)
                         .instantTooltip(showTokenDailyDetails ? "收起 7 天每日明细" : "展开查看近 7 天每日 Token 与折算费用", placement: .topTrailing, maxWidth: 190)
                     }
-                    .zIndex(30)
+                    .zIndex(10)
 
+                    // Row 2 (核心数值)：tooltip 向上弹出，zIndex 高于 Row 1
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(TokenStatsService.formatTokens(today.totalTokens))
+                            Text(TokenStatsService.formatTokens(activeDay.totalTokens))
                                 .font(.system(size: 18, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                             Text("Tokens")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                        .instantTooltip(tokenDetailTooltip(for: today, label: "今日明细"), placement: .topLeading, maxWidth: 220)
+                        .instantTooltip(tokenDetailTooltip(for: activeDay, label: "\(TokenStatsService.shortDayLabel(for: activeDay.dayKey))明细"), placement: .topLeading, maxWidth: 220)
 
                         Spacer(minLength: 4)
 
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text("≈ \(TokenStatsService.formatUSD(today.estimatedCostUSD))")
+                            Text("≈ \(TokenStatsService.formatUSD(activeDay.estimatedCostUSD))")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(brandBlue)
-                            Text("(\(TokenStatsService.formatCNY(today.estimatedCostUSD)))")
+                            Text("(\(TokenStatsService.formatCNY(activeDay.estimatedCostUSD)))")
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -410,34 +439,43 @@ struct PopoverView: View {
                     }
                     .zIndex(20)
 
-                    // 近 7 天迷你柱状趋势图（从左到右：6 天前 → 今天）
+                    // Row 3 (近 7 天趋势柱)：仿 macOS 电池/屏幕时间交互——悬停柱子时上方主数值实时联动展示当日数据，零气泡遮挡
                     let chronoDays = Array(summary.days.reversed())
                     let maxTokens = max(Int64(1), summary.maxDailyTokens)
                     HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(Array(chronoDays.enumerated()), id: \.element.id) { idx, day in
+                        ForEach(chronoDays) { day in
+                            let isSelected = day.dayKey == activeDay.dayKey
                             let isToday = day.dayKey == today.dayKey
-                            let ratio = CGFloat(day.totalTokens) / CGFloat(maxTokens)
-                            let barHeight = day.totalTokens > 0 ? max(4, ratio * 22) : 2.5
-                            let tipPlacement: InstantTooltipPlacement = idx <= 1 ? .topLeading : (idx >= chronoDays.count - 2 ? .topTrailing : .topCenter)
+                            let ratio = Double(day.totalTokens) / Double(maxTokens)
+                            let barHeight = day.totalTokens > 0 ? max(4.5, CGFloat(sqrt(ratio)) * 24.0) : 2.5
+                            let barColor: Color = {
+                                if isSelected { return brandBlue }
+                                if hoveredTokenDayKey == nil && isToday { return brandBlue }
+                                return Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08)
+                            }()
                             VStack(spacing: 3) {
                                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                    .fill(isToday ? brandBlue : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08))
+                                    .fill(barColor)
                                     .frame(height: barHeight)
                                 Text(TokenStatsService.shortDayLabel(for: day.dayKey))
-                                    .font(.system(size: 8.5, weight: isToday ? .semibold : .regular))
-                                    .foregroundStyle(isToday ? Color.primary : Color.secondary.opacity(0.75))
+                                    .font(.system(size: 8.5, weight: isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
                                     .lineLimit(1)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .bottom)
+                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .bottom)
                             .contentShape(Rectangle())
-                            .instantTooltip(
-                                "\(TokenStatsService.shortDayLabel(for: day.dayKey))（\(day.dayKey)）\n\(TokenStatsService.formatTokens(day.totalTokens)) Tokens · ≈ \(TokenStatsService.formatUSD(day.estimatedCostUSD)) (\(TokenStatsService.formatCNY(day.estimatedCostUSD)))",
-                                placement: tipPlacement,
-                                maxWidth: 205
-                            )
+                            .onHover { inside in
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    if inside {
+                                        hoveredTokenDayKey = day.dayKey
+                                    } else if hoveredTokenDayKey == day.dayKey {
+                                        hoveredTokenDayKey = nil
+                                    }
+                                }
+                            }
                         }
                     }
-                    .zIndex(15)
+                    .zIndex(30)
 
                     if showTokenDailyDetails {
                         Divider()
@@ -551,7 +589,7 @@ struct PopoverView: View {
                         miniProbBadge("24H", status.probability24)
                         miniProbBadge("48H", status.probability48)
                     }
-                    .zIndex(30)
+                    .zIndex(10)
 
                     let rawQuote = TiboService.activeQuote(for: status)
                     let hasTranslatableQuote = !rawQuote.isEmpty && !TiboService.containsMostlyChinese(rawQuote)
@@ -602,6 +640,7 @@ struct PopoverView: View {
                             }
                         }
                     }
+                    .zIndex(20)
 
                     if let deadline = status.windowTargetAt ?? status.windowEnd {
                         HStack(spacing: 4) {
@@ -644,6 +683,7 @@ struct PopoverView: View {
                                 .instantTooltip(event.urlString == nil ? "已确认的全员重置记录" : "点击在浏览器查看该次重置原帖", placement: .topTrailing)
                             }
                         }
+                        .zIndex(30)
                     }
                 }
             } else if let error = model.tiboError {
