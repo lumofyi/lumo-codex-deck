@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.image = image
             button.imagePosition = .imageLeading
             button.imageHugsTitle = true
-        } else if let image = NSImage(systemSymbolName: "arrow.left.arrow.right.circle", accessibilityDescription: "Codex 账号切换") {
+        } else if let image = NSImage(systemSymbolName: "arrow.left.arrow.right.circle", accessibilityDescription: "Lumo CodexDeck") {
             image.isTemplate = true
             button.image = image
             button.imagePosition = .imageLeading
@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         button.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         button.target = self
         button.action = #selector(statusItemClicked(_:))
-        button.toolTip = "Codex 账号切换"
+        button.toolTip = "Lumo CodexDeck"
     }
 
     private func setupPopover() {
@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             tip += "\n点击打开账号切换面板"
             button.toolTip = tip
         } else {
-            button.toolTip = "Codex 账号切换"
+            button.toolTip = "Lumo CodexDeck"
         }
     }
 }

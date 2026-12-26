@@ -253,14 +253,17 @@ final class UpdateService {
 
         let scriptURL = stagingDir.appendingPathComponent("apply_update.sh")
         let pid = ProcessInfo.processInfo.processIdentifier
+        let escCurrent = "'" + currentAppURL.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let escNew = "'" + newAppURL.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let escStaging = "'" + stagingDir.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let script = """
         #!/bin/sh
         while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf "\(currentAppURL.path)"
-        cp -R "\(newAppURL.path)" "\(currentAppURL.path)"
-        xattr -cr "\(currentAppURL.path)" 2>/dev/null || true
-        open "\(currentAppURL.path)"
-        rm -rf "\(stagingDir.path)"
+        rm -rf \(escCurrent)
+        cp -R \(escNew) \(escCurrent)
+        xattr -cr \(escCurrent) 2>/dev/null || true
+        open \(escCurrent)
+        rm -rf \(escStaging)
         """
         try Data(script.utf8).write(to: scriptURL, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)

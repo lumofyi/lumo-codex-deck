@@ -42,10 +42,20 @@ public static class UpdateService
         }
     }
 
+    public static bool IsAllowedUpdateUrl(string? rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)) return false;
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && uri.IsLoopback)
+            return true;
+        return false;
+    }
+
     public static async Task<(bool Available, UpdateManifest? Manifest, UpdateManifest.PlatformAsset? Asset, bool Configured)> CheckAsync(CancellationToken ct = default)
     {
         var feedUrl = ResolveFeedUrl();
-        if (string.IsNullOrWhiteSpace(feedUrl) || feedUrl.Contains("<owner>", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(feedUrl) || feedUrl.Contains("<owner>", StringComparison.Ordinal) || !IsAllowedUpdateUrl(feedUrl))
             return (false, null, null, false);
 
         var manifest = await Http.GetFromJsonAsync<UpdateManifest>(feedUrl, ct);
@@ -65,6 +75,8 @@ public static class UpdateService
 
     public static async Task<string> DownloadAndVerifyAsync(UpdateManifest.PlatformAsset asset, CancellationToken ct = default)
     {
+        if (!IsAllowedUpdateUrl(asset.Url))
+            throw new InvalidOperationException("更新包下载地址不安全（仅允许 HTTPS）。");
         var bytes = await Http.GetByteArrayAsync(asset.Url, ct);
         var actualHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(asset.Sha256) && actualHash != asset.Sha256.Trim().ToLowerInvariant())

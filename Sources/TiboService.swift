@@ -82,6 +82,155 @@ enum TiboService {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func activeQuote(for status: TiboStatus) -> String {
+        if status.isPromised {
+            return cleanQuote(status.promiseQuote)
+        }
+        if status.teaseActive {
+            return cleanQuote(status.teaseQuote)
+        }
+        return ""
+    }
+
+    static func activeQuoteURL(for status: TiboStatus) -> String? {
+        if status.isPromised { return status.promiseURL }
+        if status.teaseActive { return status.teaseURL }
+        return nil
+    }
+
+    private static let translationCacheKey = "tiboQuoteTranslationsV1"
+    private static let translationLock = NSLock()
+    private static var memoryTranslations: [String: String] = {
+        UserDefaults.standard.dictionary(forKey: "tiboQuoteTranslationsV1") as? [String: String] ?? [:]
+    }()
+
+    static func containsMostlyChinese(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars.filter { !$0.properties.isWhitespace }
+        guard !scalars.isEmpty else { return false }
+        let cjk = scalars.filter { (0x4E00...0x9FFF).contains($0.value) }.count
+        return Double(cjk) / Double(scalars.count) >= 0.3
+    }
+
+    static func cachedTranslation(for englishText: String) -> String? {
+        let key = cleanQuote(englishText)
+        guard !key.isEmpty else { return nil }
+        if containsMostlyChinese(key) { return key }
+        translationLock.lock()
+        defer { translationLock.unlock() }
+        return memoryTranslations[key]
+    }
+
+    /// 离线/请求完成前的自然中文兜底摘要，确保面板优先展示中文而非突兀闪烁英文。
+    static func fallbackChineseSummary(for status: TiboStatus, rawQuote: String) -> String {
+        if containsMostlyChinese(rawQuote) { return rawQuote }
+        if status.isPromised {
+            if let deadline = status.windowTargetAt ?? status.windowEnd {
+                return "Tibo 已预告下一次全员重置，预计 \(AppFormat.shortResetDate(deadline.timeIntervalSince1970)) 前到账。"
+            }
+            return "Tibo 已发布下一次全员重置预告，请留意到账时间。"
+        }
+        if status.teaseActive {
+            return "Tibo 发布了疑似全员重置信号，可点击查看原文。"
+        }
+        return rawQuote
+    }
+
+    /// 免费 HTTPS 翻译并结合 Codex/Tibo 领域术语做自然中文润色，带本地持久化缓存。
+    static func translateToChinese(_ rawText: String) -> String? {
+        let text = cleanQuote(rawText)
+        guard !text.isEmpty else { return nil }
+        if containsMostlyChinese(text) { return text }
+        if let cached = cachedTranslation(for: text) { return cached }
+
+        var components = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
+        components?.queryItems = [
+            URLQueryItem(name: "client", value: "gtx"),
+            URLQueryItem(name: "sl", value: "auto"),
+            URLQueryItem(name: "tl", value: "zh-CN"),
+            URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "q", value: text)
+        ]
+        guard let url = components?.url else { return nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 12
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        var request = URLRequest(url: url)
+        request.setValue("LumoCodexDeck/\(UpdateService.currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let box = HTTPBox()
+        let task = session.dataTask(with: request) { data, response, error in
+            box.data = data
+            box.error = error
+            box.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            semaphore.signal()
+        }
+        task.resume()
+        if semaphore.wait(timeout: .now() + 12) == .timedOut {
+            task.cancel()
+            return nil
+        }
+        guard box.error == nil,
+              box.statusCode == 200,
+              let data = box.data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let segments = json.first as? [Any] else {
+            return nil
+        }
+
+        var parts: [String] = []
+        for seg in segments {
+            if let arr = seg as? [Any], let chunk = arr.first as? String {
+                parts.append(chunk)
+            }
+        }
+        let rawTranslated = parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTranslated.isEmpty else { return nil }
+
+        let polished = polishChineseTranslation(rawTranslated, source: text)
+        saveTranslation(polished, for: text)
+        return polished
+    }
+
+    /// 针对 Tibo 重置推文高频直译词做自然中文润色。
+    static func polishChineseTranslation(_ translated: String, source: String) -> String {
+        var result = translated
+        let replacements: [(String, String)] = [
+            ("主要是传播。", "大部分账号已同步生效。"),
+            ("主要是传播", "大部分账号已同步生效"),
+            ("主要传播", "大部分账号已同步生效"),
+            ("大部分已传播", "大部分账号已同步生效"),
+            ("已传播", "已同步生效"),
+            ("着陆。", "到账。"),
+            ("着陆", "到账"),
+            ("落地", "到账"),
+            ("第二次重置", "第二波全员重置"),
+            ("（太平洋标准时间）", "（太平洋时间）"),
+            ("享受假期。", "祝假期愉快。"),
+            ("享受假期", "祝假期愉快")
+        ]
+        for (old, new) in replacements {
+            result = result.replacingOccurrences(of: old, with: new)
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func saveTranslation(_ translated: String, for key: String) {
+        translationLock.lock()
+        memoryTranslations[key] = translated
+        if memoryTranslations.count > 30 {
+            let trimmed = Dictionary(uniqueKeysWithValues: memoryTranslations.prefix(30).map { ($0.key, $0.value) })
+            memoryTranslations = trimmed
+        }
+        let snapshot = memoryTranslations
+        translationLock.unlock()
+        UserDefaults.standard.set(snapshot, forKey: translationCacheKey)
+    }
+
     static func deadlineDescription(_ date: Date, now: Date) -> String {
         if date.timeIntervalSince(now) <= 0 { return "已到预告窗口，等待生效" }
         return "\(AppFormat.countdown(until: date.timeIntervalSince1970, now: now))到点"
@@ -153,7 +302,7 @@ enum TiboService {
 
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("CodexSwitch/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("LumoCodexDeck/\(UpdateService.currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let semaphore = DispatchSemaphore(value: 0)

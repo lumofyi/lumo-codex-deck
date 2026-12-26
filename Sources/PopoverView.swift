@@ -55,6 +55,7 @@ struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveringQuit = false
+    @State private var showOriginalTiboQuote = false
 
     private let panelWidth: CGFloat = 368
     private let brandBlue = Color.accentColor
@@ -279,12 +280,57 @@ struct PopoverView: View {
                         miniProbBadge("24H", status.probability24)
                         miniProbBadge("48H", status.probability48)
                     }
+                    .zIndex(30)
 
-                    Text(tiboSummaryLine(status))
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle((status.isPromised || status.teaseActive) ? .primary : .secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    let rawQuote = TiboService.activeQuote(for: status)
+                    let hasTranslatableQuote = !rawQuote.isEmpty && !TiboService.containsMostlyChinese(rawQuote)
+                    let displayText = tiboDisplayText(status, rawQuote: rawQuote)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(displayText)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle((status.isPromised || status.teaseActive) ? .primary : .secondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if hasTranslatableQuote {
+                            HStack(spacing: 8) {
+                                Button(action: {
+                                    withAnimation(.easeOut(duration: 0.15)) {
+                                        showOriginalTiboQuote.toggle()
+                                    }
+                                }) {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: showOriginalTiboQuote ? "character.bubble" : "doc.plaintext")
+                                            .font(.system(size: 9, weight: .medium))
+                                        Text(showOriginalTiboQuote ? "显示中文" : "显示原文")
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .foregroundStyle(tiboAmber)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(tiboAmber.opacity(0.11)))
+                                }
+                                .buttonStyle(.plain)
+                                .instantTooltip(showOriginalTiboQuote ? "切换回中文译文" : "展开查看英文原文", placement: .topLeading)
+
+                                if let urlString = TiboService.activeQuoteURL(for: status) {
+                                    Button(action: { model.openExternalURL(urlString) }) {
+                                        HStack(spacing: 2.5) {
+                                            Text("查看原帖")
+                                                .font(.system(size: 10, weight: .medium))
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.system(size: 8, weight: .semibold))
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .instantTooltip("在浏览器打开 X 原帖", placement: .topCenter)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
 
                     if let deadline = status.windowTargetAt ?? status.windowEnd {
                         HStack(spacing: 4) {
@@ -324,7 +370,7 @@ struct PopoverView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .help(event.urlString == nil ? "全员重置记录" : "查看原帖")
+                                .instantTooltip(event.urlString == nil ? "已确认的全员重置记录" : "点击在浏览器查看该次重置原帖", placement: .topTrailing)
                             }
                         }
                     }
@@ -365,14 +411,30 @@ struct PopoverView: View {
         .help("数据来源：codex-reset.com / tiboreset.com（概率仅供参考）")
     }
 
-    private func tiboSummaryLine(_ status: TiboStatus) -> String {
+    private func tiboDisplayText(_ status: TiboStatus, rawQuote: String) -> String {
         if status.isPromised {
-            let quote = TiboService.cleanQuote(status.promiseQuote)
-            return quote.isEmpty ? "已预告下一次全员重置，请留意到账时间" : quote
+            if rawQuote.isEmpty {
+                return "已预告下一次全员重置，请留意到账时间"
+            }
+            if showOriginalTiboQuote {
+                return rawQuote
+            }
+            if let translated = model.tiboTranslatedQuote, !translated.isEmpty {
+                return translated
+            }
+            return TiboService.fallbackChineseSummary(for: status, rawQuote: rawQuote)
         }
         if status.teaseActive {
-            let quote = TiboService.cleanQuote(status.teaseQuote)
-            return quote.isEmpty ? "出现疑似重置信号" : quote
+            if rawQuote.isEmpty {
+                return "出现疑似重置信号"
+            }
+            if showOriginalTiboQuote {
+                return rawQuote
+            }
+            if let translated = model.tiboTranslatedQuote, !translated.isEmpty {
+                return translated
+            }
+            return TiboService.fallbackChineseSummary(for: status, rawQuote: rawQuote)
         }
         if status.answer == "yes" {
             return "今日已完成全员重置，符合条件的账号额度已回满"
@@ -393,7 +455,13 @@ struct PopoverView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(Capsule().fill(Color.primary.opacity(0.055)))
-        .instantTooltip(label == "48H" ? "未来 48H 重置概率" : "未来 24H 重置概率", placement: .topTrailing)
+        .instantTooltip(
+            label == "48H"
+                ? "未来 48 小时内发起全员重置的预测概率（第三方预测，仅供参考）"
+                : "未来 24 小时内发起全员重置的预测概率（第三方预测，仅供参考）",
+            placement: .topTrailing,
+            maxWidth: 195
+        )
     }
 
     // MARK: - Footer toolbar
@@ -454,7 +522,7 @@ struct PopoverView: View {
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .instantTooltip(model.cliInfo.isInstalled ? "打开 Codex CLI" : "未检测到 CLI", placement: .topCenter)
+            .instantTooltip(model.cliInfo.isInstalled ? "打开终端并自动进入 Codex CLI" : "未检测到 Codex CLI，点击查看安装指引", placement: .topCenter, maxWidth: 185)
 
             Spacer(minLength: 0)
 
@@ -552,7 +620,7 @@ struct PopoverView: View {
                         .appleGlassCircle()
                 }
                 .buttonStyle(.plain)
-                .help("返回主面板")
+                .instantTooltip("返回主面板", placement: .bottomLeading)
                 .accessibilityLabel("返回主面板")
 
                 Text("设置")
@@ -568,6 +636,7 @@ struct PopoverView: View {
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
             }
             .frame(height: 32)
+            .zIndex(50)
 
             VStack(spacing: 0) {
                 nativeSettingRow(
@@ -896,11 +965,11 @@ struct AccountCardView: View {
     private func usageRow(label: String, remaining: Int?, resetsAt: TimeInterval?) -> some View {
         let color = usageColor(remaining)
         let reset = remaining == nil ? "—" : (AppFormat.resetText(resetsAt) ?? "—")
-        return HStack(spacing: 8) {
+        return HStack(spacing: 7) {
             Text(label)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .leading)
+                .frame(width: 36, alignment: .leading)
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
@@ -914,7 +983,7 @@ struct AccountCardView: View {
                 .frame(height: 5)
                 .frame(maxHeight: .infinity, alignment: .center)
             }
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 52, maxWidth: .infinity)
             .frame(height: 7)
 
             Text(remaining.map { "\($0)%" } ?? "--")
@@ -922,14 +991,16 @@ struct AccountCardView: View {
                 .monospacedDigit()
                 .foregroundStyle(remaining == nil ? Color.secondary : color)
                 .frame(width: 34, alignment: .trailing)
+                .layoutPriority(2)
 
             Text(reset)
                 .font(.system(size: 10, weight: .regular))
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 96, alignment: .trailing)
+                .minimumScaleFactor(0.85)
+                .frame(minWidth: 88, alignment: .trailing)
+                .layoutPriority(1)
         }
         .frame(height: 16)
     }

@@ -98,16 +98,16 @@ https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/latest.json
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "1.6.2",
   "releaseNotes": "更新说明",
-  "publishedAt": "2026-12-21T00:00:00Z",
+  "publishedAt": "2026-12-27T00:00:00Z",
   "platforms": {
     "darwin-arm64": {
-      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-macOS-arm64.zip",
+      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.6.2/Lumo-CodexDeck-1.6.2-macOS-arm64.zip",
       "sha256": "<sha256>"
     },
     "win-x64": {
-      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.1.0/CodexDeck-1.1.0-win-x64.zip",
+      "url": "https://github.com/lumofyi/lumo-codex-deck/releases/download/v1.6.2/Lumo-CodexDeck-1.6.2-win-x64.zip",
       "sha256": "<sha256>"
     }
   }

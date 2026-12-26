@@ -163,9 +163,12 @@ extension View {
         modifier(AppleGlassCircleModifier(interactive: interactive))
     }
 
-    /// 零延迟贴身悬浮气泡，解决 macOS NSPopover 中原生 `.help` tooltip 经常不触发或延迟过长的问题。
-    func instantTooltip(_ text: String, placement: InstantTooltipPlacement = .topCenter, tint: Color? = nil) -> some View {
-        modifier(InstantTooltipModifier(text: text, placement: placement, tint: tint))
+    /// 零延迟贴身悬浮气泡，支持多行自动折行与防越界定位，解决 macOS NSPopover 中原生 `.help` tooltip 经常不触发或长文本被裁切的问题。
+    func instantTooltip(_ text: String,
+                        placement: InstantTooltipPlacement = .topCenter,
+                        tint: Color? = nil,
+                        maxWidth: CGFloat = 210) -> some View {
+        modifier(InstantTooltipModifier(text: text, placement: placement, tint: tint, maxWidth: maxWidth))
     }
 }
 
@@ -177,41 +180,91 @@ enum InstantTooltipPlacement {
     case bottomLeading
 }
 
+private struct TooltipHostSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
+private struct TooltipBubbleSizeKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 private struct InstantTooltipModifier: ViewModifier {
     let text: String
     let placement: InstantTooltipPlacement
     let tint: Color?
+    let maxWidth: CGFloat
     @State private var isHovering = false
+    @State private var bubbleSize: CGSize = .zero
+    @State private var hostSize: CGSize = .zero
     @Environment(\.colorScheme) private var colorScheme
+
+    /// 使用 AppKit 字体精确测算单行宽度，避免 `.overlay` 被窄按钮（如 26pt 图标）挤压成竖排，
+    /// 同时保证长文案在 `maxWidth` 内自然多行折行、完整显示不裁切。
+    private var measuredContentWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        let lines = text.components(separatedBy: "\n")
+        let maxLineW = lines.map { line -> CGFloat in
+            (line as NSString).size(withAttributes: [.font: font]).width
+        }.max() ?? 0
+        return min(maxWidth, ceil(maxLineW) + 2)
+    }
 
     func body(content: Content) -> some View {
         content
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(key: TooltipHostSizeKey.self, value: geo.size)
+                }
+            )
+            .onPreferenceChange(TooltipHostSizeKey.self) { size in
+                if size != .zero { hostSize = size }
+            }
             .onHover { hovering in
                 withAnimation(.easeOut(duration: 0.12)) {
                     isHovering = hovering
                 }
             }
             .overlay(alignment: overlayAlignment) {
-                if isHovering {
+                if isHovering && !text.isEmpty {
+                    let contentW = measuredContentWidth
+                    let isSingleLine = !text.contains("\n") && contentW < maxWidth
+                    let cornerRadius: CGFloat = isSingleLine ? 12 : 9
                     Text(text)
                         .font(.system(size: 10.5, weight: .medium))
+                        .lineSpacing(2)
+                        .multilineTextAlignment(isSingleLine ? .center : .leading)
                         .foregroundStyle(bubbleForeground)
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .frame(width: contentW, alignment: isSingleLine ? .center : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
                         .background(
-                            Capsule()
-                                .fill(bubbleBackground)
-                                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 6, y: 2)
+                            GeometryReader { geo in
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                    .fill(bubbleBackground)
+                                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.18), radius: 7, y: 2.5)
+                                    .preference(key: TooltipBubbleSizeKey.self, value: geo.size)
+                            }
                         )
+                        .onPreferenceChange(TooltipBubbleSizeKey.self) { size in
+                            if size != .zero { bubbleSize = size }
+                        }
                         .overlay(
-                            Capsule()
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                                 .strokeBorder(borderColor, lineWidth: 0.6)
                         )
                         .offset(y: verticalOffset)
                         .allowsHitTesting(false)
                         .zIndex(999)
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
             .zIndex(isHovering ? 100 : 0)
@@ -228,9 +281,14 @@ private struct InstantTooltipModifier: ViewModifier {
     }
 
     private var verticalOffset: CGFloat {
+        let gap: CGFloat = 6
         switch placement {
-        case .topCenter, .topLeading, .topTrailing: return -30
-        case .bottomTrailing, .bottomLeading: return 32
+        case .topCenter, .topLeading, .topTrailing:
+            let h = bubbleSize.height > 0 ? bubbleSize.height : 24
+            return -(h + gap)
+        case .bottomTrailing, .bottomLeading:
+            let h = hostSize.height > 0 ? hostSize.height : 26
+            return h + gap
         }
     }
 

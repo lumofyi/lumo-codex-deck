@@ -68,19 +68,19 @@ enum AppFormat {
         return "\(max(1, minutes)) 分钟后"
     }
 
-    static func resetText(_ timestamp: TimeInterval?) -> String? {
+    static func resetText(_ timestamp: TimeInterval?, now: Date = Date()) -> String? {
         guard let timestamp, timestamp > 0 else { return nil }
         let date = Date(timeIntervalSince1970: timestamp)
-        guard date.timeIntervalSinceNow > 0 else { return "待刷新" }
+        guard date.timeIntervalSince(now) > 0 else { return "待刷新" }
         let cal = Calendar.current
-        let now = Date()
         let time = self.time(date)
         if cal.isDate(date, inSameDayAs: now) {
             return "\(time) 重置"
         }
         let comps = cal.dateComponents([.year, .month, .day], from: date)
         let nowYear = cal.component(.year, from: now)
-        if comps.year == nowYear {
+        // 5 小时 / 周额度跨年也在近 7 天内，未来 180 天内省略 4 位年份，避免跨年日期过长挤占进度条与百分比。
+        if comps.year == nowYear || date.timeIntervalSince(now) < 180 * 86400 {
             return "\(comps.month ?? 0)月\(comps.day ?? 0)日 \(time) 重置"
         }
         return "\(comps.year ?? 0)年\(comps.month ?? 0)月\(comps.day ?? 0)日 \(time) 重置"
@@ -171,6 +171,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var now = Date()
     @Published var isChatGPTRunning = false
     @Published var tibo: TiboStatus?
+    @Published var tiboTranslatedQuote: String?
     @Published var tiboHistory: [TiboResetEvent] = []
     @Published var tiboError: String?
     @Published var tiboRefreshing = false
@@ -306,7 +307,7 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshRuntimeState() {
-        let running = !CodexService.runningChatGPTApps().isEmpty
+        let running = chatGPTRunning()
         if running != isChatGPTRunning { isChatGPTRunning = running }
         let detected = CodexService.detectCodexCLI()
         if detected != cliInfo { cliInfo = detected }
@@ -399,6 +400,7 @@ final class AppModel: ObservableObject {
                     self.tiboHistory = events
                     self.tiboUpdatedAt = Date()
                     self.tiboError = fetched.warning
+                    self.refreshTiboTranslation(for: fetched.status)
                     self.processTiboNotifications(previous: previous, current: fetched.status)
                 case .failure(let error):
                     self.tiboError = AppFormat.shortMessage(error.localizedDescription)
@@ -407,6 +409,31 @@ final class AppModel: ObservableObject {
                     if userInitiated {
                         self.showAlert(title: "获取 Tibo 重置预告失败", message: error.localizedDescription)
                     }
+                }
+            }
+        }
+    }
+
+    private func refreshTiboTranslation(for status: TiboStatus) {
+        let rawQuote = TiboService.activeQuote(for: status)
+        guard !rawQuote.isEmpty else {
+            tiboTranslatedQuote = nil
+            return
+        }
+        if let cached = TiboService.cachedTranslation(for: rawQuote) {
+            tiboTranslatedQuote = cached
+            return
+        }
+        // 先尝试即时规则译文避免短暂闪烁英文，再后台拉取更完整的中文翻译。
+        tiboTranslatedQuote = TiboService.fallbackChineseSummary(for: status, rawQuote: rawQuote)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let translated = TiboService.translateToChinese(rawQuote)
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      let current = self.tibo,
+                      TiboService.activeQuote(for: current) == rawQuote else { return }
+                if let translated, !translated.isEmpty {
+                    self.tiboTranslatedQuote = translated
                 }
             }
         }
@@ -424,7 +451,7 @@ final class AppModel: ObservableObject {
                         if granted {
                             self.processTiboNotifications(previous: nil, current: self.tibo)
                         } else if self.tiboRemindersEnabled {
-                            self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Codex 账号切换”"
+                            self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Lumo CodexDeck”"
                             self.lastMessageIsError = true
                         }
                     }
@@ -436,7 +463,7 @@ final class AppModel: ObservableObject {
                     if self.notificationAuthorized {
                         self.processTiboNotifications(previous: nil, current: self.tibo)
                     } else if self.tiboRemindersEnabled {
-                        self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Codex 账号切换”"
+                        self.lastMessage = "系统通知未授权：请在 系统设置 → 通知 中允许“Lumo CodexDeck”"
                         self.lastMessageIsError = true
                     }
                 }

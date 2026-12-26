@@ -31,21 +31,36 @@ public sealed partial class MainWindow : Window
 
     private async void OnCheckUpdateClicked(object sender, RoutedEventArgs e)
     {
-        if (_pendingAsset is not null)
+        if (!CheckUpdateButton.IsEnabled) return;
+        CheckUpdateButton.IsEnabled = false;
+        try
         {
-            UpdateStatusText.Text = "正在下载并校验更新…";
-            try
+            if (_pendingAsset is not null)
             {
-                var path = await UpdateService.DownloadAndVerifyAsync(_pendingAsset);
-                UpdateStatusText.Text = $"已下载校验完成：{path}";
+                UpdateStatusText.Text = "正在下载并校验更新…";
+                try
+                {
+                    var path = await UpdateService.DownloadAndVerifyAsync(_pendingAsset);
+                    UpdateStatusText.Text = "已校验完成，正在打开安装包所在目录…";
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"/select,\"{path}\"",
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    UpdateStatusText.Text = $"更新失败：{ex.Message}";
+                }
+                return;
             }
-            catch (Exception ex)
-            {
-                UpdateStatusText.Text = $"更新失败：{ex.Message}";
-            }
-            return;
+            await CheckUpdatesAsync(userInitiated: true);
         }
-        await CheckUpdatesAsync(userInitiated: true);
+        finally
+        {
+            CheckUpdateButton.IsEnabled = true;
+        }
     }
 
     private async Task LoadAccountsAsync(bool refreshApi, AccountInfo? target = null)
@@ -136,7 +151,10 @@ public sealed partial class MainWindow : Window
             if (available && manifest is not null && asset is not null)
             {
                 _pendingAsset = asset;
-                UpdateStatusText.Text = $"发现新版本 v{manifest.Version}";
+                var summary = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
+                    ? ""
+                    : " · " + manifest.ReleaseNotes.Split('\n')[0].Trim();
+                UpdateStatusText.Text = $"发现新版本 v{manifest.Version}{summary}";
                 CheckUpdateButton.Content = "下载更新";
             }
             else if (userInitiated)

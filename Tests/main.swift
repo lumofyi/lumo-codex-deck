@@ -85,4 +85,23 @@ model.loginStage = .finishing
 model.cancelLogin()
 model.switchAccount(target)
 precondition(model.loginKind != nil && !model.isSwitching)
+
+// 跨年 7 天内周额度重置文本不应拼出 4 位年份（避免与百分比重叠）
+var decComps = DateComponents()
+decComps.year = 2026; decComps.month = 12; decComps.day = 27; decComps.hour = 0; decComps.minute = 0
+var janComps = DateComponents()
+janComps.year = 2027; janComps.month = 1; janComps.day = 2; janComps.hour = 23; janComps.minute = 59
+let decDate = Calendar.current.date(from: decComps)!
+let janDate = Calendar.current.date(from: janComps)!
+let crossYearText = AppFormat.resetText(janDate.timeIntervalSince1970, now: decDate)
+precondition(crossYearText == "1月2日 23:59 重置", "Unexpected cross-year text: \(crossYearText ?? "nil")")
+
+// Tibo 中文术语润色与中文判断校验
+let polished = TiboService.polishChineseTranslation(
+    "主要是传播。第二次重置将于明天下午 4 点（太平洋标准时间）着陆。享受假期。",
+    source: "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays."
+)
+precondition(polished.contains("大部分账号已同步生效") && polished.contains("第二波全员重置") && polished.contains("到账") && polished.contains("祝假期愉快"))
+precondition(TiboService.containsMostlyChinese(polished))
+precondition(!TiboService.containsMostlyChinese("Mostly propagated. Second reset landing tomorrow."))
 print("Account regression tests passed")
