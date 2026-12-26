@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos-check:
     runs-on: macos-15
@@ -37,3 +41,7 @@ jobs:
         run: |
           dotnet restore CodexDeck.csproj
           dotnet build CodexDeck.csproj -c Release -p:Platform=x64
+      - name: Run Windows unit tests
+        working-directory: windows
+        run: |
+          dotnet run --project CodexDeck.Tests/CodexDeck.Tests.csproj -c Release

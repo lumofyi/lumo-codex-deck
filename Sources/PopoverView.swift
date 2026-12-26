@@ -72,7 +72,7 @@ struct PopoverView: View {
                 LoginFlowView(model: model, kind: kind)
             } else if model.showingSettings {
                 settingsPage
-            } else if model.accounts.count <= 3 {
+            } else if !model.needsVerticalScroll {
                 mainContent
                     .background(heightReader)
             } else {
@@ -86,9 +86,11 @@ struct PopoverView: View {
         .frame(width: panelWidth, alignment: .top)
         .onPreferenceChange(PanelHeightPreferenceKey.self) { height in
             guard height > 120, model.loginKind == nil else { return }
-            let clamped = min(680, ceil(height))
-            if abs((model.measuredPanelHeight ?? 0) - clamped) > 0.5 {
+            let raw = ceil(height)
+            let clamped = min(680, raw)
+            if abs((model.measuredPanelHeight ?? 0) - clamped) > 0.5 || abs(model.rawMeasuredPanelHeight - raw) > 0.5 {
                 DispatchQueue.main.async {
+                    model.rawMeasuredPanelHeight = raw
                     model.measuredPanelHeight = clamped
                 }
             }
@@ -331,14 +333,38 @@ struct PopoverView: View {
     private var accountsSection: some View {
         VStack(spacing: 8) {
             if model.accounts.isEmpty {
-                VStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("正在读取本地账号…")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                if model.hasLoadedAccountsOnce {
+                    VStack(spacing: 8) {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(brandBlue)
+                        Text("尚未绑定任何账号")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("通过官方设备码登录即可切换账号与监控额度")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button("绑定第一个账号") {
+                            model.beginAddAccount()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .tint(brandBlue)
+                        .padding(.top, 2)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity)
+                    .surfaceCard(cornerRadius: 14)
+                } else {
+                    VStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("正在读取本地账号…")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 110)
+                    .surfaceCard(cornerRadius: 14)
                 }
-                .frame(maxWidth: .infinity, minHeight: 110)
-                .surfaceCard(cornerRadius: 14)
             } else {
                 ForEach(model.accounts, id: \.uniqueID) { account in
                     AccountCardView(account: account, model: model)

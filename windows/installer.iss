@@ -1,6 +1,6 @@
 #define MyAppName "Lumo CodexDeck"
 #ifndef MyAppVersion
-#define MyAppVersion "1.5.0"
+#define MyAppVersion "1.9.0"
 #endif
 #define MyAppPublisher "简光导航 (lumofyi.com)"
 #define MyAppURL "https://lumofyi.com"

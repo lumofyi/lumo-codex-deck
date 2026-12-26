@@ -1,0 +1,181 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using CodexDeck.Services;
+
+int failed = 0;
+void Assert(string name, bool cond, string detail = "")
+{
+    if (cond)
+    {
+        Console.WriteLine($"PASS: {name}");
+    }
+    else
+    {
+        failed++;
+        Console.Error.WriteLine($"FAIL: {name} {detail}");
+    }
+}
+
+// 1. CodexService JSON parsing & AccountInfo edge cases
+var nowUtc = new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.Zero);
+var emptyList = CodexService.ParseAccountsJson("""{"accounts":[]}""", refreshApi: false, now: nowUtc);
+Assert("Empty accounts list returns 0 without throwing", emptyList.Count == 0);
+
+var sampleJson = """
+{
+  "accounts": [
+    {
+      "number": 1,
+      "account_key": "user-1::ws-a",
+      "email": "a@example.invalid",
+      "alias": "account1",
+      "plan": "plus",
+      "active": false,
+      "access_token_expires_at": 1700000000,
+      "usage": {
+        "primary": {"used_percent": 0, "window_minutes": 300, "resets_at": 1798330000},
+        "secondary": {"used_percent": 25, "window_minutes": 10080, "resets_at": 1798900000},
+        "refresh": {"status": "not_requested"}
+      }
+    },
+    {
+      "number": 2,
+      "account_key": "user-2::ws-b",
+      "email": "b@example.invalid",
+      "alias": "account2",
+      "plan": "prolite",
+      "active": true,
+      "usage": {
+        "primary": {"used_percent": 69, "window_minutes": 10080, "resets_at": 1798900000},
+        "secondary": null,
+        "refresh": {"status": "ok"}
+      }
+    },
+    {
+      "number": 3,
+      "account_key": "user-3::ws-c",
+      "email": "c@example.invalid",
+      "alias": "accounting",
+      "plan": "team",
+      "active": false,
+      "usage": {
+        "primary": {"used_percent": 10, "window_minutes": 300, "resets_at": 1798330000},
+        "refresh": {"status": "http_error", "http_status": 401}
+      }
+    }
+  ]
+}
+""";
+var parsed = CodexService.ParseAccountsJson(sampleJson, refreshApi: false, now: nowUtc);
+Assert("Parsed 3 accounts", parsed.Count == 3);
+Assert("Account 1 displayName == 账号 1", parsed[0].DisplayName == "账号 1");
+Assert("Account 1 offline expired token not falsely flagged", !parsed[0].NeedsRelogin);
+Assert("Account 2 Pro Lite planDisplay", parsed[1].PlanDisplay == "Pro Lite");
+Assert("Account 2 Pro Lite has no 5h window, weekly == 31%", parsed[1].FiveHourRemaining is null && parsed[1].WeeklyRemaining == 31);
+Assert("Account 2 verified active", parsed[1].IsVerifiedActive(parsed) && !parsed[0].IsVerifiedActive(parsed));
+Assert("Account 3 'accounting' not mangled", parsed[2].DisplayName == "accounting");
+Assert("Account 3 HTTP 401 flagged NeedsRelogin", parsed[2].NeedsRelogin);
+
+// 2. AppFormat cross-year reset text
+var dec27 = new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.FromHours(8));
+var jan02 = new DateTimeOffset(2027, 1, 2, 23, 59, 0, TimeSpan.FromHours(8));
+var crossYear = AppFormat.ResetText(jan02.ToUnixTimeSeconds(), dec27);
+Assert("Cross-year within 180d omits 4-digit year", crossYear is not null && !crossYear.Contains("2027年") && crossYear.Contains("重置"), $"got {crossYear}");
+Assert("Past resetText returns 待刷新", AppFormat.ResetText(dec27.AddMinutes(-5).ToUnixTimeSeconds(), dec27) == "待刷新");
+
+// 3. TokenStatsService dedup, pricing, giant line byte-offset accuracy & incremental append
+var tmpDir = Path.Combine(Path.GetTempPath(), $"lumo-win-test-{Guid.NewGuid():N}");
+Directory.CreateDirectory(tmpDir);
+try
+{
+    var sessionFile = Path.Combine(tmpDir, "rollout-test.jsonl");
+    var cacheFile = Path.Combine(tmpDir, "cache.json");
+    var todayIso = DateTimeOffset.Now.ToString("O");
+    var giantBlob = new string('A', 400_000); // > 256KB buffer & > 64KB max tracked line!
+    var sb = new StringBuilder();
+    sb.AppendLine($"{{\"timestamp\":\"{todayIso}\",\"type\":\"turn_context\",\"payload\":{{\"model\":\"gpt-5.4\"}}}}");
+    sb.AppendLine($"{{\"timestamp\":\"{todayIso}\",\"type\":\"tool_output\",\"payload\":\"{giantBlob}\"}}");
+    sb.AppendLine($"{{\"timestamp\":\"{todayIso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1000000,\"cached_input_tokens\":800000,\"output_tokens\":100000,\"total_tokens\":1100000}}}}}}}}");
+    // Duplicate event must be skipped
+    sb.AppendLine($"{{\"timestamp\":\"{todayIso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1000000,\"cached_input_tokens\":800000,\"output_tokens\":100000,\"total_tokens\":1100000}}}}}}}}");
+    // Second turn: +200k cached input, +50k output -> total 1.35M, cost $3.00
+    sb.AppendLine($"{{\"timestamp\":\"{todayIso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1200000,\"cached_input_tokens\":1000000,\"output_tokens\":150000,\"total_tokens\":1350000}}}}}}}}");
+    File.WriteAllText(sessionFile, sb.ToString());
+
+    var s1 = TokenStatsService.LoadSummary(7, DateTimeOffset.Now, new[] { tmpDir }, cacheFile);
+    Assert("TokenStats giant line + dedup total == 1.35M", s1.Today.TotalTokens == 1_350_000, $"got {s1.Today.TotalTokens}");
+    Assert("TokenStats cost == $3.00", Math.Abs(s1.Today.EstimatedCostUsd - 3.00) < 0.001, $"got {s1.Today.EstimatedCostUsd}");
+
+    // Cache hit produces identical result
+    var s2 = TokenStatsService.LoadSummary(7, DateTimeOffset.Now, new[] { tmpDir }, cacheFile);
+    Assert("TokenStats warm cache matches", s2.Today.TotalTokens == s1.Today.TotalTokens);
+
+    // Incremental append after giant line verifies byte-exact offset!
+    File.AppendAllText(sessionFile,
+        $"{{\"timestamp\":\"{todayIso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1400000,\"cached_input_tokens\":1200000,\"output_tokens\":200000,\"total_tokens\":1600000}}}}}}}}\n");
+    var s3 = TokenStatsService.LoadSummary(7, DateTimeOffset.Now, new[] { tmpDir }, cacheFile);
+    Assert("TokenStats incremental append == 1.60M", s3.Today.TotalTokens == 1_600_000, $"got {s3.Today.TotalTokens}");
+    Assert("TokenStats incremental cost == $3.80", Math.Abs(s3.Today.EstimatedCostUsd - 3.80) < 0.001, $"got {s3.Today.EstimatedCostUsd}");
+
+    // 4. TiboService parsing & Chinese polish
+    Assert("Tibo CleanQuote strips URL", TiboService.CleanQuote("Hello https://t.co/abc world") == "Hello world");
+    var polished = TiboService.PolishChineseTranslation("主要是传播。第二次重置将于明天下午 4 点（太平洋标准时间）着陆。享受假期。");
+    Assert("Tibo PolishChineseTranslation", polished.Contains("大部分账号已同步生效") && polished.Contains("第二波全员重置") && polished.Contains("到账") && polished.Contains("祝假期愉快"));
+    Assert("Tibo ContainsMostlyChinese", TiboService.ContainsMostlyChinese(polished) && !TiboService.ContainsMostlyChinese("Mostly propagated."));
+
+    // 5. UpdateService security, SemVer, staging & tamper rejection
+    Assert("UpdateService rejects remote HTTP", !UpdateService.IsAllowedUpdateUrl("http://evil.example.com/latest.json"));
+    Assert("UpdateService allows HTTPS", UpdateService.IsAllowedUpdateUrl("https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/latest.json"));
+    Assert("UpdateService allows loopback HTTP", UpdateService.IsAllowedUpdateUrl("http://127.0.0.1:18888/latest.json"));
+    Assert("UpdateService SemVer compare", UpdateService.IsNewerVersion("v1.9.0", "1.8.2") && !UpdateService.IsNewerVersion("1.8.2", "1.8.2"));
+
+    // End-to-end staging test with ephemeral loopback TcpListener (zero URLACL / port collision)
+    var payload = Encoding.UTF8.GetBytes("mock-zip-bytes-for-sha256");
+    var sha = UpdateService.ComputeSha256Hex(payload);
+    var tcp = new TcpListener(IPAddress.Loopback, 0);
+    tcp.Start();
+    var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+    var serverTask = Task.Run(async () =>
+    {
+        try
+        {
+            for (int req = 0; req < 2; req++)
+            {
+                using var client = await tcp.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                var reqBuf = new byte[4096];
+                _ = await stream.ReadAsync(reqBuf);
+                var header = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(header);
+                await stream.WriteAsync(payload);
+                await stream.FlushAsync();
+            }
+        }
+        finally
+        {
+            tcp.Stop();
+        }
+    });
+
+    var pendingDir = Path.Combine(tmpDir, "pending");
+    var asset = new UpdateManifest.PlatformAsset { Url = $"http://127.0.0.1:{port}/update.zip", Sha256 = sha };
+    var staged = await UpdateService.StageUpdateAsync("9.9.9", asset, "测试更新日志", pendingDir);
+    var loaded = UpdateService.LoadPendingUpdate(pendingDir, "1.9.0");
+    Assert("UpdateService stage + load pending verified", loaded is not null && loaded.Version == "9.9.9" && loaded.ReleaseNotes == "测试更新日志");
+
+    // Tampered SHA-256 must throw
+    var badAsset = new UpdateManifest.PlatformAsset { Url = $"http://127.0.0.1:{port}/update.zip", Sha256 = new string('0', 64) };
+    bool rejected = false;
+    try { await UpdateService.StageUpdateAsync("9.9.8", badAsset, null, Path.Combine(tmpDir, "pending2")); }
+    catch (InvalidOperationException) { rejected = true; }
+    Assert("UpdateService rejects tampered SHA-256", rejected);
+    await serverTask;
+}
+finally
+{
+    try { Directory.Delete(tmpDir, recursive: true); } catch { }
+}
+
+Console.WriteLine(failed == 0 ? "ALL WINDOWS UNIT TESTS PASSED" : $"FAILED: {failed}");
+return failed == 0 ? 0 : 1;

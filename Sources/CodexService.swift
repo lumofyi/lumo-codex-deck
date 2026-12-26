@@ -347,9 +347,6 @@ final class CodexService {
                                         needsRelogin: needsRelogin,
                                         authIssue: authIssue))
         }
-        guard !accounts.isEmpty else {
-            throw CodexServiceError.parseFailed("没有读取到任何账号")
-        }
         return accounts.sorted { $0.number < $1.number }
     }
 

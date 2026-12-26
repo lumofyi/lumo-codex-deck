@@ -165,6 +165,7 @@ enum LoginStage: Equatable {
 
 final class AppModel: ObservableObject {
     @Published var accounts: [AccountInfo] = []
+    @Published private(set) var hasLoadedAccountsOnce = false
     @Published private(set) var isRefreshing = false
     @Published private(set) var isSwitching = false
     @Published private(set) var switchingTarget: String?
@@ -207,6 +208,12 @@ final class AppModel: ObservableObject {
     @Published var showingSettings = false
     /// 由 SwiftUI GeometryReader 实时测得的真实内容高度，避免手工估算导致底部留白或截断。
     @Published var measuredPanelHeight: CGFloat?
+    /// 未截断的真实内容高度，用于在内容超过最大面板高度时自动启用滚动。
+    @Published var rawMeasuredPanelHeight: CGFloat = 0
+
+    var needsVerticalScroll: Bool {
+        accounts.count > 3 || rawMeasuredPanelHeight > 680
+    }
 
     private let defaults = UserDefaults.standard
     private let autoRestartKey = "autoRestartChatGPT"
@@ -380,6 +387,7 @@ final class AppModel: ObservableObject {
                     self.applyAccounts(fresh)
                     self.refreshError = nil
                 case .failure(let error):
+                    self.hasLoadedAccountsOnce = true
                     self.refreshError = AppFormat.shortMessage(error.localizedDescription)
                     if userInitiated {
                         self.showAlert(title: "刷新额度失败", message: error.localizedDescription)
@@ -391,6 +399,7 @@ final class AppModel: ObservableObject {
 
     private func applyAccounts(_ fresh: [AccountInfo]) {
         accounts = fresh
+        hasLoadedAccountsOnce = true
         resetStore.process(accounts: fresh, now: Date())
         refreshRuntimeState()
     }

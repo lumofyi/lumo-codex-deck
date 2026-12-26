@@ -156,4 +156,17 @@ let stats3 = TokenStatsService.loadSummary(dayCount: 7, now: Date(), roots: [tok
 precondition(stats3.today.totalTokens == 1_600_000, "Incremental resume mismatch: \(stats3.today.totalTokens)")
 // 新增：200k cached input ($0.05) + 50k output ($0.75) = +$0.80 -> $3.80
 precondition(abs(stats3.today.estimatedCostUSD - 3.80) < 0.001, "Incremental cost mismatch: \(stats3.today.estimatedCostUSD)")
+// 0 账号空状态不应卡在加载中，hasLoadedAccountsOnce 必须变为 true
+let emptyModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+emptyModel.fetchAccounts = { _, _ in [] }
+emptyModel.refreshFromAPI(userInitiated: false)
+waitUntil { emptyModel.hasLoadedAccountsOnce && !emptyModel.isRefreshing }
+precondition(emptyModel.accounts.isEmpty && emptyModel.refreshError == nil)
+
+// 超过 680pt 时 needsVerticalScroll 必须启用滚动避免裁切底部
+emptyModel.rawMeasuredPanelHeight = 760
+precondition(emptyModel.needsVerticalScroll)
+emptyModel.rawMeasuredPanelHeight = 600
+precondition(!emptyModel.needsVerticalScroll)
+
 print("Account regression tests passed")
