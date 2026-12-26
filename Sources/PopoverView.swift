@@ -496,7 +496,7 @@ struct PopoverView: View {
                 HStack(spacing: 4.5) {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 10, weight: .medium))
-                    Text("ChatGPT")
+                    Text("打开 App")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(.primary.opacity(0.85))
@@ -506,23 +506,25 @@ struct PopoverView: View {
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .instantTooltip("打开 ChatGPT", placement: .topCenter)
+            .instantTooltip("启动或激活 ChatGPT / Codex 桌面端（与 CLI 共用当前账号）", placement: .topCenter, maxWidth: 205)
 
-            Button(action: { model.openCodexCLI() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10, weight: .medium))
-                    Text("CLI")
-                        .font(.system(size: 11.5, weight: .medium))
+            if model.cliInfo.isInstalled {
+                Button(action: { model.openCodexCLI() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 10, weight: .medium))
+                        Text("启动 CLI")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
                 }
-                .foregroundStyle(.primary.opacity(0.85))
-                .padding(.horizontal, 9)
-                .frame(height: 30)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .buttonStyle(.plain)
+                .instantTooltip("打开终端运行 \(model.cliInfo.hasCodext ? "codext" : "codex")（与桌面端共用当前账号，无需切模式）", placement: .topCenter, maxWidth: 210)
             }
-            .buttonStyle(.plain)
-            .instantTooltip(model.cliInfo.isInstalled ? "打开终端并自动进入 Codex CLI" : "未检测到 Codex CLI，点击查看安装指引", placement: .topCenter, maxWidth: 185)
 
             Spacer(minLength: 0)
 
