@@ -179,6 +179,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var usageMode: UsageMode
     @Published private(set) var loginItemEnabled: Bool
     @Published private(set) var tiboRemindersEnabled: Bool
+    @Published private(set) var lowQuotaAlertsEnabled: Bool
+    @Published private(set) var globalHotkeyEnabled: Bool
     @Published private(set) var autoCheckUpdates: Bool
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
     @Published private(set) var isCheckingUpdate = false
@@ -219,6 +221,9 @@ final class AppModel: ObservableObject {
     private let autoRestartKey = "autoRestartChatGPT"
     private let usageModeKey = "usageMode"
     private let tiboRemindersKey = "tiboRemindersEnabled"
+    private let lowQuotaAlertsKey = "lowQuotaAlertsEnabled"
+    private let globalHotkeyKey = "globalHotkeyEnabled"
+    private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
     private let notifiedTiboKeysKey = "tiboNotifiedKeys"
     private let tiboLastResetIDKey = "tiboLastResetID"
@@ -233,6 +238,8 @@ final class AppModel: ObservableObject {
     private var loginGeneration = 0
     private var notificationAuthorized = false
     private var notifiedTiboKeys: [String] = []
+    private var notifiedLowQuotaKeys: [String] = []
+    var onGlobalHotkeyChanged: ((Bool) -> Void)?
     private var lastTiboFetch: Date?
     private var lastTokenStatsFetch: Date?
     private var lastUpdateCheck: Date?
@@ -253,6 +260,21 @@ final class AppModel: ObservableObject {
         accounts.first(where: { $0.active })
     }
 
+    /// 当当前账号剩余额度 ≤ 10%（或 5h/周额度归零）时，智能推荐剩余额度最高且充裕（≥ 20%）的备用账号。
+    var recommendedSwitchAccount: AccountInfo? {
+        guard let active = activeAccount, !active.needsRelogin else { return nil }
+        let activeHead = active.headlineRemaining ?? 100
+        let isLow = activeHead <= 10 || active.fiveHourRemaining == 0 || active.weeklyRemaining == 0
+        guard isLow else { return nil }
+        return accounts
+            .filter { !$0.active && !$0.needsRelogin }
+            .compactMap { acc -> (AccountInfo, Int)? in
+                guard let rem = acc.headlineRemaining, rem >= 20, rem > activeHead else { return nil }
+                return (acc, rem)
+            }
+            .max(by: { $0.1 < $1.1 })?.0
+    }
+
     var desiredPanelHeight: CGFloat {
         if loginKind != nil { return 446 }
         if let measured = measuredPanelHeight, measured > 120 {
@@ -266,6 +288,7 @@ final class AppModel: ObservableObject {
         if isSwitching { return true }
         if refreshError != nil { return true }
         if accounts.contains(where: { $0.needsRelogin }) { return true }
+        if recommendedSwitchAccount != nil { return true }
         if lastMessage != nil { return true }
         return false
     }
@@ -280,16 +303,21 @@ final class AppModel: ObservableObject {
             autoRestartKey: true,
             usageModeKey: UsageMode.desktop.rawValue,
             tiboRemindersKey: true,
+            lowQuotaAlertsKey: true,
+            globalHotkeyKey: true,
             autoCheckUpdatesKey: true
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
         tiboRemindersEnabled = defaults.bool(forKey: tiboRemindersKey)
+        lowQuotaAlertsEnabled = defaults.bool(forKey: lowQuotaAlertsKey)
+        globalHotkeyEnabled = defaults.bool(forKey: globalHotkeyKey)
         autoCheckUpdates = defaults.bool(forKey: autoCheckUpdatesKey)
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
         loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
         notifiedTiboKeys = defaults.stringArray(forKey: notifiedTiboKeysKey) ?? []
+        notifiedLowQuotaKeys = defaults.stringArray(forKey: notifiedLowQuotaKeysKey) ?? []
         if startAutomatically {
             refreshRuntimeState()
             loadInitialState()
@@ -402,6 +430,7 @@ final class AppModel: ObservableObject {
         hasLoadedAccountsOnce = true
         resetStore.process(accounts: fresh, now: Date())
         refreshRuntimeState()
+        checkLowQuotaNotification()
     }
 
     func popoverWillShow() {
@@ -424,7 +453,7 @@ final class AppModel: ObservableObject {
         tokenStatsLoading = true
         lastTokenStatsFetch = Date()
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let summary = TokenStatsService.loadSummary(dayCount: 7)
+            let summary = TokenStatsService.loadSummary(dayCount: 31)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.tokenStatsLoading = false
@@ -497,7 +526,7 @@ final class AppModel: ObservableObject {
     }
 
     private func prepareNotifications() {
-        guard tiboRemindersEnabled else { return }
+        guard tiboRemindersEnabled || lowQuotaAlertsEnabled else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] settings in
             guard let self else { return }
@@ -539,6 +568,45 @@ final class AppModel: ObservableObject {
             lastMessage = "已关闭 Tibo 重置提醒"
             lastMessageIsError = false
         }
+    }
+
+    func setLowQuotaAlerts(_ enabled: Bool) {
+        lowQuotaAlertsEnabled = enabled
+        defaults.set(enabled, forKey: lowQuotaAlertsKey)
+        if enabled {
+            prepareNotifications()
+        }
+    }
+
+    func setGlobalHotkey(_ enabled: Bool) {
+        globalHotkeyEnabled = enabled
+        defaults.set(enabled, forKey: globalHotkeyKey)
+        onGlobalHotkeyChanged?(enabled)
+    }
+
+    private func checkLowQuotaNotification() {
+        guard lowQuotaAlertsEnabled, notificationAuthorized, let active = activeAccount, !active.needsRelogin else { return }
+        let rem = active.headlineRemaining ?? 100
+        guard rem <= 10 || active.fiveHourRemaining == 0 || active.weeklyRemaining == 0 else { return }
+        let resetAnchor = Int(active.fiveHourResetsAt ?? active.weeklyResetsAt ?? 0)
+        let key = "low|\(active.uniqueID)|\(resetAnchor)"
+        guard !notifiedLowQuotaKeys.contains(key) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "\(active.displayName) 额度告急（剩余 \(rem)%）"
+        if let rec = recommendedSwitchAccount, let recRem = rec.headlineRemaining {
+            content.body = "推荐切换到 \(rec.displayName)（剩余 \(recRem)%），打开 Lumo CodexDeck 可一键切换"
+        } else {
+            content.body = "当前账号即将耗尽额度，请留意重置时间"
+        }
+        content.sound = .default
+        addTiboNotification(id: key, content: content)
+        notifiedLowQuotaKeys.removeAll { $0 == key }
+        notifiedLowQuotaKeys.append(key)
+        if notifiedLowQuotaKeys.count > 30 {
+            notifiedLowQuotaKeys = Array(notifiedLowQuotaKeys.suffix(30))
+        }
+        defaults.set(notifiedLowQuotaKeys, forKey: notifiedLowQuotaKeysKey)
     }
 
     private func processTiboNotifications(previous: TiboStatus?, current: TiboStatus?) {
@@ -920,6 +988,124 @@ final class AppModel: ObservableObject {
         refreshRuntimeState()
         lastMessage = nil
         lastMessageIsError = false
+    }
+
+    // MARK: - Account management (rename / remove / reset credit)
+
+    func promptRenameAccount(_ account: AccountInfo) {
+        guard !isSwitching, loginKind == nil, NSApp != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let alert = NSAlert()
+            alert.messageText = "重命名账号备注"
+            alert.informativeText = "为 \(account.email) 设置便于识别的别名（留空则清除别名）："
+            alert.addButton(withTitle: "保存")
+            alert.addButton(withTitle: "取消")
+
+            let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+            input.stringValue = account.alias ?? ""
+            input.placeholderString = "例如：主力号、工作号"
+            alert.accessoryView = input
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.initialFirstResponder = input
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                let newAlias = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                let selector = account.accountKey ?? account.switchKey
+                self.invalidateAccountReads()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result {
+                        _ = try CodexService.setAlias(newAlias, for: selector)
+                        return try self.fetchAccounts(false, 10)
+                    }
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let fresh):
+                            self.applyAccounts(fresh)
+                            self.lastMessage = newAlias.isEmpty ? "已清除 \(account.email) 的别名" : "已将备注修改为「\(newAlias)」"
+                            self.lastMessageIsError = false
+                        case .failure(let error):
+                            self.lastMessage = "修改备注失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                            self.lastMessageIsError = true
+                            self.showAlert(title: "修改备注失败", message: error.localizedDescription)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func promptRemoveAccount(_ account: AccountInfo) {
+        guard !isSwitching, loginKind == nil, NSApp != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let alert = NSAlert()
+            alert.messageText = "确认移除账号 \(account.displayName)？"
+            alert.informativeText = "将从本地档案中移除 \(account.email)（不会注销网页端，可随时重新绑定）。"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "移除")
+            alert.addButton(withTitle: "取消")
+            NSApp.activate(ignoringOtherApps: true)
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                let selector = account.accountKey ?? account.switchKey
+                self.invalidateAccountReads()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result {
+                        _ = try CodexService.removeAccount(selector: selector)
+                        return try self.fetchAccounts(false, 10)
+                    }
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let fresh):
+                            self.applyAccounts(fresh)
+                            self.lastMessage = "已移除 \(account.displayName)"
+                            self.lastMessageIsError = false
+                        case .failure(let error):
+                            self.lastMessage = "移除失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                            self.lastMessageIsError = true
+                            self.showAlert(title: "移除账号失败", message: error.localizedDescription)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func promptRedeemResetCredit(_ account: AccountInfo) {
+        guard !isSwitching, loginKind == nil, account.resetCredits > 0, NSApp != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let alert = NSAlert()
+            alert.messageText = "使用重置卡回满 \(account.displayName)？"
+            alert.informativeText = "当前可用重置卡 \(account.resetCredits) 张，将消耗最早过期的一张立即恢复额度。"
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "立即激活")
+            alert.addButton(withTitle: "取消")
+            NSApp.activate(ignoringOtherApps: true)
+
+            if alert.runModal() == .alertFirstButtonReturn {
+                let selector = account.accountKey ?? account.switchKey
+                self.invalidateAccountReads()
+                self.lastMessage = "正在激活 \(account.displayName) 的重置卡…"
+                self.lastMessageIsError = false
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let result = Result { try CodexService.redeemResetCredit(for: selector) }
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success:
+                            self.lastMessage = "\(account.displayName) 重置卡已激活，正在刷新额度…"
+                            self.lastMessageIsError = false
+                            self.refreshFromAPI(userInitiated: false)
+                        case .failure(let error):
+                            self.lastMessage = "激活失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                            self.lastMessageIsError = true
+                            self.showAlert(title: "激活重置卡失败", message: error.localizedDescription)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func openCodexCLI() {

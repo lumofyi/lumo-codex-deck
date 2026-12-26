@@ -51,6 +51,12 @@ struct PanelHeightPreferenceKey: PreferenceKey {
     }
 }
 
+enum TokenStatsRange: String, CaseIterable {
+    case today = "今日"
+    case week = "7天"
+    case month = "本月"
+}
+
 struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -59,6 +65,7 @@ struct PopoverView: View {
     @State private var hoveringQuit = false
     @State private var showOriginalTiboQuote = false
     @State private var showTokenDailyDetails = false
+    @State private var tokenRange: TokenStatsRange = .today
     @State private var hoveredTokenDayKey: String?
     @State private var hoveredSection: String?
 
@@ -304,6 +311,27 @@ struct PopoverView: View {
             banner("刷新失败：\(error)", icon: "exclamationmark.triangle.fill", tint: .red)
         } else if let invalid = model.accounts.first(where: { $0.needsRelogin }) {
             banner("\(invalid.displayName) 登录已失效 · 点按卡片重登", icon: "exclamationmark.triangle.fill", tint: .red)
+        } else if let rec = model.recommendedSwitchAccount {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text("额度告急 · 推荐切到 \(rec.displayName)（\(rec.headlineRemaining ?? 0)%）")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("一键切换") {
+                    model.switchAccount(rec)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                .tint(tiboAmber)
+            }
+            .foregroundStyle(tiboAmber)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tiboAmber.opacity(0.11)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tiboAmber.opacity(0.24), lineWidth: 0.6))
         } else if let message = model.lastMessage {
             banner(message,
                    icon: model.lastMessageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
@@ -379,20 +407,55 @@ struct PopoverView: View {
         Group {
             if let summary = model.tokenStats {
                 let today = summary.today
-                let activeDay = hoveredTokenDayKey.flatMap { key in
-                    summary.days.first(where: { $0.dayKey == key })
-                } ?? today
-                let isInspectingOtherDay = activeDay.dayKey != today.dayKey
+                let hoveredDay = hoveredTokenDayKey.flatMap { key in
+                    summary.days7.first(where: { $0.dayKey == key })
+                }
+                let isInspectingBar = hoveredDay != nil
+                let activeDay = hoveredDay ?? today
+
+                let displayTokens: Int64 = {
+                    if isInspectingBar { return activeDay.totalTokens }
+                    switch tokenRange {
+                    case .today: return today.totalTokens
+                    case .week: return summary.total7dTokens
+                    case .month: return summary.totalMonthTokens
+                    }
+                }()
+
+                let displayCostUSD: Double = {
+                    if isInspectingBar { return activeDay.estimatedCostUSD }
+                    switch tokenRange {
+                    case .today: return today.estimatedCostUSD
+                    case .week: return summary.total7dCostUSD
+                    case .month: return summary.totalMonthCostUSD
+                    }
+                }()
+
                 let headerTitle: String = {
-                    if !isInspectingOtherDay { return "今日用量" }
-                    let label = TokenStatsService.shortDayLabel(for: activeDay.dayKey)
-                    if label == "昨天" { return "昨日用量 · \(activeDay.dayKey.suffix(5))" }
-                    return "\(label) 用量"
+                    if let hoveredDay {
+                        let label = TokenStatsService.shortDayLabel(for: hoveredDay.dayKey)
+                        if label == "今天" { return "今日用量" }
+                        if label == "昨天" { return "昨日用量 · \(hoveredDay.dayKey.suffix(5))" }
+                        return "\(label) 用量"
+                    }
+                    switch tokenRange {
+                    case .today: return "今日用量"
+                    case .week: return "近 7 天用量"
+                    case .month: return "本月累计"
+                    }
+                }()
+
+                let activeModels: [ModelTokenStat] = {
+                    switch tokenRange {
+                    case .today: return []
+                    case .week: return Array(summary.models7d.prefix(3))
+                    case .month: return Array(summary.modelsMonth.prefix(3))
+                    }
                 }()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    // Row 1 (顶部)：tooltip 向上弹出，zIndex 低于 Row 2，避免遮挡 Row 2 向上弹出的气泡
-                    HStack(spacing: 6) {
+                    // Row 1 (顶部)：标题 + 缓存率 + 今日/7天/本月切换
+                    HStack(spacing: 5) {
                         Image(systemName: "chart.bar.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(brandBlue)
@@ -400,11 +463,12 @@ struct PopoverView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
 
-                        if let hitRate = activeDay.cacheHitRate, activeDay.inputTokens > 0 {
+                        if (tokenRange == .today || isInspectingBar),
+                           let hitRate = activeDay.cacheHitRate, activeDay.inputTokens > 0 {
                             Text("缓存 \(hitRate)%")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 5.5)
+                                .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(Capsule().fill(Color.primary.opacity(0.055)))
                                 .instantTooltip("输入 Token 中命中的 Prompt Cache 比例（缓存命中计费约为标准输入的 10%）", placement: .topCenter, maxWidth: 200)
@@ -419,47 +483,60 @@ struct PopoverView: View {
                                 .frame(width: 10, height: 10)
                         }
 
-                        Button(action: {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                showTokenDailyDetails.toggle()
+                        // 紧凑三段周期切换：今日 / 7天 / 本月
+                        HStack(spacing: 2) {
+                            ForEach(TokenStatsRange.allCases, id: \.self) { r in
+                                let selected = tokenRange == r && !isInspectingBar
+                                Button(action: {
+                                    withAnimation(.easeOut(duration: 0.14)) {
+                                        tokenRange = r
+                                    }
+                                }) {
+                                    Text(r.rawValue)
+                                        .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? .primary : .secondary)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 2)
+                                        .background(
+                                            Capsule().fill(selected
+                                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                                : Color.clear)
+                                        )
+                                }
+                                .buttonStyle(.plain)
                             }
-                        }) {
-                            HStack(spacing: 2.5) {
-                                Text(showTokenDailyDetails ? "收起" : "近 7 天")
-                                    .font(.system(size: 10, weight: .medium))
-                                Image(systemName: showTokenDailyDetails ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                            }
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.055)))
                         }
-                        .buttonStyle(.plain)
-                        .instantTooltip(showTokenDailyDetails ? "收起 7 天每日明细" : "展开查看近 7 天每日 Token 与折算费用", placement: .topTrailing, maxWidth: 190)
+                        .padding(2)
+                        .background(Capsule().fill(Color.primary.opacity(0.055)))
                     }
                     .zIndex(10)
 
-                    // Row 2 (核心数值)：tooltip 向上弹出，zIndex 高于 Row 1
+                    // Row 2 (核心数值)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(TokenStatsService.formatTokens(activeDay.totalTokens))
+                            Text(TokenStatsService.formatTokens(displayTokens))
                                 .font(.system(size: 18, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                             Text("Tokens")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                        .instantTooltip(tokenDetailTooltip(for: activeDay, label: "\(TokenStatsService.shortDayLabel(for: activeDay.dayKey))明细"), placement: .topLeading, maxWidth: 220)
+                        .instantTooltip(
+                            (tokenRange == .today || isInspectingBar)
+                                ? tokenDetailTooltip(for: activeDay, label: "\(TokenStatsService.shortDayLabel(for: activeDay.dayKey))明细")
+                                : "\(headerTitle)：共 \(TokenStatsService.formatTokens(displayTokens)) Tokens",
+                            placement: .topLeading,
+                            maxWidth: 220
+                        )
 
                         Spacer(minLength: 4)
 
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text("≈ \(TokenStatsService.formatUSD(activeDay.estimatedCostUSD))")
+                            Text("≈ \(TokenStatsService.formatUSD(displayCostUSD))")
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(brandBlue)
-                            Text("(\(TokenStatsService.formatCNY(activeDay.estimatedCostUSD)))")
+                            Text("(\(TokenStatsService.formatCNY(displayCostUSD)))")
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -468,20 +545,17 @@ struct PopoverView: View {
                     }
                     .zIndex(20)
 
-                    // Row 3 (近 7 天趋势柱)：仿 macOS 电池/屏幕时间交互——悬停柱子时上方主数值实时联动展示当日数据，零气泡遮挡
-                    let chronoDays = Array(summary.days.reversed())
-                    let maxTokens = max(Int64(1), summary.maxDailyTokens)
+                    // Row 3 (近 7 天趋势柱)：仿 macOS 电池/屏幕时间交互——悬停柱子实时联动上方数据，点击右下可展开 7 天明细
+                    let chronoDays = Array(summary.days7.reversed())
+                    let maxTokens = max(Int64(1), summary.maxDailyTokens7d)
                     HStack(alignment: .bottom, spacing: 4) {
                         ForEach(chronoDays) { day in
-                            let isSelected = day.dayKey == activeDay.dayKey
-                            let isToday = day.dayKey == today.dayKey
+                            let isSelected = isInspectingBar ? (day.dayKey == activeDay.dayKey) : (day.dayKey == today.dayKey)
                             let ratio = Double(day.totalTokens) / Double(maxTokens)
                             let barHeight = day.totalTokens > 0 ? max(4.5, CGFloat(sqrt(ratio)) * 24.0) : 2.5
-                            let barColor: Color = {
-                                if isSelected { return brandBlue }
-                                if hoveredTokenDayKey == nil && isToday { return brandBlue }
-                                return Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08)
-                            }()
+                            let barColor: Color = isSelected
+                                ? brandBlue
+                                : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08)
                             VStack(spacing: 3) {
                                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                                     .fill(barColor)
@@ -506,15 +580,67 @@ struct PopoverView: View {
                     }
                     .zIndex(30)
 
+                    // 7天 / 本月视角下展示按模型消耗 Top 3
+                    if !activeModels.isEmpty {
+                        Divider()
+                            .overlay(Color.primary.opacity(0.06))
+                        VStack(spacing: 4) {
+                            let totalForModels = max(Int64(1), activeModels.reduce(0) { $0 + $1.totalTokens })
+                            ForEach(activeModels) { mStat in
+                                let pct = Int((Double(mStat.totalTokens) / Double(totalForModels) * 100).rounded())
+                                HStack(spacing: 6) {
+                                    Text(mStat.displayName)
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(.primary.opacity(0.85))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("\(pct)%")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.tertiary)
+                                        .monospacedDigit()
+                                    Text(TokenStatsService.formatTokens(mStat.totalTokens))
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                        .frame(width: 44, alignment: .trailing)
+                                    Text(TokenStatsService.formatUSD(mStat.estimatedCostUSD))
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(brandBlue)
+                                        .monospacedDigit()
+                                        .frame(width: 44, alignment: .trailing)
+                                }
+                            }
+                        }
+                    }
+
+                    // 展开/收起 7 天每日明细条
+                    HStack {
+                        Spacer()
+                        Button(action: {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showTokenDailyDetails.toggle()
+                            }
+                        }) {
+                            HStack(spacing: 3) {
+                                Text(showTokenDailyDetails ? "收起每日明细" : "展开 7 天明细")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                Image(systemName: showTokenDailyDetails ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     if showTokenDailyDetails {
                         Divider()
                             .overlay(Color.primary.opacity(0.06))
 
                         VStack(spacing: 4.5) {
-                            ForEach(summary.days) { day in
+                            ForEach(summary.days7) { day in
                                 let isToday = day.dayKey == today.dayKey
-                                let ratio = summary.maxDailyTokens > 0
-                                    ? CGFloat(day.totalTokens) / CGFloat(summary.maxDailyTokens)
+                                let ratio = summary.maxDailyTokens7d > 0
+                                    ? CGFloat(day.totalTokens) / CGFloat(summary.maxDailyTokens7d)
                                     : 0
                                 HStack(spacing: 7) {
                                     Text(TokenStatsService.shortDayLabel(for: day.dayKey))
@@ -557,16 +683,16 @@ struct PopoverView: View {
                             .overlay(Color.primary.opacity(0.06))
 
                         HStack(spacing: 4) {
-                            Text("近 7 天合计")
+                            Text("本月累计")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 4)
-                            Text("\(TokenStatsService.formatTokens(summary.total7dTokens)) Tokens")
+                            Text("\(TokenStatsService.formatTokens(summary.totalMonthTokens)) Tokens")
                                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                             Text("·")
                                 .foregroundStyle(.tertiary)
-                            Text("≈ \(TokenStatsService.formatUSD(summary.total7dCostUSD)) (\(TokenStatsService.formatCNY(summary.total7dCostUSD)))")
+                            Text("≈ \(TokenStatsService.formatUSD(summary.totalMonthCostUSD)) (\(TokenStatsService.formatCNY(summary.totalMonthCostUSD)))")
                                 .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(brandBlue)
@@ -1033,6 +1159,20 @@ struct PopoverView: View {
                 )
                 rowDivider
                 nativeSettingRow(
+                    icon: "exclamationmark.triangle",
+                    title: "低额度切号提醒",
+                    subtitle: "剩余 ≤10% 时通知并推荐备用账号",
+                    isOn: Binding(get: { model.lowQuotaAlertsEnabled }, set: { model.setLowQuotaAlerts($0) })
+                )
+                rowDivider
+                nativeSettingRow(
+                    icon: "command",
+                    title: "全局快捷键 ⌘⇧C",
+                    subtitle: "任意界面快速呼出或收起面板",
+                    isOn: Binding(get: { model.globalHotkeyEnabled }, set: { model.setGlobalHotkey($0) })
+                )
+                rowDivider
+                nativeSettingRow(
                     icon: "arrow.down.circle",
                     title: "自动检查更新",
                     subtitle: "启动时静默检查新版本",
@@ -1220,6 +1360,7 @@ struct AccountCardView: View {
     let account: AccountInfo
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
 
     private var hovering: Bool { model.hoveredAccountKey == account.uniqueID }
     private var accent: AccountAccent { AccountAccent.forAccount(account) }
@@ -1227,35 +1368,57 @@ struct AccountCardView: View {
     private var invalid: Bool { account.needsRelogin }
 
     var body: some View {
-        Button(action: { model.switchAccount(account) }) {
-            VStack(alignment: .leading, spacing: 9) {
-                topRow
-                VStack(spacing: 6) {
-                    if account.hasFiveHourWindow || !account.hasWeeklyWindow {
-                        usageRow(label: "5 小时", remaining: account.fiveHourRemaining, resetsAt: account.fiveHourResetsAt)
-                    }
-                    if account.hasWeeklyWindow {
-                        usageRow(label: "周额度", remaining: account.weeklyRemaining, resetsAt: account.weeklyResetsAt)
-                    }
+        VStack(alignment: .leading, spacing: 9) {
+            topRow
+            VStack(spacing: 6) {
+                if account.hasFiveHourWindow || !account.hasWeeklyWindow {
+                    usageRow(label: "5 小时", remaining: account.fiveHourRemaining, resetsAt: account.fiveHourResetsAt)
+                }
+                if account.hasWeeklyWindow {
+                    usageRow(label: "周额度", remaining: account.weeklyRemaining, resetsAt: account.weeklyResetsAt)
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surfaceCard(
-                cornerRadius: 14,
-                highlighted: account.active || hovering || invalid,
-                tint: invalid ? .red : (account.active ? Color.green : nil)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(
+            cornerRadius: 14,
+            highlighted: account.active || hovering || invalid,
+            tint: invalid ? .red : (account.active ? Color.green : nil)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            model.switchAccount(account)
+        }
+        .contextMenu {
+            accountMenuItems
+        }
         .allowsHitTesting(!model.isSwitching)
-        .help(invalid ? "登录已失效，点按重新登录 \(account.displayName)" : (account.active ? "当前正在使用 \(account.displayName)" : "点按切换到 \(account.displayName)"))
+        .help(invalid ? "登录已失效，点按重新登录 \(account.displayName)" : (account.active ? "当前正在使用 \(account.displayName)（右键可管理）" : "点按切换到 \(account.displayName)（右键可管理）"))
         .onHover { inside in
             let interactive = !account.active || account.needsRelogin
             model.setHover(account.uniqueID, inside: inside && interactive && !model.isSwitching)
         }
         .animation(.easeOut(duration: 0.14), value: hovering)
+    }
+
+    @ViewBuilder
+    private var accountMenuItems: some View {
+        Button("重命名备注…") {
+            model.promptRenameAccount(account)
+        }
+        if account.resetCredits > 0 {
+            Button("使用重置卡回满（剩余 \(account.resetCredits) 张）") {
+                model.promptRedeemResetCredit(account)
+            }
+        }
+        Button("重新登录此账号") {
+            model.beginRelogin(account)
+        }
+        Divider()
+        Button("移除账号", role: .destructive) {
+            model.promptRemoveAccount(account)
+        }
     }
 
     private var topRow: some View {
@@ -1273,12 +1436,29 @@ struct AccountCardView: View {
                 HStack(spacing: 5) {
                     Text(account.displayName)
                         .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                     Text(account.planDisplay)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    if account.resetCredits > 0 {
+                        Button(action: { model.promptRedeemResetCredit(account) }) {
+                            HStack(spacing: 2) {
+                                Image(systemName: "bolt.circle.fill")
+                                    .font(.system(size: 8.5))
+                                Text("重置卡×\(account.resetCredits)")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(Color(red: 0.90, green: 0.54, blue: 0.10))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击使用重置卡立即回满额度")
+                    }
                 }
                 Text(account.email)
                     .font(.system(size: 10.5, weight: .regular))
@@ -1293,7 +1473,29 @@ struct AccountCardView: View {
 
             Spacer(minLength: 4)
 
-            trailingBadge
+            HStack(spacing: 4) {
+                trailingBadge
+                if snapshotMode {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 22)
+                } else {
+                    Menu {
+                        accountMenuItems
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("管理此账号（重命名 / 重登 / 移除）")
+                }
+            }
         }
     }
 

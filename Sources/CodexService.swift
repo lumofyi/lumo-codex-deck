@@ -15,6 +15,7 @@ struct AccountInfo {
     let secondaryResetsAt: TimeInterval?
     let secondaryWindowMinutes: Int?
     let usageUpdatedAt: TimeInterval?
+    let resetCredits: Int
     let needsRelogin: Bool
     let authIssue: String?
 
@@ -31,6 +32,7 @@ struct AccountInfo {
          secondaryResetsAt: TimeInterval?,
          secondaryWindowMinutes: Int? = nil,
          usageUpdatedAt: TimeInterval?,
+         resetCredits: Int = 0,
          needsRelogin: Bool = false,
          authIssue: String? = nil) {
         self.number = number
@@ -46,6 +48,7 @@ struct AccountInfo {
         self.secondaryResetsAt = secondaryResetsAt
         self.secondaryWindowMinutes = secondaryWindowMinutes
         self.usageUpdatedAt = usageUpdatedAt
+        self.resetCredits = resetCredits
         self.needsRelogin = needsRelogin
         self.authIssue = authIssue
     }
@@ -301,6 +304,7 @@ final class CodexService {
             let secondaryReset = (secondary?["resets_at"] as? NSNumber)?.doubleValue
             let secondaryWindowMinutes = (secondary?["window_minutes"] as? NSNumber)?.intValue
             let updatedAt = (usage?["updated_at"] as? NSNumber)?.doubleValue
+            let resetCredits = max(0, (usage?["reset_credits"] as? NSNumber)?.intValue ?? 0)
             let accessTokenExpiry = (raw["access_token_expires_at"] as? NSNumber)?.doubleValue
 
             let refresh = usage?["refresh"] as? [String: Any]
@@ -344,6 +348,7 @@ final class CodexService {
                                         secondaryResetsAt: secondaryReset,
                                         secondaryWindowMinutes: secondaryWindowMinutes,
                                         usageUpdatedAt: updatedAt,
+                                        resetCredits: resetCredits,
                                         needsRelogin: needsRelogin,
                                         authIssue: authIssue))
         }
@@ -368,7 +373,9 @@ final class CodexService {
     /// All running Codex/ChatGPT desktop app instances that could show a stale account,
     /// including the old dual-profile clone (`com.openai.codex.lumo-…`).
     static func setAlias(_ alias: String, for selector: String) throws -> String {
-        let result = run(["alias", "set", selector, alias], timeout: 15)
+        let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        let args = trimmed.isEmpty ? ["alias", "clear", selector] : ["alias", "set", selector, trimmed]
+        let result = run(args, timeout: 15)
         guard result.launched else {
             throw CodexServiceError.launchFailed(result.stderr)
         }
@@ -378,6 +385,36 @@ final class CodexService {
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
             throw CodexServiceError.commandFailed(message.isEmpty ? "设置别名失败（\(result.status)）" : message)
+        }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func removeAccount(selector: String) throws -> String {
+        let result = run(["remove", selector], timeout: 20)
+        guard result.launched else {
+            throw CodexServiceError.launchFailed(result.stderr)
+        }
+        guard result.status == 0 else {
+            let message = [result.stderr, result.stdout]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            throw CodexServiceError.commandFailed(message.isEmpty ? "移除账号失败（\(result.status)）" : message)
+        }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func redeemResetCredit(for selector: String) throws -> String {
+        let result = run(["reset", selector], timeout: 30)
+        guard result.launched else {
+            throw CodexServiceError.launchFailed(result.stderr)
+        }
+        guard result.status == 0 else {
+            let message = [result.stderr, result.stdout]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            throw CodexServiceError.commandFailed(message.isEmpty ? "激活重置卡失败（\(result.status)）" : message)
         }
         return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }

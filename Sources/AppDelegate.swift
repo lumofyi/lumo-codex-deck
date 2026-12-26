@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var model: AppModel!
     private var popover: NSPopover!
     private var cancellables = Set<AnyCancellable>()
+    private let hotkeyManager = GlobalHotkeyManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -28,7 +29,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         setupStatusItem()
         setupPopover()
         observeModel()
+        setupGlobalHotkey()
         updateStatusTitle()
+    }
+
+    private func setupGlobalHotkey() {
+        model.onGlobalHotkeyChanged = { [weak self] enabled in
+            self?.applyGlobalHotkey(enabled)
+        }
+        applyGlobalHotkey(model.globalHotkeyEnabled)
+    }
+
+    private func applyGlobalHotkey(_ enabled: Bool) {
+        if enabled {
+            hotkeyManager.register { [weak self] in
+                self?.statusItemClicked(nil)
+            }
+        } else {
+            hotkeyManager.unregister()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

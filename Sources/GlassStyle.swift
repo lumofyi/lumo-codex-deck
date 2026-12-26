@@ -1,11 +1,45 @@
 import SwiftUI
 import AppKit
 
+private struct LumoSnapshotModeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var lumoSnapshotMode: Bool {
+        get { self[LumoSnapshotModeKey.self] }
+        set { self[LumoSnapshotModeKey.self] = newValue }
+    }
+}
+
 /// 原生 AppKit 毛玻璃背景，用于 Popover 悬浮功能层提供系统级通透度。
-struct VisualEffectBlur: NSViewRepresentable {
+struct VisualEffectBlur: View {
     var material: NSVisualEffectView.Material = .popover
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
     var state: NSVisualEffectView.State = .active
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if snapshotMode {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(colorScheme == .dark
+                      ? Color(red: 0.14, green: 0.15, blue: 0.18).opacity(0.86)
+                      : Color.white.opacity(0.76))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.16 : 0.65), lineWidth: 1)
+                )
+        } else {
+            VisualEffectRepresentable(material: material, blendingMode: blendingMode, state: state)
+        }
+    }
+}
+
+private struct VisualEffectRepresentable: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode
+    var state: NSVisualEffectView.State
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
@@ -69,6 +103,7 @@ struct AppleGlassCapsuleModifier: ViewModifier {
     var tint: Color?
     var interactive: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
 
     func body(content: Content) -> some View {
         let shape = Capsule()
@@ -76,7 +111,7 @@ struct AppleGlassCapsuleModifier: ViewModifier {
             ? Color.white.opacity(0.16)
             : Color.black.opacity(0.10)
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
+        if !snapshotMode, #available(macOS 26.0, *) {
             content
                 .glassEffect(glassStyle, in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))
@@ -123,6 +158,7 @@ struct AppleGlassCapsuleModifier: ViewModifier {
 struct AppleGlassCircleModifier: ViewModifier {
     var interactive: Bool = true
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
 
     func body(content: Content) -> some View {
         let shape = Circle()
@@ -130,7 +166,7 @@ struct AppleGlassCircleModifier: ViewModifier {
             ? Color.white.opacity(0.16)
             : Color.black.opacity(0.10)
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
+        if !snapshotMode, #available(macOS 26.0, *) {
             content
                 .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 0.6))

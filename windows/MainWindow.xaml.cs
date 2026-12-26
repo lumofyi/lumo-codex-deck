@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     private TokenUsageSummary? _tokenSummary;
     private string? _hoveredTokenDayKey;
     private bool _showTokenDetails;
+    private string _tokenRange = "today"; // today | week | month
+    private AccountInfo? _recommendedAccount;
 
     private TiboStatus? _tiboStatus;
     private string? _tiboTranslatedQuote;
@@ -256,6 +258,17 @@ public sealed partial class MainWindow : Window
 
     private void RenderAccounts(List<AccountInfo> accounts)
     {
+        _recommendedAccount = CodexService.RecommendSwitchTarget(accounts);
+        if (_recommendedAccount is AccountInfo rec)
+        {
+            RecommendBannerText.Text = $"额度告急 · 推荐切到 {rec.DisplayName}（剩余 {rec.HeadlineRemaining ?? 0}%）";
+            RecommendBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RecommendBanner.Visibility = Visibility.Collapsed;
+        }
+
         AccountsPanel.Children.Clear();
         if (accounts.Count == 0 && _hasLoadedAccountsOnce)
         {
@@ -298,6 +311,12 @@ public sealed partial class MainWindow : Window
             AccountsPanel.Children.Add(BuildAccountCard(acc));
     }
 
+    private async void OnSwitchRecommendedClicked(object sender, RoutedEventArgs e)
+    {
+        if (_recommendedAccount is AccountInfo rec)
+            await LoadAccountsAsync(refreshApi: false, target: rec);
+    }
+
     private UIElement BuildAccountCard(AccountInfo acc)
     {
         var border = new Border
@@ -319,11 +338,28 @@ public sealed partial class MainWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var infoStack = new StackPanel { Spacing = 2 };
-        infoStack.Children.Add(new TextBlock
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleRow.Children.Add(new TextBlock
         {
             Text = $"{acc.DisplayName}  ·  {acc.PlanDisplay}",
-            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"]
+            Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+            VerticalAlignment = VerticalAlignment.Center
         });
+        if (acc.ResetCredits > 0)
+        {
+            var creditBtn = new Button
+            {
+                Content = $"重置卡×{acc.ResetCredits}",
+                Padding = new Thickness(6, 1, 6, 1),
+                FontSize = 10,
+                CornerRadius = new CornerRadius(10),
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+            };
+            ToolTipService.SetToolTip(creditBtn, "点击使用重置卡立即回满额度");
+            creditBtn.Click += async (_, _) => await PromptRedeemResetCreditAsync(acc);
+            titleRow.Children.Add(creditBtn);
+        }
+        infoStack.Children.Add(titleRow);
         infoStack.Children.Add(new TextBlock
         {
             Text = acc.Email,
@@ -343,12 +379,12 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(infoStack, 0);
         header.Children.Add(infoStack);
 
+        var rightActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         if (acc.NeedsRelogin)
         {
             var reloginBtn = new Button { Content = "重新登录", Padding = new Thickness(10, 4, 10, 4) };
             reloginBtn.Click += OnAddAccountClicked;
-            Grid.SetColumn(reloginBtn, 1);
-            header.Children.Add(reloginBtn);
+            rightActions.Children.Add(reloginBtn);
         }
         else if (acc.Active)
         {
@@ -366,16 +402,47 @@ public sealed partial class MainWindow : Window
                     Foreground = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74))
                 }
             };
-            Grid.SetColumn(badge, 1);
-            header.Children.Add(badge);
+            rightActions.Children.Add(badge);
         }
         else
         {
             var switchBtn = new Button { Content = "切换", Padding = new Thickness(12, 4, 12, 4) };
             switchBtn.Click += async (_, _) => await LoadAccountsAsync(refreshApi: false, target: acc);
-            Grid.SetColumn(switchBtn, 1);
-            header.Children.Add(switchBtn);
+            rightActions.Children.Add(switchBtn);
         }
+
+        // 账号管理菜单（重命名备注 / 使用重置卡 / 重登 / 移除）
+        var menuFlyout = new MenuFlyout();
+        var renameItem = new MenuFlyoutItem { Text = "重命名备注…" };
+        renameItem.Click += async (_, _) => await PromptRenameAccountAsync(acc);
+        menuFlyout.Items.Add(renameItem);
+        if (acc.ResetCredits > 0)
+        {
+            var creditItem = new MenuFlyoutItem { Text = $"使用重置卡回满（剩余 {acc.ResetCredits} 张）" };
+            creditItem.Click += async (_, _) => await PromptRedeemResetCreditAsync(acc);
+            menuFlyout.Items.Add(creditItem);
+        }
+        var reloginItem = new MenuFlyoutItem { Text = "重新登录此账号" };
+        reloginItem.Click += OnAddAccountClicked;
+        menuFlyout.Items.Add(reloginItem);
+        menuFlyout.Items.Add(new MenuFlyoutSeparator());
+        var removeItem = new MenuFlyoutItem { Text = "移除账号" };
+        removeItem.Click += async (_, _) => await PromptRemoveAccountAsync(acc);
+        menuFlyout.Items.Add(removeItem);
+
+        var moreBtn = new Button
+        {
+            Content = "⋯",
+            Padding = new Thickness(6, 2, 6, 2),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Flyout = menuFlyout
+        };
+        ToolTipService.SetToolTip(moreBtn, "管理此账号（重命名 / 重登 / 移除）");
+        rightActions.Children.Add(moreBtn);
+
+        Grid.SetColumn(rightActions, 1);
+        header.Children.Add(rightActions);
 
         root.Children.Add(header);
 
@@ -458,19 +525,92 @@ public sealed partial class MainWindow : Window
         return grid;
     }
 
+    private async Task PromptRenameAccountAsync(AccountInfo acc)
+    {
+        var input = new TextBox { Text = acc.Alias ?? "", PlaceholderText = "例如：主力号、工作号（留空则清除）" };
+        var dialog = new ContentDialog
+        {
+            Title = "重命名账号备注",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = $"为 {acc.Email} 设置别名：", TextWrapping = TextWrapping.Wrap },
+                    input
+                }
+            },
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await CodexService.SetAliasAsync(input.Text, acc.AccountKey ?? acc.SwitchKey);
+            ShowBanner(string.IsNullOrWhiteSpace(input.Text) ? "已清除别名" : $"已将备注修改为「{input.Text.Trim()}」");
+            await LoadAccountsAsync(refreshApi: false);
+        }
+        catch (Exception ex) { ShowBanner($"修改备注失败：{AppFormat.ShortMessage(ex.Message)}"); }
+    }
+
+    private async Task PromptRemoveAccountAsync(AccountInfo acc)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = $"确认移除账号 {acc.DisplayName}？",
+            Content = $"将从本地档案中移除 {acc.Email}（不会注销网页端，可随时重新绑定）。",
+            PrimaryButtonText = "移除",
+            CloseButtonText = "取消",
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await CodexService.RemoveAccountAsync(acc.AccountKey ?? acc.SwitchKey);
+            ShowBanner($"已移除 {acc.DisplayName}");
+            await LoadAccountsAsync(refreshApi: false);
+        }
+        catch (Exception ex) { ShowBanner($"移除失败：{AppFormat.ShortMessage(ex.Message)}"); }
+    }
+
+    private async Task PromptRedeemResetCreditAsync(AccountInfo acc)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = $"使用重置卡回满 {acc.DisplayName}？",
+            Content = $"当前可用重置卡 {acc.ResetCredits} 张，将消耗最早过期的一张立即恢复额度。",
+            PrimaryButtonText = "立即激活",
+            CloseButtonText = "取消",
+            XamlRoot = Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            await CodexService.RedeemResetCreditAsync(acc.AccountKey ?? acc.SwitchKey);
+            ShowBanner($"{acc.DisplayName} 重置卡已激活，正在刷新额度…");
+            await LoadAccountsAsync(refreshApi: true);
+        }
+        catch (Exception ex) { ShowBanner($"激活失败：{AppFormat.ShortMessage(ex.Message)}"); }
+    }
+
     // MARK: - Token stats card
 
     private async Task LoadTokenStatsAsync()
     {
-        var summary = await Task.Run(() => TokenStatsService.LoadSummary(dayCount: 7));
+        var summary = await Task.Run(() => TokenStatsService.LoadSummary(dayCount: 31));
         _tokenSummary = summary;
         RenderTokenStats();
     }
 
+    private void OnTokenRangeTodayClicked(object sender, RoutedEventArgs e) { _tokenRange = "today"; RenderTokenStats(); }
+    private void OnTokenRangeWeekClicked(object sender, RoutedEventArgs e) { _tokenRange = "week"; RenderTokenStats(); }
+    private void OnTokenRangeMonthClicked(object sender, RoutedEventArgs e) { _tokenRange = "month"; RenderTokenStats(); }
+
     private void OnToggle7dClicked(object sender, RoutedEventArgs e)
     {
         _showTokenDetails = !_showTokenDetails;
-        Toggle7dButton.Content = _showTokenDetails ? "收起 ⌃" : "近 7 天 ⌄";
+        Toggle7dButton.Content = _showTokenDetails ? "收起每日明细 ⌃" : "展开 7 天明细 ⌄";
         TokenDetailsPanel.Visibility = _showTokenDetails ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -479,23 +619,47 @@ public sealed partial class MainWindow : Window
         if (_tokenSummary is null) return;
         var summary = _tokenSummary;
         var today = summary.Today;
-        var active = _hoveredTokenDayKey is not null
-            ? summary.Days.FirstOrDefault(d => d.DayKey == _hoveredTokenDayKey) ?? today
-            : today;
-        var isOther = active.DayKey != today.DayKey;
+        var hovered = _hoveredTokenDayKey is not null
+            ? summary.Days7.FirstOrDefault(d => d.DayKey == _hoveredTokenDayKey)
+            : null;
+        var isInspectingBar = hovered is not null;
+        var active = hovered ?? today;
 
-        if (!isOther)
-        {
-            TokenHeaderText.Text = "今日用量";
-        }
-        else
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        RangeTodayBtn.Style = (_tokenRange == "today" && !isInspectingBar) ? accentStyle : null;
+        RangeWeekBtn.Style = (_tokenRange == "week" && !isInspectingBar) ? accentStyle : null;
+        RangeMonthBtn.Style = (_tokenRange == "month" && !isInspectingBar) ? accentStyle : null;
+
+        long dispTokens;
+        double dispCost;
+        if (isInspectingBar)
         {
             var lbl = TokenStatsService.ShortDayLabel(active.DayKey);
             var mmdd = active.DayKey.Length >= 5 ? active.DayKey[5..] : active.DayKey;
-            TokenHeaderText.Text = lbl == "昨天" ? $"昨日用量 · {mmdd}" : $"{lbl} 用量";
+            TokenHeaderText.Text = lbl == "今天" ? "今日用量" : (lbl == "昨天" ? $"昨日用量 · {mmdd}" : $"{lbl} 用量");
+            dispTokens = active.TotalTokens;
+            dispCost = active.EstimatedCostUsd;
+        }
+        else if (_tokenRange == "week")
+        {
+            TokenHeaderText.Text = "近 7 天用量";
+            dispTokens = summary.Total7dTokens;
+            dispCost = summary.Total7dCostUsd;
+        }
+        else if (_tokenRange == "month")
+        {
+            TokenHeaderText.Text = "本月累计";
+            dispTokens = summary.TotalMonthTokens;
+            dispCost = summary.TotalMonthCostUsd;
+        }
+        else
+        {
+            TokenHeaderText.Text = "今日用量";
+            dispTokens = today.TotalTokens;
+            dispCost = today.EstimatedCostUsd;
         }
 
-        if (active.CacheHitRate is int hit && active.InputTokens > 0)
+        if ((_tokenRange == "today" || isInspectingBar) && active.CacheHitRate is int hit && active.InputTokens > 0)
         {
             CacheRateText.Text = $"缓存 {hit}%";
             CacheRateBadge.Visibility = Visibility.Visible;
@@ -505,15 +669,15 @@ public sealed partial class MainWindow : Window
             CacheRateBadge.Visibility = Visibility.Collapsed;
         }
 
-        TokenCountText.Text = TokenStatsService.FormatTokens(active.TotalTokens);
-        TokenUsdText.Text = $"≈ {TokenStatsService.FormatUsd(active.EstimatedCostUsd)}";
-        TokenCnyText.Text = $"({TokenStatsService.FormatCny(active.EstimatedCostUsd)})";
+        TokenCountText.Text = TokenStatsService.FormatTokens(dispTokens);
+        TokenUsdText.Text = $"≈ {TokenStatsService.FormatUsd(dispCost)}";
+        TokenCnyText.Text = $"({TokenStatsService.FormatCny(dispCost)})";
 
         // 7-day interactive bar chart (square-root scaling)
         TokenBarChartGrid.Children.Clear();
         TokenBarChartGrid.ColumnDefinitions.Clear();
-        var chrono = summary.Days.AsEnumerable().Reverse().ToList();
-        var maxTok = Math.Max(1L, summary.MaxDailyTokens);
+        var chrono = summary.Days7.AsEnumerable().Reverse().ToList();
+        var maxTok = Math.Max(1L, summary.MaxDailyTokens7d);
         var accentBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
         var mutedBrush = (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"];
 
@@ -522,7 +686,7 @@ public sealed partial class MainWindow : Window
             var day = chrono[i];
             TokenBarChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var isSelected = day.DayKey == active.DayKey;
+            var isSelected = isInspectingBar ? (day.DayKey == active.DayKey) : (day.DayKey == today.DayKey);
             var ratio = (double)day.TotalTokens / maxTok;
             var barH = day.TotalTokens > 0 ? Math.Max(4.5, Math.Sqrt(ratio) * 24.0) : 2.5;
 
@@ -549,27 +713,63 @@ public sealed partial class MainWindow : Window
             });
 
             var capturedKey = day.DayKey;
-            col.PointerEntered += (_, _) =>
-            {
-                _hoveredTokenDayKey = capturedKey;
-                RenderTokenStats();
-            };
-            col.PointerExited += (_, _) =>
-            {
-                if (_hoveredTokenDayKey == capturedKey)
-                {
-                    _hoveredTokenDayKey = null;
-                    RenderTokenStats();
-                }
-            };
+            col.PointerEntered += (_, _) => { _hoveredTokenDayKey = capturedKey; RenderTokenStats(); };
+            col.PointerExited += (_, _) => { if (_hoveredTokenDayKey == capturedKey) { _hoveredTokenDayKey = null; RenderTokenStats(); } };
 
             Grid.SetColumn(col, i);
             TokenBarChartGrid.Children.Add(col);
         }
 
+        // Per-model breakdown in 7d / month views
+        var activeModels = _tokenRange == "week" ? summary.Models7d.Take(3).ToList()
+                         : _tokenRange == "month" ? summary.ModelsMonth.Take(3).ToList()
+                         : new List<ModelTokenStat>();
+        TokenModelBreakdownPanel.Children.Clear();
+        if (activeModels.Count > 0)
+        {
+            TokenModelBreakdownPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+            });
+            var mTotal = Math.Max(1L, activeModels.Sum(m => m.TotalTokens));
+            foreach (var m in activeModels)
+            {
+                var pct = (int)Math.Round((double)m.TotalTokens / mTotal * 100.0);
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+
+                var nameTb = new TextBlock { Text = m.DisplayName, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetColumn(nameTb, 0);
+                row.Children.Add(nameTb);
+
+                var pctTb = new TextBlock { Text = $"{pct}%", FontSize = 10, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] };
+                Grid.SetColumn(pctTb, 1);
+                row.Children.Add(pctTb);
+
+                var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(m.TotalTokens), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+                Grid.SetColumn(tokTb, 2);
+                row.Children.Add(tokTb);
+
+                var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(m.EstimatedCostUsd), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = accentBrush };
+                Grid.SetColumn(usdTb, 3);
+                row.Children.Add(usdTb);
+
+                TokenModelBreakdownPanel.Children.Add(row);
+            }
+            TokenModelBreakdownPanel.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            TokenModelBreakdownPanel.Visibility = Visibility.Collapsed;
+        }
+
         // Expandable 7-day details
         TokenDailyRowsPanel.Children.Clear();
-        foreach (var day in summary.Days)
+        foreach (var day in summary.Days7)
         {
             var isToday = day.DayKey == today.DayKey;
             var row = new Grid { ColumnSpacing = 8 };
@@ -588,24 +788,11 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(dLbl, 0);
             row.Children.Add(dLbl);
 
-            var bar = new ProgressBar
-            {
-                Minimum = 0,
-                Maximum = maxTok,
-                Value = day.TotalTokens,
-                Height = 4,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            var bar = new ProgressBar { Minimum = 0, Maximum = maxTok, Value = day.TotalTokens, Height = 4, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(bar, 1);
             row.Children.Add(bar);
 
-            var tLbl = new TextBlock
-            {
-                Text = TokenStatsService.FormatTokens(day.TotalTokens),
-                FontSize = 11,
-                HorizontalTextAlignment = TextAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            var tLbl = new TextBlock { Text = TokenStatsService.FormatTokens(day.TotalTokens), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(tLbl, 2);
             row.Children.Add(tLbl);
 
@@ -624,7 +811,7 @@ public sealed partial class MainWindow : Window
         }
 
         Token7dTotalText.Text =
-            $"{TokenStatsService.FormatTokens(summary.Total7dTokens)} Tokens · ≈ {TokenStatsService.FormatUsd(summary.Total7dCostUsd)} ({TokenStatsService.FormatCny(summary.Total7dCostUsd)})";
+            $"{TokenStatsService.FormatTokens(summary.TotalMonthTokens)} Tokens · ≈ {TokenStatsService.FormatUsd(summary.TotalMonthCostUsd)} ({TokenStatsService.FormatCny(summary.TotalMonthCostUsd)})";
     }
 
     // MARK: - Tibo reset tracker

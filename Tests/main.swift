@@ -169,4 +169,16 @@ precondition(emptyModel.needsVerticalScroll)
 emptyModel.rawMeasuredPanelHeight = 600
 precondition(!emptyModel.needsVerticalScroll)
 
+// 低额度智能推荐切号校验
+let lowActive = AccountInfo(number: 1, accountKey: "k1", alias: "account1", email: "a@x.invalid", plan: "plus", active: true,
+                            primaryUsedPercent: 95, primaryResetsAt: nil, secondaryUsedPercent: 20, secondaryResetsAt: nil, usageUpdatedAt: nil, resetCredits: 1)
+let richBackup = AccountInfo(number: 2, accountKey: "k2", alias: "account2", email: "b@x.invalid", plan: "plus", active: false,
+                             primaryUsedPercent: 10, primaryResetsAt: nil, secondaryUsedPercent: 15, secondaryResetsAt: nil, usageUpdatedAt: nil)
+emptyModel.accounts = [lowActive, richBackup]
+precondition(emptyModel.recommendedSwitchAccount?.accountKey == "k2")
+precondition(lowActive.resetCredits == 1)
+
+// Per-model breakdown 校验
+precondition(stats3.models7d.first?.model == "gpt-5.4" && stats3.modelsMonth.first?.model == "gpt-5.4")
+
 print("Account regression tests passed")

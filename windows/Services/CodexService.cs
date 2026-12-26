@@ -32,6 +32,7 @@ public sealed record AccountInfo(
     double? FiveHourResetsAt,
     double? WeeklyUsedPercent,
     double? WeeklyResetsAt,
+    int ResetCredits = 0,
     bool NeedsRelogin = false,
     string? AuthIssue = null
 )
@@ -135,12 +136,15 @@ public static class CodexService
 
             double? pUsed = null, pReset = null, sUsed = null, sReset = null;
             int? pWindow = null, sWindow = null;
+            int resetCredits = 0;
             string? refreshStatus = null;
             int? httpStatus = null;
             string errorCode = "";
 
             if (item.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
             {
+                if (usage.TryGetProperty("reset_credits", out var rc) && rc.ValueKind == JsonValueKind.Number)
+                    resetCredits = Math.Max(0, rc.GetInt32());
                 if (usage.TryGetProperty("primary", out var pri) && pri.ValueKind == JsonValueKind.Object)
                 {
                     if (pri.TryGetProperty("used_percent", out var pu) && pu.ValueKind == JsonValueKind.Number) pUsed = pu.GetDouble();
@@ -196,7 +200,7 @@ public static class CodexService
             list.Add(new AccountInfo(
                 number, key, alias, email, plan, active,
                 fiveHourUsed, fiveHourReset, weeklyUsed, weeklyReset,
-                needsRelogin, authIssue
+                resetCredits, needsRelogin, authIssue
             ));
         }
 
@@ -208,6 +212,45 @@ public static class CodexService
         var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), new[] { "switch", target }, ct);
         if (exitCode != 0)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"切换失败（{exitCode}）" : stderr.Trim());
+    }
+
+    public static async Task SetAliasAsync(string alias, string selector, CancellationToken ct = default)
+    {
+        var trimmed = alias.Trim();
+        var args = string.IsNullOrEmpty(trimmed)
+            ? new[] { "alias", "clear", selector }
+            : new[] { "alias", "set", selector, trimmed };
+        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), args, ct);
+        if (exitCode != 0)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"修改备注失败（{exitCode}）" : stderr.Trim());
+    }
+
+    public static async Task RemoveAccountAsync(string selector, CancellationToken ct = default)
+    {
+        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), new[] { "remove", selector }, ct);
+        if (exitCode != 0)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"移除账号失败（{exitCode}）" : stderr.Trim());
+    }
+
+    public static async Task RedeemResetCreditAsync(string selector, CancellationToken ct = default)
+    {
+        var (exitCode, _, stderr) = await RunAsync(ResolveAuthExecutable(), new[] { "reset", selector }, ct);
+        if (exitCode != 0)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"激活重置卡失败（{exitCode}）" : stderr.Trim());
+    }
+
+    /// <summary>当当前账号剩余额度 ≤ 10%（或任一窗口归零）时，智能推荐剩余额度最充裕的备用账号。</summary>
+    public static AccountInfo? RecommendSwitchTarget(List<AccountInfo> accounts)
+    {
+        var active = accounts.FirstOrDefault(a => a.Active);
+        if (active is null || active.NeedsRelogin) return null;
+        var activeHead = active.HeadlineRemaining ?? 100;
+        var isLow = activeHead <= 10 || active.FiveHourRemaining == 0 || active.WeeklyRemaining == 0;
+        if (!isLow) return null;
+        return accounts
+            .Where(a => !a.Active && !a.NeedsRelogin && a.HeadlineRemaining is int r && r >= 20 && r > activeHead)
+            .OrderByDescending(a => a.HeadlineRemaining ?? 0)
+            .FirstOrDefault();
     }
 
     public static CliInfo DetectCodexCli()

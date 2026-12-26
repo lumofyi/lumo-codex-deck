@@ -18,14 +18,14 @@ jobs:
       - name: Strict Swift typecheck
         run: |
           swiftc -typecheck -warnings-as-errors -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon
       - name: Account regression tests
         run: bash Tests/run.sh
       - name: Build macOS binary
         run: |
           mkdir -p build
           swiftc -O -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit \
+            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon \
             -o build/CodexSwitch
 
   windows-check:

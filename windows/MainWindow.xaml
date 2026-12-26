@@ -99,10 +99,27 @@
                                    Style="{StaticResource CaptionTextBlockStyle}" />
                     </Border>
 
+                    <!-- 低额度智能推荐切换条 -->
+                    <Border x:Name="RecommendBanner" Visibility="Collapsed"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="RecommendBannerText" VerticalAlignment="Center"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="#E08A1E"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Button Grid.Column="1" Content="一键切换" Click="OnSwitchRecommendedClicked"
+                                    Style="{StaticResource AccentButtonStyle}" Padding="10,3" FontSize="11" />
+                        </Grid>
+                    </Border>
+
                     <!-- 账号卡片列表 -->
                     <StackPanel x:Name="AccountsPanel" Spacing="8" />
 
-                    <!-- 今日用量 & 近 7 天 Token / 费用卡片 -->
+                    <!-- 今日用量 / 7天 / 本月 Token 与费用卡片 -->
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1" CornerRadius="8" Padding="12">
@@ -123,8 +140,11 @@
                                     <TextBlock x:Name="CacheRateText" FontSize="10"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </Border>
-                                <Button Grid.Column="3" x:Name="Toggle7dButton" Content="近 7 天 ⌄"
-                                        Click="OnToggle7dClicked" Padding="8,2" FontSize="11" CornerRadius="10" />
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                                    <Button x:Name="RangeTodayBtn" Content="今日" Click="OnTokenRangeTodayClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="RangeWeekBtn" Content="7天" Click="OnTokenRangeWeekClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="RangeMonthBtn" Content="本月" Click="OnTokenRangeMonthClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                </StackPanel>
                             </Grid>
 
                             <Grid>
@@ -149,13 +169,21 @@
                             <!-- 7 天交互柱状图（悬停任意柱子实时切换上方标题与数值） -->
                             <Grid x:Name="TokenBarChartGrid" Height="42" ColumnSpacing="4" />
 
+                            <!-- 按模型拆分（7天 / 本月模式下展示 Top 3） -->
+                            <StackPanel x:Name="TokenModelBreakdownPanel" Visibility="Collapsed" Spacing="4" />
+
+                            <!-- 展开/收起每日明细按钮 -->
+                            <Button x:Name="Toggle7dButton" Content="展开 7 天明细 ⌄" HorizontalAlignment="Right"
+                                    Click="OnToggle7dClicked" Padding="6,2" FontSize="10.5"
+                                    Background="Transparent" BorderThickness="0" />
+
                             <!-- 可展开近 7 天明细 -->
                             <StackPanel x:Name="TokenDetailsPanel" Visibility="Collapsed" Spacing="5">
                                 <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                 <StackPanel x:Name="TokenDailyRowsPanel" Spacing="4" />
                                 <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                 <Grid>
-                                    <TextBlock Text="近 7 天合计" Style="{StaticResource CaptionTextBlockStyle}"
+                                    <TextBlock Text="本月累计" Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     <TextBlock x:Name="Token7dTotalText" HorizontalAlignment="Right"
                                                Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"

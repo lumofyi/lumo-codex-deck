@@ -36,6 +36,7 @@ var sampleJson = """
       "usage": {
         "primary": {"used_percent": 0, "window_minutes": 300, "resets_at": 1798330000},
         "secondary": {"used_percent": 25, "window_minutes": 10080, "resets_at": 1798900000},
+        "reset_credits": 2,
         "refresh": {"status": "not_requested"}
       }
     },
@@ -70,12 +71,21 @@ var sampleJson = """
 var parsed = CodexService.ParseAccountsJson(sampleJson, refreshApi: false, now: nowUtc);
 Assert("Parsed 3 accounts", parsed.Count == 3);
 Assert("Account 1 displayName == 账号 1", parsed[0].DisplayName == "账号 1");
+Assert("Account 1 reset_credits == 2", parsed[0].ResetCredits == 2);
 Assert("Account 1 offline expired token not falsely flagged", !parsed[0].NeedsRelogin);
 Assert("Account 2 Pro Lite planDisplay", parsed[1].PlanDisplay == "Pro Lite");
 Assert("Account 2 Pro Lite has no 5h window, weekly == 31%", parsed[1].FiveHourRemaining is null && parsed[1].WeeklyRemaining == 31);
 Assert("Account 2 verified active", parsed[1].IsVerifiedActive(parsed) && !parsed[0].IsVerifiedActive(parsed));
 Assert("Account 3 'accounting' not mangled", parsed[2].DisplayName == "accounting");
 Assert("Account 3 HTTP 401 flagged NeedsRelogin", parsed[2].NeedsRelogin);
+
+// Smart low-quota recommendation test
+var lowActive = new AccountInfo(1, "k1", "account1", "a@x.invalid", "plus", true, 95, null, 20, null);
+var richBackup = new AccountInfo(2, "k2", "account2", "b@x.invalid", "plus", false, 10, null, 10, null);
+var rec = CodexService.RecommendSwitchTarget(new List<AccountInfo> { lowActive, richBackup });
+Assert("RecommendSwitchTarget suggests richBackup when active <= 10%", rec?.AccountKey == "k2");
+var healthyActive = new AccountInfo(1, "k1", "account1", "a@x.invalid", "plus", true, 30, null, 20, null);
+Assert("RecommendSwitchTarget is null when active healthy", CodexService.RecommendSwitchTarget(new List<AccountInfo> { healthyActive, richBackup }) is null);
 
 // 2. AppFormat cross-year reset text
 var dec27 = new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.FromHours(8));
@@ -114,9 +124,10 @@ try
     // Incremental append after giant line verifies byte-exact offset!
     File.AppendAllText(sessionFile,
         $"{{\"timestamp\":\"{todayIso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1400000,\"cached_input_tokens\":1200000,\"output_tokens\":200000,\"total_tokens\":1600000}}}}}}}}\n");
-    var s3 = TokenStatsService.LoadSummary(7, DateTimeOffset.Now, new[] { tmpDir }, cacheFile);
+    var s3 = TokenStatsService.LoadSummary(31, DateTimeOffset.Now, new[] { tmpDir }, cacheFile);
     Assert("TokenStats incremental append == 1.60M", s3.Today.TotalTokens == 1_600_000, $"got {s3.Today.TotalTokens}");
     Assert("TokenStats incremental cost == $3.80", Math.Abs(s3.Today.EstimatedCostUsd - 3.80) < 0.001, $"got {s3.Today.EstimatedCostUsd}");
+    Assert("TokenStats per-model breakdown captures gpt-5.4", s3.Models7d.Count == 1 && s3.Models7d[0].Model == "gpt-5.4" && s3.ModelsMonth.Count == 1);
 
     // 4. TiboService parsing & Chinese polish
     Assert("Tibo CleanQuote strips URL", TiboService.CleanQuote("Hello https://t.co/abc world") == "Hello world");

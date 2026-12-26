@@ -27,27 +27,70 @@ struct DailyTokenStat: Codable, Identifiable, Equatable {
     }
 }
 
-/// 近 N 天（默认 7 天）的聚合统计快照。
+/// 按模型聚合的 Token 与费用统计。
+struct ModelTokenStat: Codable, Identifiable, Equatable {
+    let model: String
+    var totalTokens: Int64
+    var estimatedCostUSD: Double
+
+    var id: String { model }
+
+    var displayName: String {
+        model == "default" ? "默认模型" : model
+    }
+}
+
+/// 近 30 天（含今日、近 7 天、本月累计与模型拆分）的聚合统计快照。
 struct TokenUsageSummary: Equatable {
-    /// 按日期从新到旧排序（`days.first` 即为今天）
+    /// 按日期从新到旧排序（`days.first` 即为今天，默认覆盖最近 30 天）
     let days: [DailyTokenStat]
+    let models7d: [ModelTokenStat]
+    let modelsMonth: [ModelTokenStat]
     let updatedAt: Date
 
     var today: DailyTokenStat {
         days.first ?? DailyTokenStat.empty(dayKey: TokenStatsService.dayKey(for: Date()))
     }
 
+    var days7: [DailyTokenStat] {
+        Array(days.prefix(7))
+    }
+
+    var monthDays: [DailyTokenStat] {
+        let prefix = String(today.dayKey.prefix(7)) // yyyy-MM
+        return days.filter { $0.dayKey.hasPrefix(prefix) }
+    }
+
     var total7dTokens: Int64 {
-        days.reduce(0) { $0 + $1.totalTokens }
+        days7.reduce(0) { $0 + $1.totalTokens }
     }
 
     var total7dCostUSD: Double {
+        days7.reduce(0.0) { $0 + $1.estimatedCostUSD }
+    }
+
+    var totalMonthTokens: Int64 {
+        monthDays.reduce(0) { $0 + $1.totalTokens }
+    }
+
+    var totalMonthCostUSD: Double {
+        monthDays.reduce(0.0) { $0 + $1.estimatedCostUSD }
+    }
+
+    var total30dTokens: Int64 {
+        days.reduce(0) { $0 + $1.totalTokens }
+    }
+
+    var total30dCostUSD: Double {
         days.reduce(0.0) { $0 + $1.estimatedCostUSD }
     }
 
-    var maxDailyTokens: Int64 {
-        days.map(\.totalTokens).max() ?? 0
+    var maxDailyTokens7d: Int64 {
+        days7.map(\.totalTokens).max() ?? 0
     }
+
+    /// 兼容旧字段名
+    var maxDailyTokens: Int64 { maxDailyTokens7d }
 }
 
 /// 模型每百万 Token 官方 API 公开参考费率（美元 / 1M tokens）。
@@ -79,7 +122,6 @@ struct ModelPricing {
 
     func costUSD(input: Int64, cachedInput: Int64, output: Int64, totalFallback: Int64) -> Double {
         if input == 0 && output == 0 && totalFallback > 0 {
-            // 极少数归档事件仅记录 total_tokens，按缓存输入保守折算避免虚高。
             return Double(totalFallback) / 1_000_000.0 * cachedInputPerMillion
         }
         let uncached = max(0, input - cachedInput)
@@ -90,10 +132,10 @@ struct ModelPricing {
     }
 }
 
-/// 高性能本地 `~/.codex/sessions` Token 用量扫描器：
+/// 高性能本地 `~/.codex/sessions` Token 用量扫描器（支持 30 天/本月聚合与按模型拆分）：
 /// - 仅扫描每行前 256 字节定位 `token_count` / `turn_context`，O(1) 跳过数十 MB 的截图/工具输出行；
 /// - 文件级字节偏移（`fseeko`）+ `inode` 增量续读，活跃中的数百 MB 会话文件每次增量刷新仅耗时数毫秒；
-/// - 首次冷扫描自动并行解析，加速大体积日志目录首次加载。
+/// - 首次冷扫描自动 4 线程并行解析。
 final class TokenStatsService {
     private struct TokenTuple: Codable, Equatable {
         let input: Int64
@@ -108,10 +150,12 @@ final class TokenStatsService {
         let lastModel: String
         let prevTotal: TokenTuple?
         let daily: [String: DailyTokenStat]
+        /// key: dayKey -> (model -> ModelTokenStat)
+        let modelsByDay: [String: [String: ModelTokenStat]]
     }
 
     private struct CacheStore: Codable {
-        var schemaVersion: Int = 2
+        var schemaVersion: Int = 3
         var files: [String: CachedFileRecord] = [:]
     }
 
@@ -199,22 +243,25 @@ final class TokenStatsService {
         let existing: CachedFileRecord?
     }
 
-    /// 扫描最近 `dayCount` 天（默认 7 天）的本地会话日志并返回按日汇总统计。
+    /// 扫描最近 `dayCount` 天（默认 31 天以完整覆盖本月 + 近 7 天）的本地会话日志并返回按日与按模型汇总。
     static func loadSummary(
-        dayCount: Int = 7,
+        dayCount: Int = 31,
         now: Date = Date(),
         roots: [URL]? = nil,
         cacheURL: URL? = nil
     ) -> TokenUsageSummary {
         let cal = Calendar.current
+        let count = max(7, dayCount)
         var targetKeys: [String] = []
-        for offset in 0..<max(1, dayCount) {
+        for offset in 0..<count {
             if let date = cal.date(byAdding: .day, value: -offset, to: now) {
                 targetKeys.append(dayKey(for: date))
             }
         }
         let targetKeySet = Set(targetKeys)
-        let cutoffDate = cal.date(byAdding: .day, value: -(max(1, dayCount) + 1), to: now) ?? now
+        let keys7Set = Set(targetKeys.prefix(7))
+        let monthPrefix = String((targetKeys.first ?? dayKey(for: now)).prefix(7))
+        let cutoffDate = cal.date(byAdding: .day, value: -(count + 1), to: now) ?? now
 
         let searchRoots = roots ?? defaultSessionRoots
         let resolvedCacheURL = cacheURL ?? cacheFileURL
@@ -228,7 +275,7 @@ final class TokenStatsService {
         var pendingItems: [WorkItem] = []
 
         let fm = FileManager.default
-        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey]
+        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
 
         for root in searchRoots where fm.fileExists(atPath: root.path) {
             guard let enumerator = fm.enumerator(
@@ -254,7 +301,6 @@ final class TokenStatsService {
                 if let cached = store.files[path],
                    cached.inode == inode,
                    cached.offset == fileSize {
-                    // 文件未变化，零 I/O 直接命中缓存
                     continue
                 }
                 let reusable: CachedFileRecord? = {
@@ -281,7 +327,6 @@ final class TokenStatsService {
                     existing: item.existing
                 )
             } else {
-                // 并行扫描多个新增/变更文件，充分利用 SSD 吞吐
                 let items = pendingItems
                 let maxWorkers = min(4, items.count)
                 let queue = DispatchQueue(label: "com.lumofyi.codexdeck.token-scan", attributes: .concurrent)
@@ -312,7 +357,6 @@ final class TokenStatsService {
             }
         }
 
-        // 清理已过期或已删除的历史文件缓存条目
         let staleKeys = store.files.keys.filter { !activePaths.contains($0) }
         if !staleKeys.isEmpty {
             for k in staleKeys { store.files.removeValue(forKey: k) }
@@ -329,6 +373,9 @@ final class TokenStatsService {
         for key in targetKeys {
             mergedByDay[key] = DailyTokenStat.empty(dayKey: key)
         }
+        var models7dMap: [String: ModelTokenStat] = [:]
+        var modelsMonthMap: [String: ModelTokenStat] = [:]
+
         for path in activePaths {
             guard let record = store.files[path] else { continue }
             for (day, stat) in record.daily where targetKeySet.contains(day) {
@@ -340,14 +387,33 @@ final class TokenStatsService {
                 bucket.estimatedCostUSD += stat.estimatedCostUSD
                 mergedByDay[day] = bucket
             }
+            for (day, dayModels) in record.modelsByDay where targetKeySet.contains(day) {
+                let in7d = keys7Set.contains(day)
+                let inMonth = day.hasPrefix(monthPrefix)
+                guard in7d || inMonth else { continue }
+                for (modelName, mStat) in dayModels {
+                    if in7d {
+                        var cur = models7dMap[modelName] ?? ModelTokenStat(model: modelName, totalTokens: 0, estimatedCostUSD: 0)
+                        cur.totalTokens += mStat.totalTokens
+                        cur.estimatedCostUSD += mStat.estimatedCostUSD
+                        models7dMap[modelName] = cur
+                    }
+                    if inMonth {
+                        var cur = modelsMonthMap[modelName] ?? ModelTokenStat(model: modelName, totalTokens: 0, estimatedCostUSD: 0)
+                        cur.totalTokens += mStat.totalTokens
+                        cur.estimatedCostUSD += mStat.estimatedCostUSD
+                        modelsMonthMap[modelName] = cur
+                    }
+                }
+            }
         }
 
         let orderedDays = targetKeys.map { mergedByDay[$0] ?? DailyTokenStat.empty(dayKey: $0) }
-        return TokenUsageSummary(days: orderedDays, updatedAt: now)
+        let sortedModels7d = models7dMap.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD }
+        let sortedModelsMonth = modelsMonthMap.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD }
+        return TokenUsageSummary(days: orderedDays, models7d: sortedModels7d, modelsMonth: sortedModelsMonth, updatedAt: now)
     }
 
-    /// 按字节偏移增量解析单个 `.jsonl` 会话文件：
-    /// 仅在前 256 字节中查找 `"token_count"` / `"turn_context"`，O(1) 跳过巨型工具输出与图片行。
     private static func parseSessionFileIncremental(
         atPath path: String,
         inode: UInt64,
@@ -356,14 +422,14 @@ final class TokenStatsService {
         var currentModel = existing?.lastModel ?? "default"
         var prevTotal = existing?.prevTotal
         var buckets = existing?.daily ?? [:]
+        var modelsByDay = existing?.modelsByDay ?? [:]
         var safeOffset = existing?.offset ?? 0
 
         guard let fp = fopen(path, "r") else {
-            return existing ?? CachedFileRecord(inode: inode, offset: 0, lastModel: currentModel, prevTotal: prevTotal, daily: buckets)
+            return existing ?? CachedFileRecord(inode: inode, offset: 0, lastModel: currentModel, prevTotal: prevTotal, daily: buckets, modelsByDay: modelsByDay)
         }
         defer { fclose(fp) }
 
-        // 使用 256KB 读缓冲显著降低系统调用次数
         let ioBufSize = 256 * 1024
         let ioBuf = UnsafeMutablePointer<CChar>.allocate(capacity: ioBufSize)
         defer { ioBuf.deallocate() }
@@ -371,12 +437,12 @@ final class TokenStatsService {
 
         if safeOffset > 0 {
             if fseeko(fp, off_t(safeOffset), SEEK_SET) != 0 {
-                // 定位失败时退回从头重扫
                 fseeko(fp, 0, SEEK_SET)
                 safeOffset = 0
                 currentModel = "default"
                 prevTotal = nil
                 buckets = [:]
+                modelsByDay = [:]
             }
         }
 
@@ -394,11 +460,9 @@ final class TokenStatsService {
             if len <= 0 { break }
             guard let ptr = linePtr else { break }
 
-            // 若末行尚未写入换行符，说明写入正在进行中，停在此处留待下次续读
             if ptr[len - 1] != 10 { break }
             safeOffset += Int64(len)
 
-            // 仅扫描行首前 256 字节（经实测 token_count 均在 ~93 字节以内，turn_context 在 ~63 字节以内）
             let headLen = min(len, 256)
             let hasToken = memmem(ptr, headLen, tokenNeedle, tokenNeedleLen) != nil
             let hasContext = !hasToken && (memmem(ptr, headLen, contextNeedle, contextNeedleLen) != nil)
@@ -467,6 +531,13 @@ final class TokenStatsService {
             bucket.totalTokens += effectiveTotal
             bucket.estimatedCostUSD += cost
             buckets[day] = bucket
+
+            var dayModels = modelsByDay[day] ?? [:]
+            var mBucket = dayModels[currentModel] ?? ModelTokenStat(model: currentModel, totalTokens: 0, estimatedCostUSD: 0)
+            mBucket.totalTokens += effectiveTotal
+            mBucket.estimatedCostUSD += cost
+            dayModels[currentModel] = mBucket
+            modelsByDay[day] = dayModels
         }
 
         return CachedFileRecord(
@@ -474,7 +545,8 @@ final class TokenStatsService {
             offset: safeOffset,
             lastModel: currentModel,
             prevTotal: prevTotal,
-            daily: buckets
+            daily: buckets,
+            modelsByDay: modelsByDay
         )
     }
 
@@ -487,7 +559,7 @@ final class TokenStatsService {
     private static func loadCache(from url: URL) -> CacheStore {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(CacheStore.self, from: data),
-              decoded.schemaVersion == 2 else {
+              decoded.schemaVersion == 3 else {
             return CacheStore()
         }
         return decoded

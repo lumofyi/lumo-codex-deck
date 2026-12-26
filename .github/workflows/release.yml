@@ -12,56 +12,76 @@ jobs:
   build-macos:
     runs-on: macos-15
     outputs:
-      sha256: ${{ steps.hash.outputs.sha256 }}
-      asset_name: ${{ steps.pack.outputs.asset_name }}
+      sha256_arm64: ${{ steps.hash.outputs.sha256_arm64 }}
+      asset_arm64: ${{ steps.pack.outputs.asset_arm64 }}
+      sha256_x64: ${{ steps.hash.outputs.sha256_x64 }}
+      asset_x64: ${{ steps.pack.outputs.asset_x64 }}
     steps:
       - uses: actions/checkout@v4
-      - name: Bundle codex-auth native binary (macOS arm64)
-        run: |
-          TMP_DIR=$(mktemp -d)
-          npm --prefix "$TMP_DIR" install --no-save @loongphy/codex-auth-darwin-arm64@0.4.1
-          mkdir -p "build/Lumo CodexDeck.app/Contents/Helpers" "build/Lumo CodexDeck.app/Contents/Resources"
-          cp "$TMP_DIR/node_modules/@loongphy/codex-auth-darwin-arm64/bin/codex-auth" "build/Lumo CodexDeck.app/Contents/Helpers/codex-auth"
-          chmod +x "build/Lumo CodexDeck.app/Contents/Helpers/codex-auth"
-          cp "$TMP_DIR/node_modules/@loongphy/codex-auth-darwin-arm64/LICENSE" "build/Lumo CodexDeck.app/Contents/Resources/codex-auth-LICENSE"
-          rm -rf "$TMP_DIR"
-      - name: Compile macOS app
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          mkdir -p "build/Lumo CodexDeck.app/Contents/MacOS" "build/Lumo CodexDeck.app/Contents/Resources"
-          cp assets/Info.plist "build/Lumo CodexDeck.app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "build/Lumo CodexDeck.app/Contents/Info.plist"
-          cp assets/AppIcon.icns "build/Lumo CodexDeck.app/Contents/Resources/" 2>/dev/null || true
-          cp assets/redesign/MenuBarIcon*.png "build/Lumo CodexDeck.app/Contents/Resources/" 2>/dev/null || true
-          swiftc -O -swift-version 5 Sources/*.swift \
-            -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit \
-            -o "build/Lumo CodexDeck.app/Contents/MacOS/CodexSwitch"
-          xattr -cr "build/Lumo CodexDeck.app"
-          codesign --force --deep --sign - "build/Lumo CodexDeck.app"
-      - name: Package zip and dmg
+      - name: Build and package macOS (Apple Silicon arm64 + Intel x64)
         id: pack
         run: |
+          set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          ASSET="Lumo-CodexDeck-${VERSION}-macOS-arm64.zip"
-          ditto -c -k --keepParent "build/Lumo CodexDeck.app" "build/${ASSET}"
-          # 生成标准可拖拽安装的 macOS DMG（固定文件名，README 下载直链永不失效）
-          DMG_STAGE=$(mktemp -d)
-          cp -R "build/Lumo CodexDeck.app" "${DMG_STAGE}/"
-          ln -s /Applications "${DMG_STAGE}/Applications"
-          hdiutil create -volname "Lumo CodexDeck" -srcfolder "${DMG_STAGE}" -ov -format UDZO "build/Lumo-CodexDeck-macOS-arm64.dmg"
-          rm -rf "${DMG_STAGE}"
-          echo "asset_name=${ASSET}" >> "$GITHUB_OUTPUT"
+
+          build_arch() {
+            local ARCH="$1"
+            local TARGET="$2"
+            local NPM_PKG="$3"
+            local OUT_DIR="build/${ARCH}"
+            local APP_DIR="${OUT_DIR}/Lumo CodexDeck.app"
+
+            rm -rf "${OUT_DIR}"
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Helpers" "${APP_DIR}/Contents/Resources"
+
+            local TMP_NPM
+            TMP_NPM=$(mktemp -d)
+            npm --prefix "${TMP_NPM}" install --no-save "${NPM_PKG}@0.4.1"
+            cp "${TMP_NPM}/node_modules/${NPM_PKG}/bin/codex-auth" "${APP_DIR}/Contents/Helpers/codex-auth"
+            chmod +x "${APP_DIR}/Contents/Helpers/codex-auth"
+            cp "${TMP_NPM}/node_modules/${NPM_PKG}/LICENSE" "${APP_DIR}/Contents/Resources/codex-auth-LICENSE"
+            rm -rf "${TMP_NPM}"
+
+            cp assets/Info.plist "${APP_DIR}/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_DIR}/Contents/Info.plist"
+            cp assets/AppIcon.icns "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
+            cp assets/redesign/MenuBarIcon*.png "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
+
+            swiftc -O -swift-version 5 -target "${TARGET}" Sources/*.swift \
+              -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon \
+              -o "${APP_DIR}/Contents/MacOS/CodexSwitch"
+            xattr -cr "${APP_DIR}"
+            codesign --force --deep --sign - "${APP_DIR}"
+
+            local ZIP_NAME="Lumo-CodexDeck-${VERSION}-macOS-${ARCH}.zip"
+            ditto -c -k --keepParent "${APP_DIR}" "build/${ZIP_NAME}"
+
+            local DMG_STAGE
+            DMG_STAGE=$(mktemp -d)
+            cp -R "${APP_DIR}" "${DMG_STAGE}/"
+            ln -s /Applications "${DMG_STAGE}/Applications"
+            hdiutil create -volname "Lumo CodexDeck" -srcfolder "${DMG_STAGE}" -ov -format UDZO "build/Lumo-CodexDeck-macOS-${ARCH}.dmg"
+            rm -rf "${DMG_STAGE}"
+            echo "asset_${ARCH}=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          }
+
+          build_arch "arm64" "arm64-apple-macosx13.0" "@loongphy/codex-auth-darwin-arm64"
+          build_arch "x64" "x86_64-apple-macosx13.0" "@loongphy/codex-auth-darwin-x64"
       - name: Compute SHA-256
         id: hash
         run: |
-          SHA=$(shasum -a 256 "build/${{ steps.pack.outputs.asset_name }}" | awk '{print $1}')
-          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          SHA_ARM=$(shasum -a 256 "build/${{ steps.pack.outputs.asset_arm64 }}" | awk '{print $1}')
+          SHA_X64=$(shasum -a 256 "build/${{ steps.pack.outputs.asset_x64 }}" | awk '{print $1}')
+          echo "sha256_arm64=${SHA_ARM}" >> "$GITHUB_OUTPUT"
+          echo "sha256_x64=${SHA_X64}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-release
           path: |
-            build/${{ steps.pack.outputs.asset_name }}
+            build/${{ steps.pack.outputs.asset_arm64 }}
             build/Lumo-CodexDeck-macOS-arm64.dmg
+            build/${{ steps.pack.outputs.asset_x64 }}
+            build/Lumo-CodexDeck-macOS-x64.dmg
 
   build-windows:
     runs-on: windows-latest
@@ -143,7 +163,11 @@ jobs:
               "platforms": {
                   "darwin-arm64": {
                       "url": f"{base}/Lumo-CodexDeck-{version}-macOS-arm64.zip",
-                      "sha256": "${{ needs.build-macos.outputs.sha256 }}".strip()
+                      "sha256": "${{ needs.build-macos.outputs.sha256_arm64 }}".strip()
+                  },
+                  "darwin-x64": {
+                      "url": f"{base}/Lumo-CodexDeck-{version}-macOS-x64.zip",
+                      "sha256": "${{ needs.build-macos.outputs.sha256_x64 }}".strip()
                   },
                   "win-x64": {
                       "url": f"{base}/Lumo-CodexDeck-{version}-win-x64.zip",
