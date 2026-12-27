@@ -182,7 +182,17 @@ public sealed class SeamlessSwitchEngine : IDisposable
         SpawnServer(codexBin, targetPort);
     }
 
-    public int LaunchDesktopWithSeamlessChannel()
+    public static bool IsDesktopAppRunning()
+    {
+        try
+        {
+            return Process.GetProcessesByName("ChatGPT").Length > 0
+                || Process.GetProcessesByName("Codex").Length > 0;
+        }
+        catch { return false; }
+    }
+
+    public int LaunchDesktopWithSeamlessChannel(bool restartIfAlreadyRunning = true)
     {
         int port = EnsureServerRunning();
         var wsUrl = $"ws://127.0.0.1:{port}";
@@ -194,17 +204,37 @@ public sealed class SeamlessSwitchEngine : IDisposable
             Path.Combine(localAppData, "Programs", "Codex", "Codex.exe")
         };
         var exe = candidates.FirstOrDefault(File.Exists);
-        if (exe is not null)
+        if (exe is null)
+            throw new InvalidOperationException("未检测到标准安装版 ChatGPT.exe / Codex.exe，暂无法注入本地 WebSocket 无感通道。");
+
+        // Windows Electron 为单实例锁：若旧普通模式窗口已在运行，必须先优雅关闭后再带 CODEX_APP_SERVER_WS_URL 重启，
+        // 否则新进程会把焦点转发给旧进程而忽略环境变量，导致无感通道假接入。
+        if (restartIfAlreadyRunning && IsDesktopAppRunning())
         {
-            var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
-            psi.Environment["CODEX_APP_SERVER_WS_URL"] = wsUrl;
-            psi.Environment.Remove("CODEX_APP_SERVER_FORCE_CLI");
-            Process.Start(psi);
+            foreach (var name in new[] { "ChatGPT", "Codex" })
+            {
+                foreach (var p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        p.CloseMainWindow();
+                        if (!p.WaitForExit(3500) && !p.HasExited)
+                        {
+                            p.Kill(entireProcessTree: true);
+                            p.WaitForExit(1500);
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            Thread.Sleep(250);
         }
-        else
-        {
-            Process.Start(new ProcessStartInfo("https://chatgpt.com") { UseShellExecute = true });
-        }
+
+        var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+        psi.Environment["CODEX_APP_SERVER_WS_URL"] = wsUrl;
+        psi.Environment.Remove("CODEX_APP_SERVER_FORCE_CLI");
+        Process.Start(psi);
 
         lock (_lock)
         {

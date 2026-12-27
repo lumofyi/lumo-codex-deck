@@ -282,6 +282,7 @@ final class AppModel: ObservableObject {
     private var autoRelayTimestamps: [TimeInterval] = []
     private var desktopTerminateObserver: NSObjectProtocol?
     private var cachedSeamlessAttached = false
+    private var isPresentingModalAlert = false
     private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
@@ -860,13 +861,41 @@ final class AppModel: ObservableObject {
 
     // MARK: - Switching
 
-    func switchAccount(_ account: AccountInfo) {
+    func switchAccount(_ account: AccountInfo, skipBusyConfirmation: Bool = false) {
         guard !isSwitching, loginKind == nil else { return }
         if account.needsRelogin {
             beginRelogin(account)
             return
         }
         guard !account.active else { return }
+
+        // 防误打断守卫：桌面端正在流式执行任务（近 8 秒内会话文件仍在写入）时，先弹窗确认避免误砍进行中的 Agent 任务
+        if !skipBusyConfirmation,
+           usageMode == .desktop,
+           chatGPTRunning(),
+           NSApp != nil,
+           SeamlessSwitchEngine.isAnySessionBusy(quietSeconds: 8) {
+            guard !isPresentingModalAlert else { return }
+            isPresentingModalAlert = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                defer { self.isPresentingModalAlert = false }
+                let alert = NSAlert()
+                alert.messageText = "检测到 Codex 正在执行任务"
+                alert.informativeText = self.isSeamlessHotSwitchActive
+                    ? "当前有对话/任务正在运行，现在热切到 \(account.displayName) 会中断正在生成的这一轮，确定立即切换吗？"
+                    : "当前有对话/任务正在运行，现在切到 \(account.displayName) 可能会打断当前任务，确定立即切换吗？"
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "暂不切换")
+                alert.addButton(withTitle: "仍要立即切换")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertSecondButtonReturn {
+                    self.switchAccount(account, skipBusyConfirmation: true)
+                }
+            }
+            return
+        }
+
         let target = account.switchKey
         let targetName = account.displayName
         let wasRunning = chatGPTRunning()
@@ -952,6 +981,36 @@ final class AppModel: ObservableObject {
             return
         }
 
+        // 已开启「免重启无感切号」，但当前 Codex 窗口是用户从 Dock 以普通模式打开的（未连入无感通道）：
+        // 绝不静默强杀用户窗口！改为清晰弹窗让用户决定「不重启」还是「重启一次并接入无感通道」。
+        if seamlessModeEnabled && !isDesktopAttachedToSeamless() && wasRunning {
+            if NSApp != nil, !isPresentingModalAlert {
+                isPresentingModalAlert = true
+                lastMessage = "已切到 \(targetName)（当前 Codex 处于普通模式，待确认是否重启接入无感）"
+                showTransientTitle("已切到 \(targetName)")
+                finishAccountOperation()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    defer { self.isPresentingModalAlert = false }
+                    let alert = NSAlert()
+                    alert.messageText = "已切到 \(targetName)，需要重启一次生效"
+                    alert.informativeText = "你当前打开的 Codex 是普通模式（未连入无感通道），为避免打断进行中的任务已暂未自动重启。\n\n选择「重启一次并接入无感」后，今后每次切号将不再重启客户端。"
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "稍后手动处理")
+                    alert.addButton(withTitle: "重启一次并接入无感")
+                    NSApp.activate(ignoringOtherApps: true)
+                    if alert.runModal() == .alertSecondButtonReturn {
+                        self.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+                    }
+                }
+            } else {
+                lastMessage = "已切换到 \(targetName)（当前 Codex 处于普通模式，未自动重启）"
+                showTransientTitle("已切到 \(targetName)")
+                finishAccountOperation()
+            }
+            return
+        }
+
         let shouldRestart = autoRestart && wasRunning
 
         if shouldRestart {
@@ -1006,8 +1065,11 @@ final class AppModel: ObservableObject {
 
         let desktopRunning = chatGPTRunning()
         if desktopRunning && !isDesktopAttachedToSeamless() && !skipConfirmation && NSApp != nil {
+            guard !isPresentingModalAlert else { return }
+            isPresentingModalAlert = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                defer { self.isPresentingModalAlert = false }
                 let alert = NSAlert()
                 alert.messageText = "开启免重启无感切号需要重启一次 Codex"
                 alert.informativeText = """
@@ -1124,7 +1186,7 @@ final class AppModel: ObservableObject {
                 content.sound = .default
                 addTiboNotification(id: "autorelay|\(Int(nowTs))", content: content)
             }
-            switchAccount(target)
+            switchAccount(target, skipBusyConfirmation: true)
         }
     }
 
@@ -1299,20 +1361,50 @@ final class AppModel: ObservableObject {
                 self.lastMessage = message
                 self.lastMessageIsError = isError
 
-                if !isError && self.usageMode == .desktop && self.autoRestart && wasRunning {
-                    self.isSwitching = true
-                    self.lastMessage = message + "，正在重启 ChatGPT…"
-                    self.restartChatGPT { [weak self] didRestart, error in
-                        guard let self else { return }
-                        if let error {
-                            self.lastMessage = message + "，但重启 ChatGPT 失败"
-                            self.lastMessageIsError = true
-                            self.showAlert(title: "登录已保存，但重启 ChatGPT 失败", message: error.localizedDescription)
-                        } else if didRestart {
-                            self.lastMessage = message + "，ChatGPT 已自动重启"
-                        } else {
-                            self.lastMessage = message
+                if !isError && self.usageMode == .desktop && wasRunning {
+                    if self.seamlessModeEnabled && self.isDesktopAttachedToSeamless() {
+                        // 无感通道已激活：绑定/重登完成后仅热重载后端，绝不重启桌面窗口
+                        self.isSwitching = true
+                        self.seamlessEngineState = .switching
+                        self.lastMessage = message + "，正在无感热重载后端…"
+                        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                            guard let self else { return }
+                            let res = Result { try self.hotRestartBackend() }
+                            DispatchQueue.main.async {
+                                switch res {
+                                case .success:
+                                    self.seamlessEngineState = .ready(port: self.seamlessEngine.port)
+                                    self.lastMessage = "⚡ " + message + "（窗口未重启，已自动生效）"
+                                    self.lastMessageIsError = false
+                                case .failure(let error):
+                                    self.seamlessEngineState = .failed(AppFormat.shortMessage(error.localizedDescription))
+                                    self.lastMessage = message + "，热重载失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                                    self.lastMessageIsError = true
+                                }
+                                self.finishAccountOperation()
+                            }
                         }
+                    } else if self.seamlessModeEnabled {
+                        // 无感模式已开但桌面端是普通模式打开的：绝不静默强杀窗口
+                        self.lastMessage = message + "（当前 Codex 为普通模式，未自动重启）"
+                        self.finishAccountOperation()
+                    } else if self.autoRestart {
+                        self.isSwitching = true
+                        self.lastMessage = message + "，正在重启 ChatGPT…"
+                        self.restartChatGPT { [weak self] didRestart, error in
+                            guard let self else { return }
+                            if let error {
+                                self.lastMessage = message + "，但重启 ChatGPT 失败"
+                                self.lastMessageIsError = true
+                                self.showAlert(title: "登录已保存，但重启 ChatGPT 失败", message: error.localizedDescription)
+                            } else if didRestart {
+                                self.lastMessage = message + "，ChatGPT 已自动重启"
+                            } else {
+                                self.lastMessage = message
+                            }
+                            self.finishAccountOperation()
+                        }
+                    } else {
                         self.finishAccountOperation()
                     }
                 } else {
@@ -1495,12 +1587,8 @@ final class AppModel: ObservableObject {
                 }
             }
 
-            if let window = NSApp.keyWindow {
-                alert.beginSheetModal(for: window, completionHandler: handleResponse)
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-                handleResponse(alert.runModal())
-            }
+            NSApp.activate(ignoringOtherApps: true)
+            handleResponse(alert.runModal())
         }
     }
 
@@ -1532,9 +1620,20 @@ final class AppModel: ObservableObject {
         defaults.set(enabled, forKey: dailyWakeUpEnabledKey)
         if enabled {
             prepareNotifications()
-            lastMessage = "已开启每日 \(dailyWakeUpTimeFormatted) 自动唤醒（\(dailyWakeUpScope.shortLabel)）"
+            // 刚打开开关时，如果今天设定时刻已经过去，先记为今日跳过（让用户从容调时间，明早准时触发，或随时手点「立即唤醒」），
+            // 避免用户在上午打开开关打算改时间时瞬间意外触发一次唤醒。
+            let currentNow = Date()
+            var comps = Calendar.current.dateComponents([.year, .month, .day], from: currentNow)
+            comps.hour = dailyWakeUpHour
+            comps.minute = dailyWakeUpMinute
+            comps.second = 0
+            if let scheduled = Calendar.current.date(from: comps), currentNow >= scheduled {
+                let todayKey = TokenStatsService.dayKey(for: currentNow)
+                dailyWakeUpLastDayKey = todayKey
+                defaults.set(todayKey, forKey: dailyWakeUpLastDayDefaultsKey)
+            }
+            lastMessage = "已开启每日 \(dailyWakeUpTimeFormatted) 自动唤醒（下次 \(nextWakeUpLabel)）"
             lastMessageIsError = false
-            checkScheduledWakeUp(now: Date())
         } else {
             lastMessage = "已关闭每日自动唤醒"
             lastMessageIsError = false
@@ -1823,12 +1922,14 @@ final class AppModel: ObservableObject {
             return
         }
         // 桌面端已在普通模式下运行：绝不静默强杀，弹窗让用户选择仅切到窗口或重启接入
-        guard NSApp != nil else {
+        guard NSApp != nil, !isPresentingModalAlert else {
             CodexService.activateChatGPT()
             return
         }
+        isPresentingModalAlert = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            defer { self.isPresentingModalAlert = false }
             let alert = NSAlert()
             alert.messageText = "当前 Codex 正在普通模式下运行"
             alert.informativeText = "如需接入「免重启无感切号」，需要重启一次当前的 Codex 桌面端（如有运行中的任务建议先选择“仅切到窗口”）。"
@@ -1871,19 +1972,15 @@ final class AppModel: ObservableObject {
 
     private func showAlert(title: String, message: String) {
         guard NSApp != nil else { return }
-        // 异步显示警告，避免在回调栈内阻塞菜单栏或定时器 RunLoop。
+        // 异步以居中独立模态对话框显示警告，避免在 368pt 菜单栏临时弹窗上挂载 Sheet 导致裁切或误消。
         DispatchQueue.main.async {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = message
             alert.alertStyle = .warning
             alert.addButton(withTitle: "好")
-            if let window = NSApp.keyWindow {
-                alert.beginSheetModal(for: window, completionHandler: nil)
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
-            }
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 }

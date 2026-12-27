@@ -189,7 +189,25 @@ final class CodexService {
         }
         return candidates.first ?? "/usr/local/bin/codex-auth"
     }
-    static let chatGPTAppURL = URL(fileURLWithPath: "/Applications/ChatGPT.app")
+    /// 动态定位官方 Codex / ChatGPT 桌面端（同时兼容新版 `/Applications/Codex.app` 与 `/Applications/ChatGPT.app`）。
+    static var chatGPTAppURL: URL {
+        let fm = FileManager.default
+        // 优先匹配已运行的官方客户端实例
+        if let runningURL = runningChatGPTApps().first?.bundleURL {
+            return runningURL
+        }
+        let candidates = [
+            "/Applications/ChatGPT.app",
+            "/Applications/Codex.app"
+        ]
+        for path in candidates where fm.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        if let located = NSWorkspace.shared.urlForApplication(withBundleIdentifier: chatGPTBundleID) {
+            return located
+        }
+        return URL(fileURLWithPath: "/Applications/ChatGPT.app")
+    }
     static let chatGPTBundleID = "com.openai.codex"
 
     static func environment() -> [String: String] {
@@ -423,7 +441,8 @@ final class CodexService {
         NSWorkspace.shared.runningApplications.filter { app in
             guard !app.isTerminated, let bundleID = app.bundleIdentifier else { return false }
             guard bundleID == chatGPTBundleID || bundleID.hasPrefix(chatGPTBundleID + ".") else { return false }
-            return app.bundleURL?.lastPathComponent == "ChatGPT.app"
+            let name = app.bundleURL?.lastPathComponent ?? ""
+            return name == "ChatGPT.app" || name == "Codex.app"
         }
     }
 

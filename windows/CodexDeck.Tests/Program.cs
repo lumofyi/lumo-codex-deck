@@ -296,6 +296,8 @@ try
     using var isolatedSeamless = new SeamlessSwitchEngine(Path.Combine(tmpDir, "seamless-test.json"));
     Assert("SeamlessSwitchEngine startup reconcile safe when empty", !isolatedSeamless.ReconcileExistingServerOnStartup());
     Assert("SeamlessSwitchEngine stopIfUnattached false when idle", !isolatedSeamless.StopServerIfUnattached());
+    _ = SeamlessSwitchEngine.IsDesktopAppRunning();
+    Assert("SeamlessSwitchEngine IsDesktopAppRunning safe", true);
 }
 finally
 {

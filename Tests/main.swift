@@ -361,4 +361,34 @@ let fakeStateFile = tokenDir.appendingPathComponent("seamless-server-test.json")
 let isolatedEng = SeamlessSwitchEngine(stateFileURL: fakeStateFile)
 precondition(!isolatedEng.stopServerIfUnattached())
 
+// 8) 开启无感模式但桌面端处于普通模式时，切号绝不能静默重启 ChatGPT！
+UserDefaults.standard.set(true, forKey: "seamlessModeEnabled")
+let unattachedModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+unattachedModel.setUsageMode(.desktop)
+unattachedModel.chatGPTRunning = { true }
+unattachedModel.isDesktopAttachedToSeamless = { false }
+unattachedModel.restartChatGPT = { _ in fatalError("Must NEVER silently restart Codex when seamlessModeEnabled is true!") }
+unattachedModel.performSwitch = { _, _ in "" }
+unattachedModel.fetchAccounts = seamlessModel.fetchAccounts
+unattachedModel.switchAccount(healthyBackup, skipBusyConfirmation: true)
+waitUntil { !unattachedModel.isSwitching && !unattachedModel.isRefreshing }
+precondition(!unattachedModel.lastMessageIsError)
+UserDefaults.standard.removeObject(forKey: "seamlessModeEnabled")
+
+// 9) 新开每日定时唤醒开关时不应立刻误触发一次唤醒请求
+var unexpectedWakeUpCalls = 0
+unattachedModel.wakeUpRunner = { _, _, _ in
+    unexpectedWakeUpCalls += 1
+    return WakeUpBatchResult(triggeredAt: Date(), outcomes: [])
+}
+unattachedModel.setDailyWakeUpTime(hour: 0, minute: 0)
+unattachedModel.setDailyWakeUpEnabled(true)
+RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+precondition(unexpectedWakeUpCalls == 0, "Enabling daily wake-up should not fire immediately on past schedule")
+unattachedModel.setDailyWakeUpEnabled(false)
+UserDefaults.standard.removeObject(forKey: "dailyWakeUpEnabled")
+UserDefaults.standard.removeObject(forKey: "dailyWakeUpHour")
+UserDefaults.standard.removeObject(forKey: "dailyWakeUpMinute")
+UserDefaults.standard.removeObject(forKey: "dailyWakeUpLastDay")
+
 print("Account regression tests passed")

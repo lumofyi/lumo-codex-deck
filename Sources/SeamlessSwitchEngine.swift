@@ -90,11 +90,18 @@ final class SeamlessSwitchEngine {
         "ws://127.0.0.1:\(port)"
     }
 
-    /// 查找官方原版 `codex` 二进制：优先复用 ChatGPT.app 内置的官方同版本 `codex-cli`，其次系统安装的 `codex`。
+    /// 查找官方原版 `codex` 二进制：优先复用已安装的 Codex.app / ChatGPT.app 内置官方同版本 `codex-cli`，其次系统安装的 `codex`。
     static func resolveOfficialCodexBinary() -> String? {
         let fm = FileManager.default
-        let bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-        if fm.isExecutableFile(atPath: bundled) { return bundled }
+        let appRoots = [
+            CodexService.chatGPTAppURL.path,
+            "/Applications/ChatGPT.app",
+            "/Applications/Codex.app"
+        ]
+        for root in appRoots {
+            let bundled = "\(root)/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+            if fm.isExecutableFile(atPath: bundled) { return bundled }
+        }
         let cli = CodexService.detectCodexCLI()
         if let p = cli.codexPath, fm.isExecutableFile(atPath: p) { return p }
         return nil
@@ -112,8 +119,12 @@ final class SeamlessSwitchEngine {
             "-c", "features.statsig_gates=true",
             "-c", "plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=true"
         ]
-        let nodeRepl = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
-        if fm.isExecutableFile(atPath: nodeRepl) {
+        let nodeReplCandidates = [
+            "\(CodexService.chatGPTAppURL.path)/Contents/Resources/cua_node/bin/node_repl",
+            "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl",
+            "/Applications/Codex.app/Contents/Resources/cua_node/bin/node_repl"
+        ]
+        if let nodeRepl = nodeReplCandidates.first(where: { fm.isExecutableFile(atPath: $0) }) {
             args.append(contentsOf: [
                 "--plugin-mcp-launch-cwd", "unified-computer-use@openai-bundled", "cua_repl", home,
                 "--mcp-launch-cwd", "node_repl", nodeRepl, home,

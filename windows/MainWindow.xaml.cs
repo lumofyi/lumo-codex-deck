@@ -1375,22 +1375,25 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 首次开启前明确告知用户会重启一次 Codex 桌面端接入通道，确认后再执行
-        var dialog = new ContentDialog
+        // 仅当桌面端已在运行且未接入无感通道时才弹窗确认；未运行时直接冷启动无打扰
+        if (SeamlessSwitchEngine.IsDesktopAppRunning() && !_seamlessEngine.IsDesktopAttachedToSeamless())
         {
-            Title = "开启免重启无感切号需要重启一次 Codex",
-            Content = "首次接入本地无感通道会重启一次 ChatGPT / Codex 桌面端（如有正在运行的任务请先等待完成）。\n\n接入完成后：\n• 以后每次切换账号都将零重启客户端、不关窗口直接生效\n• 额度 ≤5% 且任务空闲时自动安全接力切号（内置冷却限频防风控）",
-            PrimaryButtonText = "立即重启并接入",
-            CloseButtonText = "暂不开启",
-            XamlRoot = Content.XamlRoot
-        };
-        var result = await dialog.ShowAsync();
-        if (result != ContentDialogResult.Primary)
-        {
-            _suppressToggleEvents = true;
-            SeamlessToggle.IsOn = false;
-            _suppressToggleEvents = false;
-            return;
+            var dialog = new ContentDialog
+            {
+                Title = "开启免重启无感切号需要重启一次 Codex",
+                Content = "首次接入本地无感通道会重启一次当前运行中的 ChatGPT / Codex 桌面端（如有正在运行的任务请先等待完成）。\n\n接入完成后：\n• 以后每次切换账号都将零重启客户端、不关窗口直接生效\n• 额度 ≤5% 且任务空闲时自动安全接力切号（内置冷却限频防风控）",
+                PrimaryButtonText = "立即重启并接入",
+                CloseButtonText = "暂不开启",
+                XamlRoot = Content.XamlRoot
+            };
+            var result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary)
+            {
+                _suppressToggleEvents = true;
+                SeamlessToggle.IsOn = false;
+                _suppressToggleEvents = false;
+                return;
+            }
         }
 
         _settings.SeamlessModeEnabled = true;
@@ -1404,12 +1407,17 @@ public sealed partial class MainWindow : Window
 
     private async Task PromptAndActivateSeamlessAsync()
     {
+        if (!SeamlessSwitchEngine.IsDesktopAppRunning())
+        {
+            await ActivateSeamlessChannelAsync();
+            return;
+        }
         var dialog = new ContentDialog
         {
-            Title = "接入免重启无感切号通道",
-            Content = "接入无感通道将以本地 WebSocket 模式启动或重连 Codex 桌面端（若当前有正在生成的任务，建议先选择「仅切到窗口」等待完成）。",
+            Title = "当前 Codex 正在普通模式下运行",
+            Content = "接入无感通道需要重启一次当前运行中的 Codex 桌面端（若当前有正在生成的任务，建议先选择「仅切到窗口」等待完成）。",
             PrimaryButtonText = "仅切到窗口",
-            SecondaryButtonText = "接入无感通道",
+            SecondaryButtonText = "重启一次并接入",
             XamlRoot = Content.XamlRoot
         };
         var result = await dialog.ShowAsync();
@@ -1560,10 +1568,18 @@ public sealed partial class MainWindow : Window
     {
         if (_suppressToggleEvents) return;
         _settings.DailyWakeUpEnabled = WakeUpToggle.IsOn;
+        if (_settings.DailyWakeUpEnabled)
+        {
+            // 若今天默认/当前设定时刻已过，刚打开开关时不立刻误触唤醒，顺延至明天（用户可自由改时间或点「立即唤醒」）
+            var now = DateTimeOffset.Now;
+            var scheduled = new DateTimeOffset(now.Year, now.Month, now.Day,
+                Math.Clamp(_settings.DailyWakeUpHour, 0, 23),
+                Math.Clamp(_settings.DailyWakeUpMinute, 0, 59), 0, now.Offset);
+            if (now >= scheduled)
+                _settings.DailyWakeUpLastDayKey = TokenStatsService.DayKey(now);
+        }
         SettingsStore.Save(_settings);
         RefreshWakeUpUI();
-        if (_settings.DailyWakeUpEnabled)
-            CheckScheduledWakeUp();
     }
 
     private void OnWakeUpTimeChanged(object sender, SelectionChangedEventArgs e)
