@@ -97,7 +97,13 @@ jobs:
       - name: Publish WinUI 3 (x64)
         working-directory: windows
         run: |
-          dotnet publish CodexDeck.csproj -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v')) -c Release -r win-x64 --self-contained true -o publish
+          dotnet publish CodexDeck.csproj -p:Version=$($env:GITHUB_REF_NAME.TrimStart('v')) -p:DebugType=none -p:DebugSymbols=false -c Release -r win-x64 --self-contained true -o publish
+          # 零风险瘦身：清理构建残留 .pdb/.xml 及非中英多语种目录（保留 zh-CN / zh-Hans / en-US）
+          Get-ChildItem -Path publish -Include *.pdb,*.xml -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          $keepLangs = @('zh-cn','zh-hans','en-us','en','zh')
+          Get-ChildItem -Path publish -Directory | Where-Object {
+            $_.Name -match '^[a-z]{2,3}(-[A-Za-z]{2,4})?(-[A-Za-z]{2,4})?$' -and ($keepLangs -notcontains $_.Name.ToLower())
+          } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
       - name: Bundle codex-auth native binary (win-x64)
         shell: pwsh
         run: |

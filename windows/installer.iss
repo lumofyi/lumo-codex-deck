@@ -1,6 +1,6 @@
 #define MyAppName "Lumo CodexDeck"
 #ifndef MyAppVersion
-#define MyAppVersion "2.4.1"
+#define MyAppVersion "2.4.2"
 #endif
 #define MyAppPublisher "简光导航 (lumofyi.com)"
 #define MyAppURL "https://lumofyi.com"
@@ -18,7 +18,8 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=.
 OutputBaseFilename=Lumo-CodexDeck-win-x64-Setup
-Compression=lzma2
+Compression=lzma2/ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
