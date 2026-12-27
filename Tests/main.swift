@@ -391,4 +391,8 @@ UserDefaults.standard.removeObject(forKey: "dailyWakeUpHour")
 UserDefaults.standard.removeObject(forKey: "dailyWakeUpMinute")
 UserDefaults.standard.removeObject(forKey: "dailyWakeUpLastDay")
 
+// 10) Tibo 中文术语润色（避免 “Plus reset” 被机翻为“再加上重置”）
+let polishedQuote = TiboService.polishChineseTranslation("再加上重置有点卡住（太平洋标准时间），已传播。", source: "Plus reset got a bit stuck (PST), mostly propagated.")
+precondition(polishedQuote == "Plus 重置有点卡住（太平洋时间），已同步生效。", "Unexpected polished quote: \(polishedQuote)")
+
 print("Account regression tests passed")

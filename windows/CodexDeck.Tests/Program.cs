@@ -298,6 +298,10 @@ try
     Assert("SeamlessSwitchEngine stopIfUnattached false when idle", !isolatedSeamless.StopServerIfUnattached());
     _ = SeamlessSwitchEngine.IsDesktopAppRunning();
     Assert("SeamlessSwitchEngine IsDesktopAppRunning safe", true);
+
+    var polishedTibo = TiboService.PolishChineseTranslation("再加上重置有点卡住（太平洋标准时间），已传播。");
+    Assert("TiboService polishes Plus reset Chinese translation",
+        polishedTibo == "Plus 重置有点卡住（太平洋时间），已同步生效。", $"got {polishedTibo}");
 }
 finally
 {

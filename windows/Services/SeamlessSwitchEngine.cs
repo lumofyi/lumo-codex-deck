@@ -176,10 +176,24 @@ public sealed class SeamlessSwitchEngine : IDisposable
     {
         var codexBin = ResolveOfficialCodexBinary()
             ?? throw new InvalidOperationException("未检测到官方 codex 可执行文件。");
-        int targetPort = Port;
+        bool wasAttached;
+        int targetPort;
+        lock (_lock)
+        {
+            wasAttached = _launchedDesktopInSeamlessMode;
+            targetPort = _activePort;
+        }
         StopServer();
         Thread.Sleep(150);
         SpawnServer(codexBin, targetPort);
+        if (wasAttached)
+        {
+            lock (_lock)
+            {
+                _launchedDesktopInSeamlessMode = true;
+                _lastSpawnedAt = DateTimeOffset.UtcNow;
+            }
+        }
     }
 
     public static bool IsDesktopAppRunning()

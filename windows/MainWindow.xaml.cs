@@ -233,10 +233,9 @@ public sealed partial class MainWindow : Window
             Title = "未检测到 Codex CLI",
             Content = $"当前未在本机找到 codex 或 codext。\n\n推荐安装支持免重启热切号的 codext：\n{installCmd}\n\n（如需官方原版：npm install -g @openai/codex）",
             PrimaryButtonText = "复制安装命令",
-            CloseButtonText = "取消",
-            XamlRoot = Content.XamlRoot
+            CloseButtonText = "取消"
         };
-        var result = await dialog.ShowAsync();
+        var result = await ShowDialogSafeAsync(dialog);
         if (result == ContentDialogResult.Primary)
         {
             var pkg = new DataPackage();
@@ -608,10 +607,9 @@ public sealed partial class MainWindow : Window
                 }
             },
             PrimaryButtonText = "保存",
-            CloseButtonText = "取消",
-            XamlRoot = Content.XamlRoot
+            CloseButtonText = "取消"
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowDialogSafeAsync(dialog) != ContentDialogResult.Primary) return;
         try
         {
             await CodexService.SetAliasAsync(input.Text, acc.AccountKey ?? acc.SwitchKey);
@@ -628,10 +626,9 @@ public sealed partial class MainWindow : Window
             Title = $"确认移除账号 {acc.DisplayName}？",
             Content = $"将从本地档案中移除 {acc.Email}（不会注销网页端，可随时重新绑定）。",
             PrimaryButtonText = "移除",
-            CloseButtonText = "取消",
-            XamlRoot = Content.XamlRoot
+            CloseButtonText = "取消"
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowDialogSafeAsync(dialog) != ContentDialogResult.Primary) return;
         try
         {
             await CodexService.RemoveAccountAsync(acc.AccountKey ?? acc.SwitchKey);
@@ -648,10 +645,9 @@ public sealed partial class MainWindow : Window
             Title = $"使用重置卡回满 {acc.DisplayName}？",
             Content = $"当前可用重置卡 {acc.ResetCredits} 张，将消耗最早过期的一张立即恢复额度。",
             PrimaryButtonText = "立即激活",
-            CloseButtonText = "取消",
-            XamlRoot = Content.XamlRoot
+            CloseButtonText = "取消"
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowDialogSafeAsync(dialog) != ContentDialogResult.Primary) return;
         try
         {
             await CodexService.RedeemResetCreditAsync(acc.AccountKey ?? acc.SwitchKey);
@@ -1330,7 +1326,23 @@ public sealed partial class MainWindow : Window
     // MARK: - Seamless No-Restart Mode & Safe Auto-Relay (Anti-Ban Guardrails)
 
     private bool _showMoreSettings;
+    private bool _isShowingDialog;
     private string? _autoRelayStatusNote;
+
+    private async Task<ContentDialogResult?> ShowDialogSafeAsync(ContentDialog dialog)
+    {
+        if (_isShowingDialog || Content?.XamlRoot is null) return null;
+        _isShowingDialog = true;
+        try
+        {
+            dialog.XamlRoot = Content.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _isShowingDialog = false;
+        }
+    }
 
     private void OnToggleMoreSettingsClicked(object sender, RoutedEventArgs e)
     {
@@ -1383,10 +1395,9 @@ public sealed partial class MainWindow : Window
                 Title = "开启免重启无感切号需要重启一次 Codex",
                 Content = "首次接入本地无感通道会重启一次当前运行中的 ChatGPT / Codex 桌面端（如有正在运行的任务请先等待完成）。\n\n接入完成后：\n• 以后每次切换账号都将零重启客户端、不关窗口直接生效\n• 额度 ≤5% 且任务空闲时自动安全接力切号（内置冷却限频防风控）",
                 PrimaryButtonText = "立即重启并接入",
-                CloseButtonText = "暂不开启",
-                XamlRoot = Content.XamlRoot
+                CloseButtonText = "暂不开启"
             };
-            var result = await dialog.ShowAsync();
+            var result = await ShowDialogSafeAsync(dialog);
             if (result != ContentDialogResult.Primary)
             {
                 _suppressToggleEvents = true;
@@ -1417,10 +1428,9 @@ public sealed partial class MainWindow : Window
             Title = "当前 Codex 正在普通模式下运行",
             Content = "接入无感通道需要重启一次当前运行中的 Codex 桌面端（若当前有正在生成的任务，建议先选择「仅切到窗口」等待完成）。",
             PrimaryButtonText = "仅切到窗口",
-            SecondaryButtonText = "重启一次并接入",
-            XamlRoot = Content.XamlRoot
+            SecondaryButtonText = "重启一次并接入"
         };
-        var result = await dialog.ShowAsync();
+        var result = await ShowDialogSafeAsync(dialog);
         if (result == ContentDialogResult.Secondary)
         {
             await ActivateSeamlessChannelAsync();

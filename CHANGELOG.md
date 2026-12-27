@@ -1,5 +1,14 @@
 # 更新日志
 
+## v2.4.6 (2026-12-27)
+
+### 第二轮极限压测与线上实测修复（macOS + Windows 双端同步）
+- **消除无感热切后 1–3 秒状态闪烁（双端）**：`hotRestartBackend()` 重启后端 `codex app-server` 时保留已接入态并刷新宽限计时，避免 ChatGPT / Codex 桌面端自动重连期间界面短暂闪回“未接入”。
+- **修复 Windows WinUI 3 `ContentDialog` 快速连点并发弹窗崩溃隐患**：新增统一 `ShowDialogSafeAsync` 重入保护，彻底杜绝快速双击触发 `COMException: Only a single ContentDialog can be open at any time`。
+- **升级 macOS 在线自动更新为原子备份回滚替换**：`UpdateService` 安装脚本改为先将旧版移至 `.bak` 备份再用 `ditto` 完整复制新版，若中途拷贝异常自动无损还原旧版，绝不删丢应用。
+- **修复 Tibo 全员重置预告中文术语润色并自动刷新历史缓存（双端）**：自动修正 `"Plus reset"` 被机翻为 `"再加上重置"` 的语病为 `"Plus 重置"`，同时润色已缓存译文。
+- **隔离单元测试与本机电量趋势历史文件**：`AppModel(startAutomatically: false)` 默认不写入用户真实 `quota-history.json`，防止测试快照混入 24H / 7D 电量曲线产生虚假跳点。
+
 ## v2.4.5 (2026-12-27)
 
 ### 上线前深度体验审计修复（macOS + Windows 双端同步）

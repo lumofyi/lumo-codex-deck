@@ -267,6 +267,7 @@ final class AppModel: ObservableObject {
     private var lastQuotaHistoryFetch: Date?
     private var lastUpdateCheck: Date?
     private let resetStore: ResetStore
+    private let persistQuotaSnapshots: Bool
     private var accountGeneration = 0
     var fetchAccounts = CodexService.fetchAccounts
     var performSwitch = CodexService.switchAccount
@@ -333,6 +334,7 @@ final class AppModel: ObservableObject {
 
     init(startAutomatically: Bool = true, resetStore: ResetStore = ResetStore()) {
         self.resetStore = resetStore
+        self.persistQuotaSnapshots = startAutomatically
         defaults.register(defaults: [
             autoRestartKey: true,
             usageModeKey: UsageMode.desktop.rawValue,
@@ -574,11 +576,13 @@ final class AppModel: ObservableObject {
         resetStore.process(accounts: fresh, now: Date())
         refreshRuntimeState()
         checkLowQuotaNotification()
-        let snapshotAccounts = fresh
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            QuotaHistoryService.recordAppSnapshot(accounts: snapshotAccounts)
-            DispatchQueue.main.async { [weak self] in
-                self?.refreshQuotaHistory(force: false)
+        if persistQuotaSnapshots {
+            let snapshotAccounts = fresh
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                QuotaHistoryService.recordAppSnapshot(accounts: snapshotAccounts)
+                DispatchQueue.main.async { [weak self] in
+                    self?.refreshQuotaHistory(force: false)
+                }
             }
         }
         checkScheduledWakeUp(now: Date())

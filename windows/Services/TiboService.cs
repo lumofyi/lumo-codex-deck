@@ -118,7 +118,10 @@ public static class TiboService
             ("第二次重置", "第二波全员重置"),
             ("（太平洋标准时间）", "（太平洋时间）"),
             ("享受假期。", "祝假期愉快。"),
-            ("享受假期", "祝假期愉快")
+            ("享受假期", "祝假期愉快"),
+            ("再加上重置", "Plus 重置"),
+            ("另外重置", "Plus 重置"),
+            ("太平洋标准时间", "太平洋时间")
         };
         foreach (var (oldVal, newVal) in replacements)
             result = result.Replace(oldVal, newVal, StringComparison.Ordinal);
@@ -267,7 +270,23 @@ public static class TiboService
         lock (TranslationLock)
         {
             _translations ??= LoadTranslations();
-            return _translations.TryGetValue(key, out value!);
+            if (!_translations.TryGetValue(key, out var raw))
+            {
+                value = "";
+                return false;
+            }
+            value = PolishChineseTranslation(raw);
+            if (!string.Equals(value, raw, StringComparison.Ordinal))
+            {
+                _translations[key] = value;
+                try
+                {
+                    Directory.CreateDirectory(SettingsStore.DataDirectory);
+                    File.WriteAllText(TranslationCachePath, JsonSerializer.Serialize(_translations));
+                }
+                catch { }
+            }
+            return true;
         }
     }
 

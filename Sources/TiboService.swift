@@ -116,8 +116,14 @@ enum TiboService {
         guard !key.isEmpty else { return nil }
         if containsMostlyChinese(key) { return key }
         translationLock.lock()
-        defer { translationLock.unlock() }
-        return memoryTranslations[key]
+        let raw = memoryTranslations[key]
+        translationLock.unlock()
+        guard let raw else { return nil }
+        let polished = polishChineseTranslation(raw, source: key)
+        if polished != raw {
+            saveTranslation(polished, for: key)
+        }
+        return polished
     }
 
     /// 离线/请求完成前的自然中文兜底摘要，确保面板优先展示中文而非突兀闪烁英文。
@@ -210,6 +216,9 @@ enum TiboService {
             ("落地", "到账"),
             ("第二次重置", "第二波全员重置"),
             ("（太平洋标准时间）", "（太平洋时间）"),
+            ("太平洋标准时间", "太平洋时间"),
+            ("再加上重置", "Plus 重置"),
+            ("另外重置", "Plus 重置"),
             ("享受假期。", "祝假期愉快。"),
             ("享受假期", "祝假期愉快")
         ]

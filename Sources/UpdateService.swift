@@ -259,8 +259,18 @@ final class UpdateService {
         let script = """
         #!/bin/sh
         while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-        rm -rf \(escCurrent)
-        cp -R \(escNew) \(escCurrent)
+        BACKUP=\(escCurrent)".bak.$$"
+        if mv \(escCurrent) "$BACKUP" 2>/dev/null; then
+          if /usr/bin/ditto \(escNew) \(escCurrent); then
+            rm -rf "$BACKUP"
+          else
+            rm -rf \(escCurrent)
+            mv "$BACKUP" \(escCurrent)
+          fi
+        else
+          rm -rf \(escCurrent)
+          /usr/bin/ditto \(escNew) \(escCurrent)
+        fi
         xattr -cr \(escCurrent) 2>/dev/null || true
         open \(escCurrent)
         rm -rf \(escStaging)

@@ -261,16 +261,27 @@ final class SeamlessSwitchEngine {
     }
 
     /// 热重启后台 `codex app-server`（在相同 `ws://127.0.0.1:<port>` 上重新拉起），
-    /// 先彻底终止旧后端及其子进程树释放全部会话锁，再立刻原地拉起，桌面端窗口不关闭、自动重连生效新账号！
+    /// 先彻底终止旧后端及其子进程树释放全部会话锁，再立刻原地拉起，并保留无感接入态与重连宽限期，桌面端窗口不关闭、自动重连生效新账号！
     func hotRestartBackend() throws {
         guard let codexBin = Self.resolveOfficialCodexBinary() else {
             throw CodexServiceError.commandFailed("未找到官方 Codex 内核")
         }
-        let targetPort = port
+        lock.lock()
+        let wasAttached = launchedDesktopInSeamlessMode
+        let targetPort = activePort
+        lock.unlock()
+
         stopServer()
         // 留出 150ms 给内核释放 TCP 端口监听与文件锁
         Thread.sleep(forTimeInterval: 0.15)
         try spawnServer(codexBinary: codexBin, port: targetPort)
+
+        if wasAttached {
+            lock.lock()
+            launchedDesktopInSeamlessMode = true
+            lastSpawnedAt = Date()
+            lock.unlock()
+        }
     }
 
     /// 以官方 WebSocket 通道启动（或一次性重启切入）ChatGPT 桌面端。
