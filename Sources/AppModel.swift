@@ -1021,15 +1021,10 @@ final class AppModel: ObservableObject {
                 alert.addButton(withTitle: "立即重启并接入")
                 alert.addButton(withTitle: "暂不开启")
 
-                let handle: (NSApplication.ModalResponse) -> Void = { resp in
-                    guard resp == .alertFirstButtonReturn else { return }
+                NSApp.activate(ignoringOtherApps: true)
+                let resp = alert.runModal()
+                if resp == .alertFirstButtonReturn {
                     self.commitEnableSeamlessAndRelay()
-                }
-                if let window = NSApp.keyWindow {
-                    alert.beginSheetModal(for: window, completionHandler: handle)
-                } else {
-                    NSApp.activate(ignoringOtherApps: true)
-                    handle(alert.runModal())
                 }
             }
             return
@@ -1840,18 +1835,12 @@ final class AppModel: ObservableObject {
             alert.alertStyle = .informational
             alert.addButton(withTitle: "仅切到窗口")
             alert.addButton(withTitle: "重启一次并接入")
-            let handle: (NSApplication.ModalResponse) -> Void = { resp in
-                if resp == .alertSecondButtonReturn {
-                    self.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
-                } else {
-                    CodexService.activateChatGPT()
-                }
-            }
-            if let window = NSApp.keyWindow {
-                alert.beginSheetModal(for: window, completionHandler: handle)
+            NSApp.activate(ignoringOtherApps: true)
+            let resp = alert.runModal()
+            if resp == .alertSecondButtonReturn {
+                self.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
             } else {
-                NSApp.activate(ignoringOtherApps: true)
-                handle(alert.runModal())
+                CodexService.activateChatGPT()
             }
         }
     }

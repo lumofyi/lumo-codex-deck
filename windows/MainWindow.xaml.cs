@@ -198,7 +198,12 @@ public sealed partial class MainWindow : Window
         {
             if (_settings.SeamlessModeEnabled)
             {
-                await ActivateSeamlessChannelAsync();
+                if (_seamlessEngine.IsDesktopAttachedToSeamless())
+                {
+                    CodexService.OpenDesktopApp();
+                    return;
+                }
+                await PromptAndActivateSeamlessAsync();
                 return;
             }
             if (!CodexService.OpenDesktopApp())
@@ -1395,7 +1400,28 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnSeamlessLaunchClicked(object sender, RoutedEventArgs e) =>
-        await ActivateSeamlessChannelAsync();
+        await PromptAndActivateSeamlessAsync();
+
+    private async Task PromptAndActivateSeamlessAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "接入免重启无感切号通道",
+            Content = "接入无感通道将以本地 WebSocket 模式启动或重连 Codex 桌面端（若当前有正在生成的任务，建议先选择「仅切到窗口」等待完成）。",
+            PrimaryButtonText = "仅切到窗口",
+            SecondaryButtonText = "接入无感通道",
+            XamlRoot = Content.XamlRoot
+        };
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Secondary)
+        {
+            await ActivateSeamlessChannelAsync();
+        }
+        else if (result == ContentDialogResult.Primary)
+        {
+            CodexService.OpenDesktopApp();
+        }
+    }
 
     private async Task ReconcileSeamlessOnStartupAsync()
     {

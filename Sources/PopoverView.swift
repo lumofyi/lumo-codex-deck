@@ -1246,7 +1246,11 @@ struct PopoverView: View {
                         Image(systemName: model.isSeamlessHotSwitchActive ? "bolt.horizontal.fill" : "arrow.up.forward.app")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(model.isSeamlessHotSwitchActive ? Color.green : .primary.opacity(0.85))
-                        Text(model.seamlessModeEnabled ? (model.isSeamlessHotSwitchActive ? "无感运行中" : "无感启动桌面") : "打开桌面端")
+                        Text(model.seamlessModeEnabled
+                             ? (model.isSeamlessHotSwitchActive
+                                ? "无感运行中"
+                                : (model.isChatGPTRunning ? "接入无感通道" : "无感启动桌面"))
+                             : "打开桌面端")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(.primary.opacity(0.85))
@@ -1258,12 +1262,14 @@ struct PopoverView: View {
                 .buttonStyle(.plain)
                 .instantTooltip(
                     model.isSeamlessHotSwitchActive
-                        ? "已接入官方本地 WebSocket 通道（127.0.0.1:\(model.seamlessEngine.port)）\n切号仅热重载后端，桌面窗口不重启、不丢界面"
+                        ? "已接入官方本地 WebSocket 通道（127.0.0.1:\(model.seamlessEngine.port)）\n点击仅切到窗口，切号零重启不丢界面"
                         : (model.seamlessModeEnabled
-                           ? "以官方本地 WebSocket 通道启动桌面端，之后切号免重启客户端"
+                           ? (model.isChatGPTRunning
+                              ? "当前 Codex 运行于普通模式\n点击后会先弹窗确认，再决定仅切窗口或重启一次接入无感通道"
+                              : "以官方本地 WebSocket 通道冷启动桌面端，之后切号免重启客户端")
                            : "启动或激活 ChatGPT / Codex 桌面端"),
                     placement: .topCenter,
-                    maxWidth: 225
+                    maxWidth: 235
                 )
             } else {
                 Button(action: { model.openCodexCLI() }) {
