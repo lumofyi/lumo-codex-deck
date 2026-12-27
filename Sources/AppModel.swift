@@ -201,6 +201,8 @@ final class AppModel: ObservableObject {
     @Published var tiboUpdatedAt: Date?
     @Published var tokenStats: TokenUsageSummary?
     @Published var tokenStatsLoading = false
+    @Published var quotaSamples: [QuotaSamplePoint] = []
+    @Published var quotaHistoryLoading = false
 
     @Published var loginKind: LoginKind?
     @Published var loginCode: String?
@@ -242,6 +244,7 @@ final class AppModel: ObservableObject {
     var onGlobalHotkeyChanged: ((Bool) -> Void)?
     private var lastTiboFetch: Date?
     private var lastTokenStatsFetch: Date?
+    private var lastQuotaHistoryFetch: Date?
     private var lastUpdateCheck: Date?
     private let resetStore: ResetStore
     private var accountGeneration = 0
@@ -324,6 +327,7 @@ final class AppModel: ObservableObject {
             startTimer()
             refreshTibo(userInitiated: false)
             refreshTokenStats()
+            refreshQuotaHistory()
             prepareNotifications()
             if autoCheckUpdates {
                 checkForUpdates(userInitiated: false)
@@ -397,6 +401,7 @@ final class AppModel: ObservableObject {
     func refreshAction() {
         refreshFromAPI(userInitiated: true)
         refreshTokenStats(force: true)
+        refreshQuotaHistory(force: true)
     }
 
     func refreshFromAPI(userInitiated: Bool) {
@@ -431,6 +436,13 @@ final class AppModel: ObservableObject {
         resetStore.process(accounts: fresh, now: Date())
         refreshRuntimeState()
         checkLowQuotaNotification()
+        let snapshotAccounts = fresh
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            QuotaHistoryService.recordAppSnapshot(accounts: snapshotAccounts)
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshQuotaHistory(force: false)
+            }
+        }
     }
 
     func popoverWillShow() {
@@ -442,6 +454,26 @@ final class AppModel: ObservableObject {
         }
         if tokenStats == nil || Date().timeIntervalSince(lastTokenStatsFetch ?? .distantPast) > 25 {
             refreshTokenStats()
+        }
+        if quotaSamples.isEmpty || Date().timeIntervalSince(lastQuotaHistoryFetch ?? .distantPast) > 30 {
+            refreshQuotaHistory()
+        }
+    }
+
+    // MARK: - Local quota trend history (24H / 7D)
+
+    func refreshQuotaHistory(force: Bool = false) {
+        guard !quotaHistoryLoading else { return }
+        if !force, let last = lastQuotaHistoryFetch, Date().timeIntervalSince(last) < 20 { return }
+        quotaHistoryLoading = true
+        lastQuotaHistoryFetch = Date()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let samples = QuotaHistoryService.loadMergedSamples()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.quotaHistoryLoading = false
+                self.quotaSamples = samples
+            }
         }
     }
 

@@ -181,4 +181,28 @@ precondition(lowActive.resetCredits == 1)
 // Per-model breakdown 校验
 precondition(stats3.models7d.first?.model == "gpt-5.4" && stats3.modelsMonth.first?.model == "gpt-5.4")
 
+// 额度历史趋势曲线：通宵下降到 27% + 并发抖动去噪 + 瞬间回满 100% 重置识别 + App 快照持久化
+let qNow = Date()
+let qEnd = qNow.timeIntervalSince1970
+let qSamples: [QuotaSamplePoint] = [
+    QuotaSamplePoint(timestamp: qEnd - 12 * 3600, fiveHourRemaining: nil, weeklyRemaining: 95, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 8 * 3600, fiveHourRemaining: nil, weeklyRemaining: 62, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 4 * 3600, fiveHourRemaining: nil, weeklyRemaining: 27, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 3 * 3600 - 300, fiveHourRemaining: nil, weeklyRemaining: 100, accountKey: nil),
+    // 并发旧会话滞后 2 分钟汇报旧低值 27%，必须被抗抖动逻辑平滑掉，不误计第 2 次重置
+    QuotaSamplePoint(timestamp: qEnd - 3 * 3600 - 180, fiveHourRemaining: nil, weeklyRemaining: 27, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 3 * 3600 - 60, fiveHourRemaining: nil, weeklyRemaining: 100, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 3600, fiveHourRemaining: nil, weeklyRemaining: 84, accountKey: nil)
+]
+let qSeries = QuotaHistoryService.buildSeries(from: qSamples, range: .hours24, metric: .weekly, now: qNow)
+precondition(qSeries.minPoint?.remaining == 27, "Expected min 27, got \(String(describing: qSeries.minPoint?.remaining))")
+precondition(qSeries.resets.count == 1, "Expected 1 merged reset jump, got \(qSeries.resets.count)")
+precondition(qSeries.resets[0].fromRemaining == 27 && qSeries.resets[0].toRemaining == 100)
+precondition(qSeries.latestPoint?.remaining == 84)
+
+let qHistFile = tokenDir.appendingPathComponent("quota-history.json")
+QuotaHistoryService.recordAppSnapshot(accounts: [lowActive], now: qNow, historyURL: qHistFile)
+let qMerged = QuotaHistoryService.loadMergedSamples(now: qNow, historyURL: qHistFile, sessionRoots: [], sessionCacheURL: tokenDir.appendingPathComponent("qcache.json"))
+precondition(qMerged.count == 1 && qMerged[0].fiveHourRemaining == 5 && qMerged[0].weeklyRemaining == 80)
+
 print("Account regression tests passed")

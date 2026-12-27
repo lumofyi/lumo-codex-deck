@@ -182,6 +182,29 @@ try
     catch (InvalidOperationException) { rejected = true; }
     Assert("UpdateService rejects tampered SHA-256", rejected);
     await serverTask;
+
+    // 6. QuotaHistoryService: overnight drop to 27%, concurrent reset jitter suppression, 100% jump & persistence
+    var qNow = DateTimeOffset.UtcNow;
+    var qEnd = (double)qNow.ToUnixTimeSeconds();
+    var qSamples = new List<QuotaSamplePoint>
+    {
+        new(qEnd - 12 * 3600, null, 95, null),
+        new(qEnd - 8 * 3600, null, 62, null),
+        new(qEnd - 4 * 3600, null, 27, null),
+        new(qEnd - 3 * 3600 - 300, null, 100, null),
+        new(qEnd - 3 * 3600 - 180, null, 27, null),  // stale concurrent session jitter
+        new(qEnd - 3 * 3600 - 60, null, 100, null),
+        new(qEnd - 3600, null, 84, null)
+    };
+    var qSeries = QuotaHistoryService.BuildSeries(qSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, qNow);
+    Assert("QuotaHistory detects min 27%", qSeries.MinPoint?.Remaining == 27, $"got {qSeries.MinPoint?.Remaining}");
+    Assert("QuotaHistory merges concurrent jitter to 1 reset", qSeries.Resets.Count == 1 && qSeries.Resets[0].FromRemaining == 27 && qSeries.Resets[0].ToRemaining == 100, $"resets={qSeries.Resets.Count}");
+    Assert("QuotaHistory latest remaining == 84%", qSeries.LatestPoint?.Remaining == 84);
+
+    var qHistPath = Path.Combine(tmpDir, "quota-history.json");
+    QuotaHistoryService.RecordAppSnapshot(new List<AccountInfo> { lowActive }, qNow, qHistPath);
+    var qLoaded = QuotaHistoryService.LoadMergedSamples(qNow, qHistPath, Array.Empty<string>(), Path.Combine(tmpDir, "qcache.json"));
+    Assert("QuotaHistory persists app snapshot", qLoaded.Count == 1 && qLoaded[0].FiveHourRemaining == 5 && qLoaded[0].WeeklyRemaining == 80);
 }
 finally
 {

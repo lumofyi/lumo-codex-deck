@@ -67,6 +67,9 @@ struct PopoverView: View {
     @State private var showTokenDailyDetails = false
     @State private var tokenRange: TokenStatsRange = .today
     @State private var hoveredTokenDayKey: String?
+    @State private var quotaRange: QuotaTrendRange = .hours24
+    @State private var quotaMetric: QuotaWindowMetric = .weekly
+    @State private var hoveredQuotaPoint: QuotaChartPoint?
     @State private var hoveredSection: String?
 
     private let panelWidth: CGFloat = 368
@@ -130,6 +133,9 @@ struct PopoverView: View {
             tokenStatsCard
                 .onHover { updateHoveredSection("token", inside: $0) }
                 .zIndex(hoveredSection == "token" ? 500 : 40)
+            quotaTrendCard
+                .onHover { updateHoveredSection("quota", inside: $0) }
+                .zIndex(hoveredSection == "quota" ? 500 : 42)
             tiboCard
                 .onHover { updateHoveredSection("tibo", inside: $0) }
                 .zIndex(hoveredSection == "tibo" ? 500 : 45)
@@ -720,6 +726,187 @@ struct PopoverView: View {
         let cached = TokenStatsService.formatTokens(stat.cachedInputTokens)
         let output = TokenStatsService.formatTokens(stat.outputTokens)
         return "\(label)\n未缓存输入 \(uncached) · 缓存命中 \(cached)\n输出 \(output)（含推理）"
+    }
+
+    // MARK: - Quota trend curve card (24H / 7D battery-style chart)
+
+    private var quotaTrendCard: some View {
+        let availableMetrics = QuotaHistoryService.availableMetrics(in: model.quotaSamples, range: quotaRange, now: model.now)
+        let effectiveMetric: QuotaWindowMetric = {
+            if availableMetrics.contains(quotaMetric) { return quotaMetric }
+            if let active = model.activeAccount {
+                if active.fiveHourRemaining != nil && availableMetrics.contains(.fiveHour) { return .fiveHour }
+                if active.weeklyRemaining != nil && availableMetrics.contains(.weekly) { return .weekly }
+            }
+            return availableMetrics.first ?? .weekly
+        }()
+        let series = QuotaHistoryService.buildSeries(
+            from: model.quotaSamples,
+            range: quotaRange,
+            metric: effectiveMetric,
+            now: model.now
+        )
+
+        return VStack(alignment: .leading, spacing: 8) {
+            // 顶部栏：标题 / 游标实时读数 + 最低点徽标 + (5h/周) + (24H/7天)
+            HStack(spacing: 5) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.green)
+
+                if let pt = hoveredQuotaPoint {
+                    let timeStr = quotaRange == .hours24
+                        ? AppFormat.time(Date(timeIntervalSince1970: pt.timestamp))
+                        : AppFormat.shortResetDate(pt.timestamp)
+                    Text("\(timeStr) · 剩余 \(pt.remaining)%")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(pt.isResetPeak ? Color.green : (pt.remaining <= 15 ? Color.red : Color.primary))
+                        .lineLimit(1)
+                } else {
+                    Text("电量趋势")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    if let minPt = series.minPoint {
+                        let minColor: Color = minPt.remaining <= 15 ? .red : (minPt.remaining <= 35 ? tiboAmber : .green)
+                        Text("最低 \(minPt.remaining)%")
+                            .font(.system(size: 9, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(minColor)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(minColor.opacity(0.12)))
+                            .instantTooltip(
+                                "\(quotaRange.rawValue)内最低剩余 \(minPt.remaining)%（发生于 \(AppFormat.shortResetDate(minPt.timestamp))）",
+                                placement: .topCenter,
+                                maxWidth: 205
+                            )
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if availableMetrics.count > 1 {
+                    HStack(spacing: 1.5) {
+                        ForEach(availableMetrics, id: \.self) { m in
+                            let selected = effectiveMetric == m
+                            Button(action: {
+                                withAnimation(.easeOut(duration: 0.14)) {
+                                    quotaMetric = m
+                                    hoveredQuotaPoint = nil
+                                }
+                            }) {
+                                Text(m.rawValue)
+                                    .font(.system(size: 9, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? .primary : .secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule().fill(selected
+                                            ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                            : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(1.5)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                }
+
+                HStack(spacing: 1.5) {
+                    ForEach(QuotaTrendRange.allCases, id: \.self) { r in
+                        let selected = quotaRange == r
+                        Button(action: {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                quotaRange = r
+                                hoveredQuotaPoint = nil
+                            }
+                        }) {
+                            Text(r.rawValue)
+                                .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule().fill(selected
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                        : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+            }
+            .zIndex(20)
+
+            // 曲线主体
+            if series.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                    Text(model.quotaHistoryLoading ? "正在加载历史电量曲线…" : "正在持续记录额度变化，稍后将生成趋势曲线")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(height: 54)
+            } else {
+                QuotaTrendChartView(
+                    series: series,
+                    hoveredPoint: $hoveredQuotaPoint,
+                    lineColor: Color.green,
+                    resetColor: tiboAmber
+                )
+                .frame(height: 86)
+
+                // 底部精炼通宵复盘摘要
+                HStack(spacing: 6) {
+                    if let minPt = series.minPoint {
+                        let minTime = quotaRange == .hours24
+                            ? AppFormat.time(Date(timeIntervalSince1970: minPt.timestamp))
+                            : AppFormat.shortResetDate(minPt.timestamp)
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(minPt.remaining <= 15 ? Color.red : tiboAmber)
+                                .frame(width: 5, height: 5)
+                            Text(minPt.remaining == 0 ? "曾触底 0% (\(minTime))" : "最低 \(minPt.remaining)% (\(minTime))")
+                                .font(.system(size: 10, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(minPt.remaining <= 15 ? Color.red : Color.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let latestReset = series.resets.last {
+                        let rTime = quotaRange == .hours24
+                            ? AppFormat.time(Date(timeIntervalSince1970: latestReset.timestamp))
+                            : AppFormat.shortResetDate(latestReset.timestamp)
+                        HStack(spacing: 3) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(Color.green)
+                            Text(series.resets.count > 1
+                                 ? "重置 \(series.resets.count) 次（最近 \(rTime)）"
+                                 : "\(rTime) 回满 \(latestReset.toRemaining)%")
+                                .font(.system(size: 10, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.green)
+                        }
+                    } else {
+                        Text("\(effectiveMetric == .fiveHour ? "5 小时窗口" : "周额度") · 暂无重置跃升")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14)
     }
 
     // MARK: - Tibo global reset (compact, no nested boxes)
@@ -1588,6 +1775,181 @@ struct AccountCardView: View {
         if remaining <= 10 { return .red }
         if remaining <= 25 { return .orange }
         return account.active ? .green : accent.strong
+    }
+}
+
+// MARK: - Quota trend area chart (Apple Battery style)
+
+struct QuotaTrendChartView: View {
+    let series: QuotaTrendSeries
+    @Binding var hoveredPoint: QuotaChartPoint?
+    let lineColor: Color
+    let resetColor: Color
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+                let labelWidth: CGFloat = 24
+                let plotW = max(10, geo.size.width - labelWidth - 4)
+                let plotH = max(10, geo.size.height - 6)
+                let topPad: CGFloat = 4
+                let span = max(1, series.endAt - series.startAt)
+
+                let xFor: (TimeInterval) -> CGFloat = { ts in
+                    let frac = max(0, min(1, (ts - series.startAt) / span))
+                    return CGFloat(frac) * plotW
+                }
+                let yFor: (Int) -> CGFloat = { rem in
+                    let frac = max(0, min(1, CGFloat(rem) / 100.0))
+                    return topPad + (1.0 - frac) * plotH
+                }
+
+                ZStack(alignment: .topLeading) {
+                    // 水平虚线网格（100% / 50% / 0%）与右侧刻度
+                    ForEach([100, 50, 0], id: \.self) { level in
+                        let y = yFor(level)
+                        Path { p in
+                            p.move(to: CGPoint(x: 0, y: y))
+                            p.addLine(to: CGPoint(x: plotW, y: y))
+                        }
+                        .stroke(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075),
+                            style: StrokeStyle(lineWidth: 0.6, dash: level == 0 ? [] : [2.5, 2.5])
+                        )
+
+                        Text("\(level)%")
+                            .font(.system(size: 8, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                            .frame(width: labelWidth, alignment: .trailing)
+                            .position(x: plotW + 4 + labelWidth / 2, y: y)
+                    }
+
+                    // 面积填充与折线
+                    if series.points.count >= 2 {
+                        Path { path in
+                            let first = series.points[0]
+                            path.move(to: CGPoint(x: xFor(first.timestamp), y: yFor(0)))
+                            for pt in series.points {
+                                path.addLine(to: CGPoint(x: xFor(pt.timestamp), y: yFor(pt.remaining)))
+                            }
+                            if let last = series.points.last {
+                                path.addLine(to: CGPoint(x: xFor(last.timestamp), y: yFor(0)))
+                            }
+                            path.closeSubpath()
+                        }
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    lineColor.opacity(colorScheme == .dark ? 0.28 : 0.22),
+                                    lineColor.opacity(0.02)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                        Path { path in
+                            for (i, pt) in series.points.enumerated() {
+                                let p = CGPoint(x: xFor(pt.timestamp), y: yFor(pt.remaining))
+                                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                            }
+                        }
+                        .stroke(lineColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                    } else if let only = series.points.first {
+                        Circle()
+                            .fill(lineColor)
+                            .frame(width: 5, height: 5)
+                            .position(x: xFor(only.timestamp), y: yFor(only.remaining))
+                    }
+
+                    // 重置回满节点垂直指示线与圆点
+                    ForEach(series.resets) { jump in
+                        let rx = xFor(jump.timestamp)
+                        Path { p in
+                            p.move(to: CGPoint(x: rx, y: yFor(100)))
+                            p.addLine(to: CGPoint(x: rx, y: yFor(0)))
+                        }
+                        .stroke(lineColor.opacity(0.45), style: StrokeStyle(lineWidth: 0.9, dash: [2, 2]))
+
+                        Circle()
+                            .fill(lineColor)
+                            .frame(width: 5.5, height: 5.5)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
+                            .position(x: rx, y: yFor(jump.toRemaining))
+                    }
+
+                    // 最低点标记
+                    if let minPt = series.minPoint {
+                        let mx = xFor(minPt.timestamp)
+                        let my = yFor(minPt.remaining)
+                        let minTint: Color = minPt.remaining <= 15 ? .red : resetColor
+                        Circle()
+                            .fill(minTint)
+                            .frame(width: 5.5, height: 5.5)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1))
+                            .position(x: mx, y: my)
+                    }
+
+                    // 交互式鼠标游标
+                    if let active = hoveredPoint {
+                        let hx = xFor(active.timestamp)
+                        let hy = yFor(active.remaining)
+                        Path { p in
+                            p.move(to: CGPoint(x: hx, y: topPad))
+                            p.addLine(to: CGPoint(x: hx, y: topPad + plotH))
+                        }
+                        .stroke(Color.primary.opacity(0.28), lineWidth: 0.9)
+
+                        Circle()
+                            .fill(active.remaining <= 15 ? Color.red : lineColor)
+                            .frame(width: 7, height: 7)
+                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                            .position(x: hx, y: hy)
+                    }
+
+                    // 透明交互层（macOS 13+ 兼容 onContinuousHover）
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let loc):
+                                guard !series.points.isEmpty else { return }
+                                let clampedX = max(0, min(plotW, loc.x))
+                                let targetTs = series.startAt + Double(clampedX / plotW) * span
+                                let nearest = series.points.min(by: { abs($0.timestamp - targetTs) < abs($1.timestamp - targetTs) })
+                                if hoveredPoint != nearest {
+                                    hoveredPoint = nearest
+                                }
+                            case .ended:
+                                hoveredPoint = nil
+                            }
+                        }
+                }
+            }
+
+            // X 轴 3 个简洁时间刻度
+            HStack {
+                Text(axisLabel(series.startAt))
+                Spacer()
+                Text(axisLabel((series.startAt + series.endAt) / 2))
+                Spacer()
+                Text(series.range == .hours24 ? "现在" : "今天")
+            }
+            .font(.system(size: 8.5, weight: .regular))
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .padding(.trailing, 28)
+        }
+    }
+
+    private func axisLabel(_ ts: TimeInterval) -> String {
+        let d = Date(timeIntervalSince1970: ts)
+        if series.range == .hours24 {
+            return AppFormat.time(d)
+        }
+        return TokenStatsService.shortDayLabel(for: TokenStatsService.dayKey(for: d))
     }
 }
 

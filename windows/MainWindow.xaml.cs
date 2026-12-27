@@ -5,8 +5,11 @@ using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.UI;
 
@@ -34,6 +37,12 @@ public sealed partial class MainWindow : Window
     private bool _showTokenDetails;
     private string _tokenRange = "today"; // today | week | month
     private AccountInfo? _recommendedAccount;
+
+    private List<QuotaSamplePoint> _quotaSamples = new();
+    private QuotaTrendRange _quotaRange = QuotaTrendRange.Hours24;
+    private QuotaWindowMetric _quotaMetric = QuotaWindowMetric.Weekly;
+    private QuotaTrendSeries? _currentQuotaSeries;
+    private QuotaChartPoint? _hoveredQuotaPoint;
 
     private TiboStatus? _tiboStatus;
     private string? _tiboTranslatedQuote;
@@ -72,6 +81,7 @@ public sealed partial class MainWindow : Window
 
         _ = LoadAccountsAsync(refreshApi: false);
         _ = LoadTokenStatsAsync();
+        _ = LoadQuotaHistoryAsync();
         _ = LoadTiboAsync();
         if (_settings.AutoCheckUpdates)
             _ = CheckUpdatesAsync(userInitiated: false);
@@ -201,6 +211,7 @@ public sealed partial class MainWindow : Window
         await Task.WhenAll(
             LoadAccountsAsync(refreshApi: true),
             LoadTokenStatsAsync(),
+            LoadQuotaHistoryAsync(),
             LoadTiboAsync()
         );
     }
@@ -223,6 +234,7 @@ public sealed partial class MainWindow : Window
 
             var accounts = await CodexService.FetchAccountsAsync(refreshApi);
             _hasLoadedAccountsOnce = true;
+            _ = Task.Run(() => QuotaHistoryService.RecordAppSnapshot(accounts));
             RenderAccounts(accounts);
 
             if (target is null)
@@ -812,6 +824,234 @@ public sealed partial class MainWindow : Window
 
         Token7dTotalText.Text =
             $"{TokenStatsService.FormatTokens(summary.TotalMonthTokens)} Tokens · ≈ {TokenStatsService.FormatUsd(summary.TotalMonthCostUsd)} ({TokenStatsService.FormatCny(summary.TotalMonthCostUsd)})";
+    }
+
+    // MARK: - Quota trend curve (24H / 7D)
+
+    private async Task LoadQuotaHistoryAsync()
+    {
+        var samples = await Task.Run(() => QuotaHistoryService.LoadMergedSamples());
+        _quotaSamples = samples;
+        RenderQuotaTrend();
+    }
+
+    private void OnQuotaRange24hClicked(object sender, RoutedEventArgs e) { _quotaRange = QuotaTrendRange.Hours24; _hoveredQuotaPoint = null; RenderQuotaTrend(); }
+    private void OnQuotaRange7dClicked(object sender, RoutedEventArgs e) { _quotaRange = QuotaTrendRange.Days7; _hoveredQuotaPoint = null; RenderQuotaTrend(); }
+    private void OnQuotaMetric5hClicked(object sender, RoutedEventArgs e) { _quotaMetric = QuotaWindowMetric.FiveHour; _hoveredQuotaPoint = null; RenderQuotaTrend(); }
+    private void OnQuotaMetricWeekClicked(object sender, RoutedEventArgs e) { _quotaMetric = QuotaWindowMetric.Weekly; _hoveredQuotaPoint = null; RenderQuotaTrend(); }
+    private void OnQuotaChartSizeChanged(object sender, SizeChangedEventArgs e) => DrawQuotaCanvas();
+
+    private void OnQuotaChartPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_currentQuotaSeries is null || _currentQuotaSeries.IsEmpty) return;
+        var w = QuotaChartCanvas.ActualWidth;
+        if (w <= 10) return;
+        var pos = e.GetCurrentPoint(QuotaChartCanvas).Position;
+        var span = Math.Max(1.0, _currentQuotaSeries.EndAt - _currentQuotaSeries.StartAt);
+        var targetTs = _currentQuotaSeries.StartAt + Math.Clamp(pos.X / w, 0.0, 1.0) * span;
+        var nearest = _currentQuotaSeries.Points.OrderBy(p => Math.Abs(p.Timestamp - targetTs)).FirstOrDefault();
+        if (_hoveredQuotaPoint != nearest)
+        {
+            _hoveredQuotaPoint = nearest;
+            RenderQuotaHeaderAndCanvas();
+        }
+    }
+
+    private void OnQuotaChartPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_hoveredQuotaPoint is not null)
+        {
+            _hoveredQuotaPoint = null;
+            RenderQuotaHeaderAndCanvas();
+        }
+    }
+
+    private void RenderQuotaTrend()
+    {
+        var available = QuotaHistoryService.AvailableMetrics(_quotaSamples, _quotaRange);
+        var effectiveMetric = available.Contains(_quotaMetric)
+            ? _quotaMetric
+            : (available.Count > 0 ? available[0] : QuotaWindowMetric.Weekly);
+        _quotaMetric = effectiveMetric;
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        QuotaRange24hBtn.Style = _quotaRange == QuotaTrendRange.Hours24 ? accentStyle : null;
+        QuotaRange7dBtn.Style = _quotaRange == QuotaTrendRange.Days7 ? accentStyle : null;
+
+        QuotaMetric5hBtn.Visibility = available.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        QuotaMetricWeekBtn.Visibility = available.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        QuotaMetric5hBtn.Style = effectiveMetric == QuotaWindowMetric.FiveHour ? accentStyle : null;
+        QuotaMetricWeekBtn.Style = effectiveMetric == QuotaWindowMetric.Weekly ? accentStyle : null;
+
+        _currentQuotaSeries = QuotaHistoryService.BuildSeries(_quotaSamples, _quotaRange, effectiveMetric);
+        if (_currentQuotaSeries.IsEmpty)
+        {
+            QuotaEmptyText.Text = "正在持续记录额度变化，稍后将生成趋势曲线";
+            QuotaEmptyText.Visibility = Visibility.Visible;
+            QuotaChartContainer.Visibility = Visibility.Collapsed;
+            QuotaSummaryRow.Visibility = Visibility.Collapsed;
+            QuotaMinBadge.Visibility = Visibility.Collapsed;
+            QuotaTrendTitleText.Text = "电量趋势";
+            return;
+        }
+
+        QuotaEmptyText.Visibility = Visibility.Collapsed;
+        QuotaChartContainer.Visibility = Visibility.Visible;
+        QuotaSummaryRow.Visibility = Visibility.Visible;
+
+        string FmtAxis(double ts)
+        {
+            var dt = DateTimeOffset.FromUnixTimeSeconds((long)ts);
+            return _quotaRange == QuotaTrendRange.Hours24 ? AppFormat.Time(dt) : TokenStatsService.ShortDayLabel(TokenStatsService.DayKey(dt));
+        }
+        QuotaAxisStart.Text = FmtAxis(_currentQuotaSeries.StartAt);
+        QuotaAxisMid.Text = FmtAxis((_currentQuotaSeries.StartAt + _currentQuotaSeries.EndAt) / 2.0);
+        QuotaAxisEnd.Text = _quotaRange == QuotaTrendRange.Hours24 ? "现在" : "今天";
+
+        if (_currentQuotaSeries.MinPoint is QuotaChartPoint minPt)
+        {
+            var minTime = _quotaRange == QuotaTrendRange.Hours24
+                ? AppFormat.Time(DateTimeOffset.FromUnixTimeSeconds((long)minPt.Timestamp))
+                : AppFormat.ShortResetDate(minPt.Timestamp);
+            QuotaSummaryLeft.Text = minPt.Remaining == 0 ? $"● 曾触底 0% ({minTime})" : $"● 最低 {minPt.Remaining}% ({minTime})";
+            QuotaMinBadgeText.Text = $"最低 {minPt.Remaining}%";
+            QuotaMinBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            QuotaSummaryLeft.Text = "";
+            QuotaMinBadge.Visibility = Visibility.Collapsed;
+        }
+
+        if (_currentQuotaSeries.Resets.Count > 0)
+        {
+            var latestReset = _currentQuotaSeries.Resets[^1];
+            var rTime = _quotaRange == QuotaTrendRange.Hours24
+                ? AppFormat.Time(DateTimeOffset.FromUnixTimeSeconds((long)latestReset.Timestamp))
+                : AppFormat.ShortResetDate(latestReset.Timestamp);
+            QuotaSummaryRight.Text = _currentQuotaSeries.Resets.Count > 1
+                ? $"⚡ 重置 {_currentQuotaSeries.Resets.Count} 次（最近 {rTime}）"
+                : $"⚡ {rTime} 回满 {latestReset.ToRemaining}%";
+        }
+        else
+        {
+            QuotaSummaryRight.Text = effectiveMetric == QuotaWindowMetric.FiveHour ? "5 小时窗口" : "周额度";
+        }
+
+        RenderQuotaHeaderAndCanvas();
+    }
+
+    private void RenderQuotaHeaderAndCanvas()
+    {
+        if (_hoveredQuotaPoint is QuotaChartPoint pt)
+        {
+            var timeStr = _quotaRange == QuotaTrendRange.Hours24
+                ? AppFormat.Time(DateTimeOffset.FromUnixTimeSeconds((long)pt.Timestamp))
+                : AppFormat.ShortResetDate(pt.Timestamp);
+            QuotaTrendTitleText.Text = $"{timeStr} · 剩余 {pt.Remaining}%";
+        }
+        else
+        {
+            QuotaTrendTitleText.Text = "电量趋势";
+        }
+        DrawQuotaCanvas();
+    }
+
+    private void DrawQuotaCanvas()
+    {
+        QuotaChartCanvas.Children.Clear();
+        if (_currentQuotaSeries is null || _currentQuotaSeries.IsEmpty) return;
+
+        double w = QuotaChartCanvas.ActualWidth;
+        double h = QuotaChartCanvas.ActualHeight;
+        if (w <= 10 || h <= 10) return;
+
+        double topPad = 4;
+        double plotH = Math.Max(10, h - 8);
+        double span = Math.Max(1.0, _currentQuotaSeries.EndAt - _currentQuotaSeries.StartAt);
+        double XFor(double ts) => Math.Clamp((ts - _currentQuotaSeries.StartAt) / span, 0.0, 1.0) * w;
+        double YFor(int rem) => topPad + (1.0 - Math.Clamp(rem / 100.0, 0.0, 1.0)) * plotH;
+
+        var gridBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+        foreach (var level in new[] { 100, 50, 0 })
+        {
+            var y = YFor(level);
+            QuotaChartCanvas.Children.Add(new Line
+            {
+                X1 = 0, X2 = w, Y1 = y, Y2 = y,
+                Stroke = gridBrush,
+                StrokeThickness = 0.7,
+                StrokeDashArray = level == 0 ? null : new DoubleCollection { 3, 3 }
+            });
+        }
+
+        var greenBrush = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74));
+        var fillBrush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(64, 22, 163, 74), Offset = 0 },
+                new GradientStop { Color = Color.FromArgb(6, 22, 163, 74), Offset = 1 }
+            }
+        };
+
+        if (_currentQuotaSeries.Points.Count >= 2)
+        {
+            var area = new Polygon { Fill = fillBrush };
+            var line = new Polyline { Stroke = greenBrush, StrokeThickness = 1.8 };
+            area.Points.Add(new Point(XFor(_currentQuotaSeries.Points[0].Timestamp), YFor(0)));
+            foreach (var pt in _currentQuotaSeries.Points)
+            {
+                var p = new Point(XFor(pt.Timestamp), YFor(pt.Remaining));
+                area.Points.Add(p);
+                line.Points.Add(p);
+            }
+            area.Points.Add(new Point(XFor(_currentQuotaSeries.Points[^1].Timestamp), YFor(0)));
+            QuotaChartCanvas.Children.Add(area);
+            QuotaChartCanvas.Children.Add(line);
+        }
+
+        foreach (var jump in _currentQuotaSeries.Resets)
+        {
+            var rx = XFor(jump.Timestamp);
+            QuotaChartCanvas.Children.Add(new Line
+            {
+                X1 = rx, X2 = rx, Y1 = YFor(100), Y2 = YFor(0),
+                Stroke = new SolidColorBrush(Color.FromArgb(130, 22, 163, 74)),
+                StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 2, 2 }
+            });
+        }
+
+        if (_currentQuotaSeries.MinPoint is QuotaChartPoint minPt)
+        {
+            var dot = new Ellipse
+            {
+                Width = 6, Height = 6,
+                Fill = new SolidColorBrush(minPt.Remaining <= 15 ? Colors.IndianRed : Color.FromArgb(255, 224, 138, 30))
+            };
+            Canvas.SetLeft(dot, XFor(minPt.Timestamp) - 3);
+            Canvas.SetTop(dot, YFor(minPt.Remaining) - 3);
+            QuotaChartCanvas.Children.Add(dot);
+        }
+
+        if (_hoveredQuotaPoint is QuotaChartPoint hp)
+        {
+            var hx = XFor(hp.Timestamp);
+            var hy = YFor(hp.Remaining);
+            QuotaChartCanvas.Children.Add(new Line
+            {
+                X1 = hx, X2 = hx, Y1 = topPad, Y2 = topPad + plotH,
+                Stroke = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                StrokeThickness = 0.9
+            });
+            var dot = new Ellipse { Width = 7, Height = 7, Fill = greenBrush };
+            Canvas.SetLeft(dot, hx - 3.5);
+            Canvas.SetTop(dot, hy - 3.5);
+            QuotaChartCanvas.Children.Add(dot);
+        }
     }
 
     // MARK: - Tibo reset tracker
