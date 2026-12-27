@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using CodexDeck.Services;
 
 int failed = 0;
@@ -247,8 +248,8 @@ try
         var json = JsonSerializer.Serialize(new { tokens = new { access_token = tok, account_id = k.Split("::")[1] } });
         File.WriteAllText(Path.Combine(fakeAccts, WakeUpService.AuthFileName(k)), json);
     }
-    var freshAcc = new AccountInfo { Number = 1, AccountKey = "user-fresh::acct-fresh", Alias = "主力号", Plan = "plus", Active = true, PrimaryUsedPercent = 0, SecondaryUsedPercent = 10 };
-    var busyAcc = new AccountInfo { Number = 2, AccountKey = "user-busy::acct-busy", Alias = "备用号", Plan = "plus", Active = false, PrimaryUsedPercent = 15, SecondaryUsedPercent = 20 };
+    var freshAcc = new AccountInfo(1, "user-fresh::acct-fresh", "主力号", "a@x.invalid", "plus", true, 0, null, 10, null);
+    var busyAcc = new AccountInfo(2, "user-busy::acct-busy", "备用号", "b@x.invalid", "plus", false, 15, null, 20, null);
 
     var pinged = new List<string>();
     var schedBatch = await WakeUpService.RunWakeUpBatchAsync(
