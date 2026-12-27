@@ -189,6 +189,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var dailyWakeUpLastDayKey: String?
     @Published private(set) var dailyWakeUpLastStatus: String?
     @Published private(set) var isWakingUp = false
+    @Published private(set) var seamlessModeEnabled: Bool
+    @Published private(set) var autoRelayEnabled: Bool
+    @Published private(set) var seamlessEngineState: SeamlessEngineState = .inactive
+    @Published private(set) var autoRelayStatusText: String?
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
     @Published private(set) var isCheckingUpdate = false
     @Published private(set) var isDownloadingUpdate = false
@@ -238,6 +242,9 @@ final class AppModel: ObservableObject {
     private let dailyWakeUpScopeKey = "dailyWakeUpScope"
     private let dailyWakeUpLastDayDefaultsKey = "dailyWakeUpLastDay"
     private let dailyWakeUpLastStatusKey = "dailyWakeUpLastStatus"
+    private let seamlessModeEnabledKey = "seamlessModeEnabled"
+    private let autoRelayEnabledKey = "autoRelayEnabled"
+    private let autoRelayTimestampsKey = "autoRelayTimestamps"
     private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
     private let notifiedTiboKeysKey = "tiboNotifiedKeys"
@@ -268,6 +275,11 @@ final class AppModel: ObservableObject {
     var wakeUpRunner: ([AccountInfo], WakeUpTargetScope, Bool) -> WakeUpBatchResult = { accounts, scope, skip in
         WakeUpService.runWakeUpBatch(accounts: accounts, scope: scope, skipIfAlreadyActive: skip)
     }
+    let seamlessEngine = SeamlessSwitchEngine()
+    var sessionBusyChecker: () -> Bool = { SeamlessSwitchEngine.isAnySessionBusy() }
+    var hotRestartBackend: () throws -> Void = { }
+    var isDesktopAttachedToSeamless: () -> Bool = { false }
+    private var autoRelayTimestamps: [TimeInterval] = []
     private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
@@ -328,7 +340,9 @@ final class AppModel: ObservableObject {
             dailyWakeUpEnabledKey: false,
             dailyWakeUpHourKey: 8,
             dailyWakeUpMinuteKey: 0,
-            dailyWakeUpScopeKey: WakeUpTargetScope.activeOnly.rawValue
+            dailyWakeUpScopeKey: WakeUpTargetScope.activeOnly.rawValue,
+            seamlessModeEnabledKey: false,
+            autoRelayEnabledKey: false
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
@@ -342,6 +356,12 @@ final class AppModel: ObservableObject {
         dailyWakeUpScope = WakeUpTargetScope(rawValue: defaults.string(forKey: dailyWakeUpScopeKey) ?? "") ?? .activeOnly
         dailyWakeUpLastDayKey = defaults.string(forKey: dailyWakeUpLastDayDefaultsKey)
         dailyWakeUpLastStatus = defaults.string(forKey: dailyWakeUpLastStatusKey)
+        seamlessModeEnabled = defaults.bool(forKey: seamlessModeEnabledKey)
+        autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
+        autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
+        let engine = seamlessEngine
+        hotRestartBackend = { try engine.hotRestartBackend() }
+        isDesktopAttachedToSeamless = { engine.isDesktopAttachedToSeamless() }
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
         loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
@@ -367,6 +387,7 @@ final class AppModel: ObservableObject {
         transientWork?.cancel()
         loginCopiedWork?.cancel()
         loginSession?.cancel()
+        seamlessEngine.stopServer()
     }
 
     private func startTimer() {
@@ -397,6 +418,7 @@ final class AppModel: ObservableObject {
             checkForUpdates(userInitiated: false)
         }
         checkScheduledWakeUp(now: now)
+        checkAutoRelayIfNeeded(now: now)
     }
 
     private func refreshRuntimeState() {
@@ -404,6 +426,21 @@ final class AppModel: ObservableObject {
         if running != isChatGPTRunning { isChatGPTRunning = running }
         let detected = CodexService.detectCodexCLI()
         if detected != cliInfo { cliInfo = detected }
+        if seamlessModeEnabled {
+            if isDesktopAttachedToSeamless() {
+                seamlessEngineState = .ready(port: seamlessEngine.port)
+            } else if seamlessEngine.isServerRunning() {
+                seamlessEngineState = .ready(port: seamlessEngine.port)
+            } else if case .starting = seamlessEngineState {
+                // keep starting
+            } else if case .switching = seamlessEngineState {
+                // keep switching
+            } else {
+                seamlessEngineState = .inactive
+            }
+        } else if seamlessEngineState != .inactive {
+            seamlessEngineState = .inactive
+        }
     }
 
     // MARK: - Loading
@@ -471,6 +508,7 @@ final class AppModel: ObservableObject {
             }
         }
         checkScheduledWakeUp(now: Date())
+        checkAutoRelayIfNeeded(now: Date())
     }
 
     func popoverWillShow() {
@@ -586,7 +624,7 @@ final class AppModel: ObservableObject {
     }
 
     private func prepareNotifications() {
-        guard tiboRemindersEnabled || lowQuotaAlertsEnabled || dailyWakeUpEnabled else { return }
+        guard tiboRemindersEnabled || lowQuotaAlertsEnabled || dailyWakeUpEnabled || autoRelayEnabled else { return }
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] settings in
@@ -813,6 +851,34 @@ final class AppModel: ObservableObject {
             finishAccountOperation()
             return
         }
+
+        // 无感免重启通道：当桌面端已连入本机官方 WebSocket app-server 时，仅静默热重启后台服务（~2 秒），
+        // 客户端窗口完全不关闭、不闪烁，自动重连新后端立即切换账号与额度！
+        if seamlessModeEnabled && isDesktopAttachedToSeamless() {
+            seamlessEngineState = .switching
+            lastMessage = "已切到 \(targetName)，正在无感热重载后端（不重启窗口）…"
+            showTransientTitle("⚡ 无感切号中…")
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                let res = Result { try self.hotRestartBackend() }
+                DispatchQueue.main.async {
+                    switch res {
+                    case .success:
+                        self.seamlessEngineState = .ready(port: self.seamlessEngine.port)
+                        self.lastMessage = "⚡ 已无感切到 \(targetName)（窗口未重启，自动重连生效）"
+                        self.lastMessageIsError = false
+                        self.showTransientTitle("⚡ 已无感切到 \(targetName)")
+                    case .failure(let error):
+                        self.seamlessEngineState = .failed(AppFormat.shortMessage(error.localizedDescription))
+                        self.lastMessage = "已切到 \(targetName)，热重载失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                        self.lastMessageIsError = true
+                    }
+                    self.finishAccountOperation()
+                }
+            }
+            return
+        }
+
         let shouldRestart = autoRestart && wasRunning
 
         if shouldRestart {
@@ -838,6 +904,109 @@ final class AppModel: ObservableObject {
             lastMessage = wasRunning ? "已切换到 \(targetName)（未自动重启 ChatGPT）" : "已切换到 \(targetName)"
             showTransientTitle("已切到 \(targetName)")
             finishAccountOperation()
+        }
+    }
+
+    // MARK: - Seamless No-Restart Mode & Safe Auto-Relay (Anti-Ban Guardrails)
+
+    var isSeamlessHotSwitchActive: Bool {
+        seamlessModeEnabled && isDesktopAttachedToSeamless()
+    }
+
+    func setSeamlessModeEnabled(_ enabled: Bool) {
+        seamlessModeEnabled = enabled
+        defaults.set(enabled, forKey: seamlessModeEnabledKey)
+        if enabled {
+            activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+        } else {
+            seamlessEngine.stopServer()
+            seamlessEngineState = .inactive
+            lastMessage = "已关闭免重启无感切号通道"
+            lastMessageIsError = false
+        }
+    }
+
+    func setAutoRelayEnabled(_ enabled: Bool) {
+        autoRelayEnabled = enabled
+        defaults.set(enabled, forKey: autoRelayEnabledKey)
+        if enabled {
+            prepareNotifications()
+            lastMessage = "已开启安全自动接力（剩余 ≤5% 且任务空闲时自动切换，限频防风控）"
+            lastMessageIsError = false
+            checkAutoRelayIfNeeded(now: Date())
+        } else {
+            autoRelayStatusText = nil
+            lastMessage = "已关闭额度耗尽自动接力"
+            lastMessageIsError = false
+        }
+    }
+
+    func activateSeamlessDesktopChannel(restartIfAlreadyRunning: Bool = true) {
+        guard seamlessModeEnabled else {
+            openChatGPT()
+            return
+        }
+        seamlessEngineState = .starting
+        lastMessage = "正在启动官方本地 WebSocket 通道并连接桌面端…"
+        lastMessageIsError = false
+        seamlessEngine.launchDesktopWithSeamlessChannel(restartIfAlreadyRunning: restartIfAlreadyRunning) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let port):
+                self.seamlessEngineState = .ready(port: port)
+                self.isChatGPTRunning = true
+                self.lastMessage = "⚡ 无感通道已就绪（127.0.0.1:\(port)），之后切号不再重启桌面端"
+                self.lastMessageIsError = false
+                self.showTransientTitle("⚡ 无感通道已就绪", seconds: 2.6)
+            case .failure(let error):
+                self.seamlessEngineState = .failed(AppFormat.shortMessage(error.localizedDescription))
+                self.lastMessage = "启动无感通道失败：\(AppFormat.shortMessage(error.localizedDescription))"
+                self.lastMessageIsError = true
+            }
+        }
+    }
+
+    func checkAutoRelayIfNeeded(now: Date = Date()) {
+        guard autoRelayEnabled, hasLoadedAccountsOnce, !isSwitching, !isRefreshing, !isWakingUp, loginKind == nil else {
+            return
+        }
+        // 仅在无感通道就绪或 CLI 模式下执行自动接力，绝不粗暴强杀用户正在操作的桌面端窗口
+        let canSwitchWithoutDisruptingWindow = (usageMode == .cli) || isSeamlessHotSwitchActive
+        guard canSwitchWithoutDisruptingWindow else {
+            if let active = activeAccount, (active.headlineRemaining ?? 100) <= 5 {
+                autoRelayStatusText = "待开启无感通道或切至 CLI 模式以安全自动接力"
+            }
+            return
+        }
+
+        let busy = sessionBusyChecker()
+        let decision = SeamlessSwitchEngine.evaluateAutoRelay(
+            enabled: autoRelayEnabled,
+            accounts: accounts,
+            recentRelayTimestamps: autoRelayTimestamps,
+            sessionBusy: busy,
+            now: now
+        )
+        switch decision {
+        case .notNeeded:
+            autoRelayStatusText = nil
+        case .blocked(let reason):
+            autoRelayStatusText = reason
+        case .shouldRelay(let target, let reason):
+            let nowTs = now.timeIntervalSince1970
+            autoRelayTimestamps.append(nowTs)
+            autoRelayTimestamps = autoRelayTimestamps.filter { nowTs - $0 < 24 * 3600 }
+            defaults.set(autoRelayTimestamps, forKey: autoRelayTimestampsKey)
+            autoRelayStatusText = "\(AppFormat.time(now)) 已自动安全接力 → \(target.displayName)"
+
+            if notificationAuthorized {
+                let content = UNMutableNotificationContent()
+                content.title = "⚡ 已自动安全接力切号"
+                content.body = "\(reason) · 检测到任务已空闲，已自动无感切换到 \(target.displayName)（剩余 \(target.headlineRemaining ?? 0)%）"
+                content.sound = .default
+                addTiboNotification(id: "autorelay|\(Int(nowTs))", content: content)
+            }
+            switchAccount(target)
         }
     }
 
@@ -1521,10 +1690,15 @@ final class AppModel: ObservableObject {
     }
 
     func openChatGPT() {
-        CodexService.activateChatGPT()
+        if seamlessModeEnabled {
+            activateSeamlessDesktopChannel(restartIfAlreadyRunning: !isDesktopAttachedToSeamless())
+        } else {
+            CodexService.activateChatGPT()
+        }
     }
 
     func quit() {
+        seamlessEngine.stopServer()
         NSApp.terminate(nil)
     }
 

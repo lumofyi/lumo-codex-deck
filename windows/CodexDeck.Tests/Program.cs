@@ -272,6 +272,27 @@ try
     );
     Assert("WakeUpService manual batch pings all accounts",
         manualBatch.SucceededCount == 2 && manualBatch.SkippedCount == 0 && pinged.Count == 2);
+
+    // 8. SeamlessSwitchEngine: anti-ban auto-relay guardrails (threshold, busy guard, 15m cooldown, hourly cap)
+    var relayNow = DateTimeOffset.UtcNow;
+    double relayTs = relayNow.ToUnixTimeSeconds();
+    var exhaustedAcc = new AccountInfo(1, "u1", "主力号", "a@x.invalid", "plus", true, 97, null, 30, null);
+    var healthyBackup = new AccountInfo(2, "u2", "备用号", "b@x.invalid", "plus", false, 10, null, 15, null);
+    var pair = new List<AccountInfo> { exhaustedAcc, healthyBackup };
+
+    Assert("AutoRelay disabled returns NotNeeded",
+        SeamlessSwitchEngine.EvaluateAutoRelay(false, pair, new(), false, relayNow).Kind == AutoRelayOutcomeKind.NotNeeded);
+    Assert("AutoRelay blocked while session busy",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new(), true, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
+    Assert("AutoRelay blocked during 15m cooldown",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new() { relayTs - 300 }, false, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
+    Assert("AutoRelay blocked at 2/hour cap",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new() { relayTs - 3200, relayTs - 1200 }, false, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
+    var okDecision = SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new(), false, relayNow);
+    Assert("AutoRelay approves healthy backup when all guardrails pass",
+        okDecision.Kind == AutoRelayOutcomeKind.ShouldRelay && okDecision.Target?.AccountKey == "u2");
+    Assert("SeamlessSwitchEngine builds ws://127.0.0.1 args",
+        SeamlessSwitchEngine.BuildAppServerArguments(18791).Contains("ws://127.0.0.1:18791"));
 }
 finally
 {

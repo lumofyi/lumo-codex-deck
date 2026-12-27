@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window
     private List<AccountInfo> _accounts = new();
     private bool _isWakingUp;
     private readonly DispatcherTimer _wakeUpTimer = new();
+    private readonly SeamlessSwitchEngine _seamlessEngine = new();
 
     private List<QuotaSamplePoint> _quotaSamples = new();
     private QuotaTrendRange _quotaRange = QuotaTrendRange.Hours24;
@@ -77,6 +78,8 @@ public sealed partial class MainWindow : Window
         _suppressToggleEvents = true;
         StartupToggle.IsOn = SettingsStore.IsLaunchAtStartupEnabled();
         AutoUpdateToggle.IsOn = _settings.AutoCheckUpdates;
+        SeamlessToggle.IsOn = _settings.SeamlessModeEnabled;
+        AutoRelayToggle.IsOn = _settings.AutoRelayEnabled;
         InitWakeUpControls();
         _suppressToggleEvents = false;
 
@@ -85,10 +88,15 @@ public sealed partial class MainWindow : Window
         ApplyModeUI();
         ApplyInsightsTabUI();
         RefreshWakeUpUI();
+        RefreshSeamlessUI();
         RefreshCliUI();
 
         _wakeUpTimer.Interval = TimeSpan.FromSeconds(30);
-        _wakeUpTimer.Tick += (_, _) => CheckScheduledWakeUp();
+        _wakeUpTimer.Tick += (_, _) =>
+        {
+            CheckScheduledWakeUp();
+            CheckAutoRelayIfNeeded();
+        };
         _wakeUpTimer.Start();
 
         _ = LoadAccountsAsync(refreshApi: false);
@@ -109,6 +117,7 @@ public sealed partial class MainWindow : Window
     private void OnQuitClicked(object sender, RoutedEventArgs e)
     {
         _wakeUpTimer.Stop();
+        _seamlessEngine.Dispose();
         TrayIcon.Dispose();
         Application.Current.Exit();
     }
@@ -180,6 +189,11 @@ public sealed partial class MainWindow : Window
     {
         if (_usageMode == UsageMode.Desktop)
         {
+            if (_settings.SeamlessModeEnabled)
+            {
+                await ActivateSeamlessChannelAsync();
+                return;
+            }
             if (!CodexService.OpenDesktopApp())
                 ShowBanner("未检测到本地 ChatGPT / Codex 桌面端，请手动打开。");
             return;
@@ -258,11 +272,23 @@ public sealed partial class MainWindow : Window
             else if (target.IsVerifiedActive(accounts))
             {
                 StatusText.Text = $"更新于 {AppFormat.Time(DateTimeOffset.Now)}";
-                ShowBanner(_usageMode == UsageMode.Cli
-                    ? (_cliInfo.HasCodext
+                if (_usageMode == UsageMode.Cli)
+                {
+                    ShowBanner(_cliInfo.HasCodext
                         ? $"已切到 {target.DisplayName}（CLI 已同步，codext 直接生效）"
-                        : $"已切到 {target.DisplayName}（CLI 已同步，新开终端会话生效）")
-                    : $"已切换到 {target.DisplayName}，请重启已打开的 ChatGPT 桌面端生效");
+                        : $"已切到 {target.DisplayName}（CLI 已同步，新开终端会话生效）");
+                }
+                else if (_settings.SeamlessModeEnabled && _seamlessEngine.IsDesktopAttachedToSeamless())
+                {
+                    ShowBanner($"已切到 {target.DisplayName}，正在无感热重载后端（窗口不重启）…");
+                    await Task.Run(() => _seamlessEngine.HotRestartBackend());
+                    RefreshSeamlessUI();
+                    ShowBanner($"⚡ 已无感切到 {target.DisplayName}（桌面窗口未重启，自动重连生效）");
+                }
+                else
+                {
+                    ShowBanner($"已切换到 {target.DisplayName}，请重启已打开的 ChatGPT 桌面端生效");
+                }
             }
             else
             {
@@ -286,6 +312,7 @@ public sealed partial class MainWindow : Window
     {
         _accounts = accounts;
         CheckScheduledWakeUp();
+        CheckAutoRelayIfNeeded();
         _recommendedAccount = CodexService.RecommendSwitchTarget(accounts);
         if (_recommendedAccount is AccountInfo rec)
         {
@@ -1286,6 +1313,123 @@ public sealed partial class MainWindow : Window
         _suppressToggleEvents = true;
         StartupToggle.IsOn = actual;
         _suppressToggleEvents = false;
+    }
+
+    // MARK: - Seamless No-Restart Mode & Safe Auto-Relay (Anti-Ban Guardrails)
+
+    private void RefreshSeamlessUI()
+    {
+        bool enabled = _settings.SeamlessModeEnabled;
+        bool attached = enabled && _seamlessEngine.IsDesktopAttachedToSeamless();
+
+        SeamlessConfigPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        SeamlessSubtitleText.Text = attached
+            ? $"已接入 127.0.0.1:{_seamlessEngine.Port} · 切号不关窗口"
+            : "官方 WebSocket 本地通道 · 切号仅重载后端不关窗口";
+        SeamlessStatusText.Text = attached
+            ? "桌面端已连入无感通道（不改客户端/零注入）"
+            : "点击右侧以无感通道启动桌面端";
+        SeamlessLaunchBtn.Content = attached ? "重新连接" : "立即接入";
+
+        if (_usageMode == UsageMode.Desktop)
+        {
+            PrimaryLaunchButton.Content = enabled ? (attached ? "⚡ 无感运行中" : "⚡ 无感启动桌面") : "打开桌面端";
+        }
+    }
+
+    private async void OnSeamlessToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggleEvents) return;
+        _settings.SeamlessModeEnabled = SeamlessToggle.IsOn;
+        SettingsStore.Save(_settings);
+        if (_settings.SeamlessModeEnabled)
+        {
+            await ActivateSeamlessChannelAsync();
+        }
+        else
+        {
+            _seamlessEngine.StopServer();
+            RefreshSeamlessUI();
+            ShowBanner("已关闭免重启无感切号通道");
+        }
+    }
+
+    private async void OnSeamlessLaunchClicked(object sender, RoutedEventArgs e) =>
+        await ActivateSeamlessChannelAsync();
+
+    private void OnAutoRelayToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggleEvents) return;
+        _settings.AutoRelayEnabled = AutoRelayToggle.IsOn;
+        SettingsStore.Save(_settings);
+        if (_settings.AutoRelayEnabled)
+        {
+            ShowBanner("已开启安全自动接力（剩余 ≤5% 且任务空闲时自动切换，限频防风控）");
+            CheckAutoRelayIfNeeded();
+        }
+        else
+        {
+            AutoRelayStatusText.Visibility = Visibility.Collapsed;
+            ShowBanner("已关闭额度耗尽自动接力");
+        }
+    }
+
+    private async Task ActivateSeamlessChannelAsync()
+    {
+        try
+        {
+            SeamlessLaunchBtn.IsEnabled = false;
+            ShowBanner("正在启动官方本地 WebSocket 通道并连接桌面端…");
+            int port = await Task.Run(() => _seamlessEngine.LaunchDesktopWithSeamlessChannel());
+            RefreshSeamlessUI();
+            ShowBanner($"⚡ 无感通道已就绪（127.0.0.1:{port}），之后切号不再重启桌面端");
+        }
+        catch (Exception ex)
+        {
+            ShowBanner($"启动无感通道失败：{AppFormat.ShortMessage(ex.Message)}");
+        }
+        finally
+        {
+            SeamlessLaunchBtn.IsEnabled = true;
+            RefreshSeamlessUI();
+        }
+    }
+
+    private void CheckAutoRelayIfNeeded()
+    {
+        if (!_settings.AutoRelayEnabled || !_hasLoadedAccountsOnce || !RefreshButton.IsEnabled || _isWakingUp)
+            return;
+        bool canSwitchSafely = _usageMode == UsageMode.Cli || (_settings.SeamlessModeEnabled && _seamlessEngine.IsDesktopAttachedToSeamless());
+        if (!canSwitchSafely) return;
+
+        bool busy = SeamlessSwitchEngine.IsAnySessionBusy();
+        var decision = SeamlessSwitchEngine.EvaluateAutoRelay(
+            enabled: _settings.AutoRelayEnabled,
+            accounts: _accounts,
+            recentRelayTimestamps: _settings.AutoRelayTimestamps,
+            sessionBusy: busy);
+
+        if (decision.Kind == AutoRelayOutcomeKind.NotNeeded)
+        {
+            AutoRelayStatusText.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (decision.Kind == AutoRelayOutcomeKind.Blocked)
+        {
+            AutoRelayStatusText.Text = $"接力状态：{decision.Reason}";
+            AutoRelayStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+        if (decision.Kind == AutoRelayOutcomeKind.ShouldRelay && decision.Target is AccountInfo target)
+        {
+            double nowTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            _settings.AutoRelayTimestamps.Add(nowTs);
+            _settings.AutoRelayTimestamps = _settings.AutoRelayTimestamps.Where(t => nowTs - t < 86400).ToList();
+            SettingsStore.Save(_settings);
+            AutoRelayStatusText.Text = $"接力状态：{AppFormat.Time(DateTimeOffset.Now)} 已自动安全接力 → {target.DisplayName}";
+            AutoRelayStatusText.Visibility = Visibility.Visible;
+            _ = LoadAccountsAsync(refreshApi: true, target: target);
+        }
     }
 
     // MARK: - Daily Scheduled Auto Wake-Up

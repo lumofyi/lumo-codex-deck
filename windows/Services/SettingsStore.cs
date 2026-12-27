@@ -20,6 +20,9 @@ public sealed class UserSettings
     public string DailyWakeUpScope { get; set; } = "active";
     public string? DailyWakeUpLastDayKey { get; set; }
     public string? DailyWakeUpLastStatus { get; set; }
+    public bool SeamlessModeEnabled { get; set; } = false;
+    public bool AutoRelayEnabled { get; set; } = false;
+    public List<double> AutoRelayTimestamps { get; set; } = new();
 }
 
 public static class SettingsStore

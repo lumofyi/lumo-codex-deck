@@ -1242,19 +1242,28 @@ struct PopoverView: View {
             if model.usageMode == .desktop {
                 Button(action: { model.openChatGPT() }) {
                     HStack(spacing: 4.5) {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 10, weight: .medium))
-                        Text("打开桌面端")
+                        Image(systemName: model.isSeamlessHotSwitchActive ? "bolt.horizontal.fill" : "arrow.up.forward.app")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(model.isSeamlessHotSwitchActive ? Color.green : .primary.opacity(0.85))
+                        Text(model.seamlessModeEnabled ? (model.isSeamlessHotSwitchActive ? "无感运行中" : "无感启动桌面") : "打开桌面端")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(.primary.opacity(0.85))
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .background(Capsule().fill(model.isSeamlessHotSwitchActive ? Color.green.opacity(0.11) : Color.primary.opacity(0.06)))
+                    .overlay(Capsule().strokeBorder(model.isSeamlessHotSwitchActive ? Color.green.opacity(0.26) : Color.primary.opacity(0.08), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
-                .instantTooltip("启动或激活 ChatGPT / Codex 桌面端", placement: .topCenter, maxWidth: 195)
+                .instantTooltip(
+                    model.isSeamlessHotSwitchActive
+                        ? "已接入官方本地 WebSocket 通道（127.0.0.1:\(model.seamlessEngine.port)）\n切号仅热重载后端，桌面窗口不重启、不丢界面"
+                        : (model.seamlessModeEnabled
+                           ? "以官方本地 WebSocket 通道启动桌面端，之后切号免重启客户端"
+                           : "启动或激活 ChatGPT / Codex 桌面端"),
+                    placement: .topCenter,
+                    maxWidth: 225
+                )
             } else {
                 Button(action: { model.openCodexCLI() }) {
                     HStack(spacing: 4.5) {
@@ -1416,10 +1425,12 @@ struct PopoverView: View {
             .zIndex(50)
 
             VStack(spacing: 0) {
+                seamlessHotSwitchSection
+                rowDivider
                 nativeSettingRow(
                     icon: "arrow.triangle.2.circlepath",
                     title: "切换后自动重启 ChatGPT",
-                    subtitle: "让桌面端立即加载新凭据",
+                    subtitle: model.seamlessModeEnabled ? "无感通道就绪时自动跳过窗口重启" : "让桌面端立即加载新凭据",
                     isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
                 )
                 rowDivider
@@ -1503,6 +1514,67 @@ struct PopoverView: View {
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
         .background(heightReader)
+    }
+
+    private var seamlessHotSwitchSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            nativeSettingRow(
+                icon: "bolt.horizontal.circle",
+                title: "免重启无感切号通道",
+                subtitle: model.isSeamlessHotSwitchActive
+                    ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 切号不关窗口"
+                    : "用官方 WebSocket 通道启动桌面端，切号仅重载后端",
+                isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) })
+            )
+
+            if model.seamlessModeEnabled {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(model.isSeamlessHotSwitchActive ? Color.green : tiboAmber)
+                            .frame(width: 6, height: 6)
+                        Text(model.isSeamlessHotSwitchActive
+                             ? "桌面端已连入 · 零注入原版链路"
+                             : "点击右侧一键接入无感通道")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button(model.isSeamlessHotSwitchActive ? "重新连接" : "立即接入") {
+                            model.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                    // 安全自动接力（含防封号 5 道护栏）
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("额度耗尽自动安全接力")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("≤5% 且任务空闲时自动切换 · 冷却限频防风控")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Toggle("", isOn: Binding(get: { model.autoRelayEnabled }, set: { model.setAutoRelayEnabled($0) }))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                    }
+
+                    if let relayMsg = model.autoRelayStatusText, !relayMsg.isEmpty {
+                        Text("接力状态：\(relayMsg)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 34)
+                .padding(.bottom, 8)
+            }
+        }
     }
 
     private var dailyWakeUpSection: some View {

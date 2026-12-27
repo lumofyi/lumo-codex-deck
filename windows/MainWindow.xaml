@@ -395,6 +395,51 @@
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="12">
                     <StackPanel Spacing="10">
+                        <!-- 免重启无感切号通道 + 安全自动接力（官方 WebSocket 模式） -->
+                        <StackPanel Spacing="8">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="免重启无感切号通道" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="SeamlessSubtitleText" Text="官方 WebSocket 本地通道 · 切号仅重载后端不关窗口"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="SeamlessToggle" HorizontalAlignment="Right"
+                                              OnContent="" OffContent="" MinWidth="0" Toggled="OnSeamlessToggled" />
+                            </Grid>
+
+                            <StackPanel x:Name="SeamlessConfigPanel" Visibility="Collapsed" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="SeamlessStatusText" Text="点击右侧以无感通道启动桌面端"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <Button x:Name="SeamlessLaunchBtn" Grid.Column="1" Content="立即接入"
+                                            Click="OnSeamlessLaunchClicked" Padding="10,3" FontSize="11" CornerRadius="10" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="额度耗尽自动安全接力" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="≤5% 且任务空闲时自动切换 · 冷却限频防风控"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoRelayToggle" HorizontalAlignment="Right"
+                                                  OnContent="" OffContent="" MinWidth="0" Toggled="OnAutoRelayToggled" />
+                                </Grid>
+
+                                <TextBlock x:Name="AutoRelayStatusText" Visibility="Collapsed" FontSize="10.5"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
                         <!-- 开机自启 -->
                         <Grid>
                             <StackPanel VerticalAlignment="Center">

@@ -287,4 +287,71 @@ let batchManual = WakeUpService.runWakeUpBatch(
 precondition(batchManual.succeededCount == 2 && batchManual.skippedCount == 0)
 precondition(pingedTokens == ["tok-fresh", "tok-busy"])
 
+// 免重启无感切号引擎 & 防封号自动接力护栏校验
+let relayNow = Date()
+let relayNowTs = relayNow.timeIntervalSince1970
+let exhaustedAcc = AccountInfo(number: 1, accountKey: "u1", alias: "主力号", email: "a@x.invalid", plan: "plus", active: true,
+                               primaryUsedPercent: 97, primaryResetsAt: nil, secondaryUsedPercent: 30, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+let healthyBackup = AccountInfo(number: 2, accountKey: "u2", alias: "备用号", email: "b@x.invalid", plan: "plus", active: false,
+                                primaryUsedPercent: 10, primaryResetsAt: nil, secondaryUsedPercent: 15, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+
+// 1) 未开启时不触发
+precondition(SeamlessSwitchEngine.evaluateAutoRelay(enabled: false, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: false, now: relayNow) == .notNeeded)
+// 2) 会话忙碌时必须阻断（不拦腰打断运行中的 Agent 任务）
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: true, now: relayNow) {
+    precondition(msg.contains("空闲"))
+} else {
+    preconditionFailure("Expected blocked when session is busy")
+}
+// 3) 15 分钟冷却期内必须阻断
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [relayNowTs - 300], sessionBusy: false, now: relayNow) {
+    precondition(msg.contains("冷却"))
+} else {
+    preconditionFailure("Expected blocked during 15m cooldown")
+}
+// 4) 1 小时已达 2 次上限必须阻断（防高频乒乓切号风控）
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [relayNowTs - 3200, relayNowTs - 1200], sessionBusy: false, now: relayNow) {
+    precondition(msg.contains("上限"))
+} else {
+    preconditionFailure("Expected blocked at hourly cap")
+}
+// 5) 满足所有护栏（触底 + 空闲 + 无冷却 + 有健康备用号）时允许安全接力
+if case .shouldRelay(let tgt, _) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: false, now: relayNow) {
+    precondition(tgt.accountKey == "u2")
+} else {
+    preconditionFailure("Expected shouldRelay when all guardrails pass")
+}
+
+// 6) 无感通道激活时切号必须只调用 hotRestartBackend，绝不重启桌面端窗口
+let seamlessModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+seamlessModel.setUsageMode(.desktop)
+seamlessModel.chatGPTRunning = { true }
+seamlessModel.restartChatGPT = { _ in fatalError("Seamless mode must NOT restart desktop ChatGPT window!") }
+var hotRestartCalls = 0
+seamlessModel.isDesktopAttachedToSeamless = { true }
+seamlessModel.hotRestartBackend = { hotRestartCalls += 1 }
+seamlessModel.performSwitch = { _, _ in "" }
+seamlessModel.fetchAccounts = { _, _ in
+    [
+        AccountInfo(number: 1, accountKey: "u1", alias: "主力号", email: "a@x.invalid", plan: "plus", active: false,
+                    primaryUsedPercent: 97, primaryResetsAt: nil, secondaryUsedPercent: 30, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs),
+        AccountInfo(number: 2, accountKey: "u2", alias: "备用号", email: "b@x.invalid", plan: "plus", active: true,
+                    primaryUsedPercent: 10, primaryResetsAt: nil, secondaryUsedPercent: 15, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+    ]
+}
+// 直接开启开关不触发 launch（通过内部标记模拟已接入状态）
+UserDefaults.standard.set(true, forKey: "seamlessModeEnabled")
+let seamlessModel2 = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+seamlessModel2.setUsageMode(.desktop)
+seamlessModel2.chatGPTRunning = { true }
+seamlessModel2.restartChatGPT = { _ in fatalError("Seamless mode must NOT restart desktop ChatGPT window!") }
+seamlessModel2.isDesktopAttachedToSeamless = { true }
+seamlessModel2.hotRestartBackend = { hotRestartCalls += 1 }
+seamlessModel2.performSwitch = { _, _ in "" }
+seamlessModel2.fetchAccounts = seamlessModel.fetchAccounts
+seamlessModel2.switchAccount(healthyBackup)
+waitUntil { !seamlessModel2.isSwitching && !seamlessModel2.isRefreshing }
+precondition(hotRestartCalls == 1, "Expected exactly 1 backend hot-restart, got \(hotRestartCalls)")
+UserDefaults.standard.removeObject(forKey: "seamlessModeEnabled")
+
 print("Account regression tests passed")
