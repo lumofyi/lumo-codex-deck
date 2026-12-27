@@ -73,6 +73,7 @@ struct PopoverView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
     @Namespace private var modeSwitchNamespace
     @Namespace private var insightsTabNamespace
     @AppStorage("CodexSwitch.InsightsTab") private var insightsTabRaw: String = InsightsTab.usage.rawValue
@@ -107,7 +108,14 @@ struct PopoverView: View {
             if let kind = model.loginKind {
                 LoginFlowView(model: model, kind: kind)
             } else if model.showingSettings {
-                settingsPage
+                if model.rawMeasuredPanelHeight > 680 {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        settingsPage
+                    }
+                    .frame(maxHeight: 680)
+                } else {
+                    settingsPage
+                }
             } else if !model.needsVerticalScroll {
                 mainContent
                     .background(heightReader)
@@ -216,6 +224,27 @@ struct PopoverView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        model.showingSettings = true
+                    }
+                }) {
+                    Image(systemName: model.dailyWakeUpEnabled ? "alarm.fill" : "alarm")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(model.dailyWakeUpEnabled ? tiboAmber : .primary.opacity(0.75))
+                        .frame(width: 26, height: 26)
+                        .appleGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .instantTooltip(
+                    model.dailyWakeUpEnabled
+                        ? "每日自动唤醒已开启（\(model.dailyWakeUpTimeFormatted) · 下次 \(model.nextWakeUpLabel)）\n点击前往设置修改或立即唤醒"
+                        : "每日自动唤醒（未开启）\n设定时间自动轻触额度，提前启动刷新倒计时",
+                    placement: .bottomTrailing,
+                    maxWidth: 230
+                )
+                .accessibilityLabel("每日自动唤醒")
+
                 Button(action: { model.beginAddAccount() }) {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
@@ -1403,6 +1432,8 @@ struct PopoverView: View {
                     isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) })
                 )
                 rowDivider
+                dailyWakeUpSection
+                rowDivider
                 nativeSettingRow(
                     icon: "bell.badge",
                     title: "Tibo 全员重置提醒",
@@ -1472,6 +1503,155 @@ struct PopoverView: View {
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
         .background(heightReader)
+    }
+
+    private var dailyWakeUpSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            nativeSettingRow(
+                icon: "alarm",
+                title: "每日定时自动唤醒",
+                subtitle: model.dailyWakeUpEnabled
+                    ? "每天 \(model.dailyWakeUpTimeFormatted) · 下次 \(model.nextWakeUpLabel)"
+                    : "定时提前启动 5h 刷新倒计时并通知提醒",
+                isOn: Binding(get: { model.dailyWakeUpEnabled }, set: { model.setDailyWakeUpEnabled($0) })
+            )
+
+            if model.dailyWakeUpEnabled {
+                VStack(alignment: .leading, spacing: 7) {
+                    // 快捷时间预设 + 自定义时间选择菜单（单行严格不换行）
+                    HStack(spacing: 4) {
+                        Text("唤醒时间")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        let presets: [(id: String, h: Int, m: Int)] = [
+                            ("07:00", 7, 0), ("08:00", 8, 0), ("09:00", 9, 0)
+                        ]
+                        ForEach(presets, id: \.id) { preset in
+                            let isSelected = model.dailyWakeUpHour == preset.h && model.dailyWakeUpMinute == preset.m
+                            Button(action: { model.setDailyWakeUpTime(hour: preset.h, minute: preset.m) }) {
+                                Text(preset.id)
+                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .regular, design: .rounded))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.8))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(isSelected ? tiboAmber : Color.primary.opacity(0.06)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        // 自定义时间微调菜单（覆盖 00:00 - 23:30 每 30 分钟；截图模式下使用普通文本胶囊）
+                        if snapshotMode {
+                            HStack(spacing: 2.5) {
+                                Text(model.dailyWakeUpTimeFormatted)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 7.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                            .fixedSize()
+                        } else {
+                            Menu {
+                                ForEach(0..<24, id: \.self) { hour in
+                                    ForEach([0, 30], id: \.self) { minute in
+                                        let tLabel = String(format: "%02d:%02d", hour, minute)
+                                        Button(action: { model.setDailyWakeUpTime(hour: hour, minute: minute) }) {
+                                            if model.dailyWakeUpHour == hour && model.dailyWakeUpMinute == minute {
+                                                Text("✓ \(tLabel)")
+                                            } else {
+                                                Text(tLabel)
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 2.5) {
+                                    Text(model.dailyWakeUpTimeFormatted)
+                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 7.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.primary.opacity(0.85))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                            }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                        }
+                    }
+
+                    // 目标范围 + 立即测试唤醒按钮
+                    HStack(spacing: 6) {
+                        HStack(spacing: 2) {
+                            ForEach(WakeUpTargetScope.allCases, id: \.self) { scope in
+                                let selected = model.dailyWakeUpScope == scope
+                                Button(action: { model.setDailyWakeUpScope(scope) }) {
+                                    Text(scope.shortLabel)
+                                        .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? .primary : .secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2.5)
+                                        .background(
+                                            Capsule().fill(selected
+                                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                                : Color.clear)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(2)
+                        .background(Capsule().fill(Color.primary.opacity(0.055)))
+
+                        Spacer(minLength: 4)
+
+                        Button(action: { model.triggerWakeUpNow() }) {
+                            HStack(spacing: 3.5) {
+                                if model.isWakingUp {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .scaleEffect(0.6)
+                                        .frame(width: 9, height: 9)
+                                } else {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                }
+                                Text(model.isWakingUp ? "唤醒中…" : "立即唤醒")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(tiboAmber)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(tiboAmber.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.isWakingUp || model.accounts.isEmpty)
+                    }
+
+                    if let status = model.dailyWakeUpLastStatus, !status.isEmpty {
+                        Text("最近记录：\(status)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 34)
+                .padding(.bottom, 8)
+            }
+        }
     }
 
     private var cliStatusRow: some View {

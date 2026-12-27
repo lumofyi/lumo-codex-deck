@@ -14,6 +14,12 @@ public sealed class UserSettings
     public string UsageMode { get; set; } = "desktop";
     public bool AutoCheckUpdates { get; set; } = true;
     public string InsightsTab { get; set; } = "usage";
+    public bool DailyWakeUpEnabled { get; set; } = false;
+    public int DailyWakeUpHour { get; set; } = 8;
+    public int DailyWakeUpMinute { get; set; } = 0;
+    public string DailyWakeUpScope { get; set; } = "active";
+    public string? DailyWakeUpLastDayKey { get; set; }
+    public string? DailyWakeUpLastStatus { get; set; }
 }
 
 public static class SettingsStore

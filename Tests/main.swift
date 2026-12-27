@@ -222,4 +222,69 @@ QuotaHistoryService.recordAppSnapshot(accounts: [lowActive], now: qNow, historyU
 let qMerged = QuotaHistoryService.loadMergedSamples(now: qNow, historyURL: qHistFile, sessionRoots: [], sessionCacheURL: tokenDir.appendingPathComponent("qcache.json"))
 precondition(qMerged.count == 1 && qMerged[0].fiveHourRemaining == 5 && qMerged[0].weeklyRemaining == 80)
 
+// 每日定时自动唤醒（WakeUpService）全链路校验
+let sampleKey = "user-VTmlKEG3aJSSzKSyxq4Is18j::ac8ea461-bf8a-4856-ab9a-984bf065e75c"
+precondition(WakeUpService.authFileName(for: sampleKey) == "dXNlci1WVG1sS0VHM2FKU1N6S1N5eHE0SXMxOGo6OmFjOGVhNDYxLWJmOGEtNDg1Ni1hYjlhLTk4NGJmMDY1ZTc1Yw.auth.json")
+
+let cal = Calendar.current
+func makeLocalDate(hour: Int, minute: Int) -> Date {
+    var comps = cal.dateComponents([.year, .month, .day], from: Date())
+    comps.hour = hour; comps.minute = minute; comps.second = 0
+    return cal.date(from: comps)!
+}
+let t0755 = makeLocalDate(hour: 7, minute: 55)
+let t0805 = makeLocalDate(hour: 8, minute: 5)
+let t1300 = makeLocalDate(hour: 13, minute: 0)
+let todayDayKey = TokenStatsService.dayKey(for: t0805)
+precondition(!WakeUpService.shouldTriggerScheduledWakeUp(enabled: true, hour: 8, minute: 0, lastRunDayKey: nil, now: t0755))
+precondition(WakeUpService.shouldTriggerScheduledWakeUp(enabled: true, hour: 8, minute: 0, lastRunDayKey: nil, now: t0805))
+precondition(!WakeUpService.shouldTriggerScheduledWakeUp(enabled: true, hour: 8, minute: 0, lastRunDayKey: todayDayKey, now: t0805))
+precondition(!WakeUpService.shouldTriggerScheduledWakeUp(enabled: true, hour: 8, minute: 0, lastRunDayKey: nil, now: t1300))
+precondition(!WakeUpService.shouldTriggerScheduledWakeUp(enabled: false, hour: 8, minute: 0, lastRunDayKey: nil, now: t0805))
+
+// 独立 OAuth 凭据读取 + 智能跳过已激活 5h 窗口 + 全部账号唤醒不切换 auth.json
+let fakeCodexHome = tokenDir.appendingPathComponent("fake-codex-home", isDirectory: true)
+let fakeAccountsDir = fakeCodexHome.appendingPathComponent("accounts", isDirectory: true)
+try FileManager.default.createDirectory(at: fakeAccountsDir, withIntermediateDirectories: true)
+let freshAccKey = "user-fresh::acct-fresh"
+let activeAccKey = "user-busy::acct-busy"
+for (k, tok) in [(freshAccKey, "tok-fresh"), (activeAccKey, "tok-busy")] {
+    let authObj: [String: Any] = ["tokens": ["access_token": tok, "account_id": k.components(separatedBy: "::").last!]]
+    let data = try JSONSerialization.data(withJSONObject: authObj)
+    try data.write(to: fakeAccountsDir.appendingPathComponent(WakeUpService.authFileName(for: k)))
+}
+let freshAcc = AccountInfo(number: 1, accountKey: freshAccKey, alias: "主力号", email: "a@x.invalid", plan: "plus", active: true,
+                           primaryUsedPercent: 0, primaryResetsAt: nil, secondaryUsedPercent: 10, secondaryResetsAt: nil, usageUpdatedAt: nil)
+let busyAcc = AccountInfo(number: 2, accountKey: activeAccKey, alias: "备用号", email: "b@x.invalid", plan: "plus", active: false,
+                          primaryUsedPercent: 15, primaryResetsAt: nil, secondaryUsedPercent: 20, secondaryResetsAt: nil, usageUpdatedAt: nil)
+
+var pingedTokens: [String] = []
+let batchScheduled = WakeUpService.runWakeUpBatch(
+    accounts: [freshAcc, busyAcc],
+    scope: .allAccounts,
+    skipIfAlreadyActive: true,
+    codexHome: fakeCodexHome,
+    pinger: { creds in
+        pingedTokens.append(creds.accessToken)
+        return "gpt-6.3-astra"
+    }
+)
+precondition(batchScheduled.succeededCount == 1 && batchScheduled.skippedCount == 1 && batchScheduled.failedCount == 0)
+precondition(pingedTokens == ["tok-fresh"])
+
+// 手动立即唤醒不跳过已激活账号，全部触发
+pingedTokens.removeAll()
+let batchManual = WakeUpService.runWakeUpBatch(
+    accounts: [freshAcc, busyAcc],
+    scope: .allAccounts,
+    skipIfAlreadyActive: false,
+    codexHome: fakeCodexHome,
+    pinger: { creds in
+        pingedTokens.append(creds.accessToken)
+        return "gpt-6.3-astra"
+    }
+)
+precondition(batchManual.succeededCount == 2 && batchManual.skippedCount == 0)
+precondition(pingedTokens == ["tok-fresh", "tok-busy"])
+
 print("Account regression tests passed")

@@ -44,6 +44,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <FontIcon Glyph="&#xE77B;" FontSize="22" VerticalAlignment="Center"
@@ -56,11 +57,15 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <Button Grid.Column="2" Click="OnAddAccountClicked" Padding="7" CornerRadius="14"
+                <Button x:Name="HeaderWakeUpBtn" Grid.Column="2" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                        ToolTipService.ToolTip="每日自动唤醒设置">
+                    <FontIcon x:Name="HeaderWakeUpIcon" Glyph="&#xE823;" FontSize="12" />
+                </Button>
+                <Button Grid.Column="3" Click="OnAddAccountClicked" Padding="7" CornerRadius="14"
                         ToolTipService.ToolTip="绑定新账号（官方设备码登录）">
                     <FontIcon Glyph="&#xE710;" FontSize="12" />
                 </Button>
-                <Button Grid.Column="3" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                <Button Grid.Column="4" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
                         ToolTipService.ToolTip="设置与自动更新">
                     <FontIcon Glyph="&#xE713;" FontSize="12" />
                 </Button>
@@ -400,6 +405,55 @@
                             <ToggleSwitch x:Name="StartupToggle" HorizontalAlignment="Right"
                                           OnContent="" OffContent="" MinWidth="0" Toggled="OnStartupToggled" />
                         </Grid>
+
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <!-- 每日定时自动唤醒（提前启动 5h 刷新倒计时并提醒用掉额度） -->
+                        <StackPanel Spacing="8">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="每日定时自动唤醒" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="WakeUpSubtitleText" Text="定时轻触额度，提前启动 5h 刷新倒计时"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="WakeUpToggle" HorizontalAlignment="Right"
+                                              OnContent="" OffContent="" MinWidth="0" Toggled="OnWakeUpToggled" />
+                            </Grid>
+
+                            <StackPanel x:Name="WakeUpConfigPanel" Visibility="Collapsed" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="唤醒时间" Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <ComboBox x:Name="WakeUpTimeCombo" Grid.Column="1" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnWakeUpTimeChanged" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
+                                        <Button x:Name="WakeUpScopeActiveBtn" Content="当前账号" Click="OnWakeUpScopeActiveClicked"
+                                                Padding="8,3" FontSize="11" CornerRadius="10" />
+                                        <Button x:Name="WakeUpScopeAllBtn" Content="全部账号" Click="OnWakeUpScopeAllClicked"
+                                                Padding="8,3" FontSize="11" CornerRadius="10" />
+                                    </StackPanel>
+                                    <Button x:Name="WakeUpNowBtn" Grid.Column="2" Content="⚡ 立即唤醒"
+                                            Click="OnWakeUpNowClicked" Padding="10,3" FontSize="11" CornerRadius="10" />
+                                </Grid>
+
+                                <TextBlock x:Name="WakeUpLastStatusText" Visibility="Collapsed" FontSize="10.5"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
 
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 

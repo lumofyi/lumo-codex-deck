@@ -222,6 +222,55 @@ try
     QuotaHistoryService.RecordAppSnapshot(new List<AccountInfo> { lowActive }, qNow, qHistPath);
     var qLoaded = QuotaHistoryService.LoadMergedSamples(qNow, qHistPath, Array.Empty<string>(), Path.Combine(tmpDir, "qcache.json"));
     Assert("QuotaHistory persists app snapshot", qLoaded.Count == 1 && qLoaded[0].FiveHourRemaining == 5 && qLoaded[0].WeeklyRemaining == 80);
+
+    // 7. WakeUpService: filename mapping, schedule window, dedup, skip-active, and multi-account non-intrusive ping
+    var sampleKey = "user-VTmlKEG3aJSSzKSyxq4Is18j::ac8ea461-bf8a-4856-ab9a-984bf065e75c";
+    Assert("WakeUpService maps URL-safe base64 auth file",
+        WakeUpService.AuthFileName(sampleKey) == "dXNlci1WVG1sS0VHM2FKU1N6S1N5eHE0SXMxOGo6OmFjOGVhNDYxLWJmOGEtNDg1Ni1hYjlhLTk4NGJmMDY1ZTc1Yw.auth.json");
+
+    var localNow = DateTimeOffset.Now;
+    var t0755 = new DateTimeOffset(localNow.Year, localNow.Month, localNow.Day, 7, 55, 0, localNow.Offset);
+    var t0805 = new DateTimeOffset(localNow.Year, localNow.Month, localNow.Day, 8, 5, 0, localNow.Offset);
+    var t1300 = new DateTimeOffset(localNow.Year, localNow.Month, localNow.Day, 13, 0, 0, localNow.Offset);
+    var todayStr = TokenStatsService.DayKey(t0805);
+    Assert("WakeUpService does not fire before scheduled time", !WakeUpService.ShouldTriggerScheduledWakeUp(true, 8, 0, null, t0755));
+    Assert("WakeUpService fires inside scheduled window", WakeUpService.ShouldTriggerScheduledWakeUp(true, 8, 0, null, t0805));
+    Assert("WakeUpService deduplicates same day", !WakeUpService.ShouldTriggerScheduledWakeUp(true, 8, 0, todayStr, t0805));
+    Assert("WakeUpService does not fire after 4h grace window", !WakeUpService.ShouldTriggerScheduledWakeUp(true, 8, 0, null, t1300));
+    Assert("WakeUpService respects disabled toggle", !WakeUpService.ShouldTriggerScheduledWakeUp(false, 8, 0, null, t0805));
+
+    var fakeHome = Path.Combine(tmpDir, "fake-codex-home");
+    var fakeAccts = Path.Combine(fakeHome, "accounts");
+    Directory.CreateDirectory(fakeAccts);
+    foreach (var (k, tok) in new[] { ("user-fresh::acct-fresh", "tok-fresh"), ("user-busy::acct-busy", "tok-busy") })
+    {
+        var json = JsonSerializer.Serialize(new { tokens = new { access_token = tok, account_id = k.Split("::")[1] } });
+        File.WriteAllText(Path.Combine(fakeAccts, WakeUpService.AuthFileName(k)), json);
+    }
+    var freshAcc = new AccountInfo { Number = 1, AccountKey = "user-fresh::acct-fresh", Alias = "主力号", Plan = "plus", Active = true, PrimaryUsedPercent = 0, SecondaryUsedPercent = 10 };
+    var busyAcc = new AccountInfo { Number = 2, AccountKey = "user-busy::acct-busy", Alias = "备用号", Plan = "plus", Active = false, PrimaryUsedPercent = 15, SecondaryUsedPercent = 20 };
+
+    var pinged = new List<string>();
+    var schedBatch = await WakeUpService.RunWakeUpBatchAsync(
+        new List<AccountInfo> { freshAcc, busyAcc },
+        WakeUpTargetScope.AllAccounts,
+        skipIfAlreadyActive: true,
+        codexHome: fakeHome,
+        pinger: creds => { pinged.Add(creds.AccessToken); return Task.FromResult("gpt-6.3-astra"); }
+    );
+    Assert("WakeUpService scheduled batch pings fresh and skips active 5h",
+        schedBatch.SucceededCount == 1 && schedBatch.SkippedCount == 1 && schedBatch.FailedCount == 0 && pinged.Count == 1 && pinged[0] == "tok-fresh");
+
+    pinged.Clear();
+    var manualBatch = await WakeUpService.RunWakeUpBatchAsync(
+        new List<AccountInfo> { freshAcc, busyAcc },
+        WakeUpTargetScope.AllAccounts,
+        skipIfAlreadyActive: false,
+        codexHome: fakeHome,
+        pinger: creds => { pinged.Add(creds.AccessToken); return Task.FromResult("gpt-6.3-astra"); }
+    );
+    Assert("WakeUpService manual batch pings all accounts",
+        manualBatch.SucceededCount == 2 && manualBatch.SkippedCount == 0 && pinged.Count == 2);
 }
 finally
 {

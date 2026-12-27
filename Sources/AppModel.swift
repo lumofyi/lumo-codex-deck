@@ -182,6 +182,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var lowQuotaAlertsEnabled: Bool
     @Published private(set) var globalHotkeyEnabled: Bool
     @Published private(set) var autoCheckUpdates: Bool
+    @Published private(set) var dailyWakeUpEnabled: Bool
+    @Published private(set) var dailyWakeUpHour: Int
+    @Published private(set) var dailyWakeUpMinute: Int
+    @Published private(set) var dailyWakeUpScope: WakeUpTargetScope
+    @Published private(set) var dailyWakeUpLastDayKey: String?
+    @Published private(set) var dailyWakeUpLastStatus: String?
+    @Published private(set) var isWakingUp = false
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
     @Published private(set) var isCheckingUpdate = false
     @Published private(set) var isDownloadingUpdate = false
@@ -225,6 +232,12 @@ final class AppModel: ObservableObject {
     private let tiboRemindersKey = "tiboRemindersEnabled"
     private let lowQuotaAlertsKey = "lowQuotaAlertsEnabled"
     private let globalHotkeyKey = "globalHotkeyEnabled"
+    private let dailyWakeUpEnabledKey = "dailyWakeUpEnabled"
+    private let dailyWakeUpHourKey = "dailyWakeUpHour"
+    private let dailyWakeUpMinuteKey = "dailyWakeUpMinute"
+    private let dailyWakeUpScopeKey = "dailyWakeUpScope"
+    private let dailyWakeUpLastDayDefaultsKey = "dailyWakeUpLastDay"
+    private let dailyWakeUpLastStatusKey = "dailyWakeUpLastStatus"
     private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
     private let notifiedTiboKeysKey = "tiboNotifiedKeys"
@@ -252,6 +265,9 @@ final class AppModel: ObservableObject {
     var performSwitch = CodexService.switchAccount
     var restartChatGPT = CodexService.restartChatGPTIfRunning
     var chatGPTRunning = { !CodexService.runningChatGPTApps().isEmpty }
+    var wakeUpRunner: ([AccountInfo], WakeUpTargetScope, Bool) -> WakeUpBatchResult = { accounts, scope, skip in
+        WakeUpService.runWakeUpBatch(accounts: accounts, scope: scope, skipIfAlreadyActive: skip)
+    }
     private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
@@ -308,7 +324,11 @@ final class AppModel: ObservableObject {
             tiboRemindersKey: true,
             lowQuotaAlertsKey: true,
             globalHotkeyKey: true,
-            autoCheckUpdatesKey: true
+            autoCheckUpdatesKey: true,
+            dailyWakeUpEnabledKey: false,
+            dailyWakeUpHourKey: 8,
+            dailyWakeUpMinuteKey: 0,
+            dailyWakeUpScopeKey: WakeUpTargetScope.activeOnly.rawValue
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
@@ -316,6 +336,12 @@ final class AppModel: ObservableObject {
         lowQuotaAlertsEnabled = defaults.bool(forKey: lowQuotaAlertsKey)
         globalHotkeyEnabled = defaults.bool(forKey: globalHotkeyKey)
         autoCheckUpdates = defaults.bool(forKey: autoCheckUpdatesKey)
+        dailyWakeUpEnabled = defaults.bool(forKey: dailyWakeUpEnabledKey)
+        dailyWakeUpHour = max(0, min(23, defaults.integer(forKey: dailyWakeUpHourKey)))
+        dailyWakeUpMinute = max(0, min(59, defaults.integer(forKey: dailyWakeUpMinuteKey)))
+        dailyWakeUpScope = WakeUpTargetScope(rawValue: defaults.string(forKey: dailyWakeUpScopeKey) ?? "") ?? .activeOnly
+        dailyWakeUpLastDayKey = defaults.string(forKey: dailyWakeUpLastDayDefaultsKey)
+        dailyWakeUpLastStatus = defaults.string(forKey: dailyWakeUpLastStatusKey)
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
         loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
@@ -370,6 +396,7 @@ final class AppModel: ObservableObject {
         if autoCheckUpdates, Date().timeIntervalSince(lastUpdateCheck ?? .distantPast) > 6 * 3600 {
             checkForUpdates(userInitiated: false)
         }
+        checkScheduledWakeUp(now: now)
     }
 
     private func refreshRuntimeState() {
@@ -443,6 +470,7 @@ final class AppModel: ObservableObject {
                 self?.refreshQuotaHistory(force: false)
             }
         }
+        checkScheduledWakeUp(now: Date())
     }
 
     func popoverWillShow() {
@@ -558,7 +586,8 @@ final class AppModel: ObservableObject {
     }
 
     private func prepareNotifications() {
-        guard tiboRemindersEnabled || lowQuotaAlertsEnabled else { return }
+        guard tiboRemindersEnabled || lowQuotaAlertsEnabled || dailyWakeUpEnabled else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] settings in
             guard let self else { return }
@@ -1193,6 +1222,144 @@ final class AppModel: ObservableObject {
         defaults.set(enabled, forKey: autoCheckUpdatesKey)
         if enabled {
             checkForUpdates(userInitiated: false)
+        }
+    }
+
+    // MARK: - Daily Scheduled Auto Wake-Up
+
+    var dailyWakeUpTimeFormatted: String {
+        String(format: "%02d:%02d", dailyWakeUpHour, dailyWakeUpMinute)
+    }
+
+    var nextWakeUpLabel: String {
+        WakeUpService.nextScheduleLabel(
+            hour: dailyWakeUpHour,
+            minute: dailyWakeUpMinute,
+            lastRunDayKey: dailyWakeUpLastDayKey,
+            now: now
+        )
+    }
+
+    func setDailyWakeUpEnabled(_ enabled: Bool) {
+        dailyWakeUpEnabled = enabled
+        defaults.set(enabled, forKey: dailyWakeUpEnabledKey)
+        if enabled {
+            prepareNotifications()
+            lastMessage = "已开启每日 \(dailyWakeUpTimeFormatted) 自动唤醒（\(dailyWakeUpScope.shortLabel)）"
+            lastMessageIsError = false
+            checkScheduledWakeUp(now: Date())
+        } else {
+            lastMessage = "已关闭每日自动唤醒"
+            lastMessageIsError = false
+        }
+    }
+
+    func setDailyWakeUpTime(hour: Int, minute: Int) {
+        let clampedH = max(0, min(23, hour))
+        let clampedM = max(0, min(59, minute))
+        dailyWakeUpHour = clampedH
+        dailyWakeUpMinute = clampedM
+        defaults.set(clampedH, forKey: dailyWakeUpHourKey)
+        defaults.set(clampedM, forKey: dailyWakeUpMinuteKey)
+        // 若用户把今天的时间改到未来时刻，清除今日已运行标记，使新时间今天仍能生效
+        let currentNow = Date()
+        var comps = Calendar.current.dateComponents([.year, .month, .day], from: currentNow)
+        comps.hour = clampedH
+        comps.minute = clampedM
+        comps.second = 0
+        if let scheduled = Calendar.current.date(from: comps), scheduled > currentNow,
+           dailyWakeUpLastDayKey == TokenStatsService.dayKey(for: currentNow) {
+            dailyWakeUpLastDayKey = nil
+            defaults.removeObject(forKey: dailyWakeUpLastDayDefaultsKey)
+        }
+    }
+
+    func setDailyWakeUpScope(_ scope: WakeUpTargetScope) {
+        dailyWakeUpScope = scope
+        defaults.set(scope.rawValue, forKey: dailyWakeUpScopeKey)
+    }
+
+    func checkScheduledWakeUp(now: Date = Date()) {
+        guard hasLoadedAccountsOnce, !accounts.isEmpty, !isWakingUp, !isSwitching, loginKind == nil else { return }
+        guard WakeUpService.shouldTriggerScheduledWakeUp(
+            enabled: dailyWakeUpEnabled,
+            hour: dailyWakeUpHour,
+            minute: dailyWakeUpMinute,
+            lastRunDayKey: dailyWakeUpLastDayKey,
+            now: now
+        ) else { return }
+        triggerWakeUp(userInitiated: false, now: now)
+    }
+
+    func triggerWakeUpNow() {
+        triggerWakeUp(userInitiated: true, now: Date())
+    }
+
+    func triggerWakeUp(userInitiated: Bool, now: Date = Date()) {
+        guard !isWakingUp else { return }
+        guard !accounts.isEmpty else {
+            if userInitiated {
+                lastMessage = "尚未绑定账号，无法执行唤醒"
+                lastMessageIsError = true
+            }
+            return
+        }
+        isWakingUp = true
+        let todayKey = TokenStatsService.dayKey(for: now)
+        if !userInitiated {
+            // 立即写入今日标记，防止 20 秒 tick 重入重复触发
+            dailyWakeUpLastDayKey = todayKey
+            defaults.set(todayKey, forKey: dailyWakeUpLastDayDefaultsKey)
+        }
+        let targetAccounts = accounts
+        let scope = dailyWakeUpScope
+        let skipActive = !userInitiated
+        let runner = wakeUpRunner
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = runner(targetAccounts, scope, skipActive)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isWakingUp = false
+                let timeStr = AppFormat.time(result.triggeredAt)
+                let summary = "\(timeStr) \(result.shortSummary)"
+                self.dailyWakeUpLastStatus = summary
+                self.defaults.set(summary, forKey: self.dailyWakeUpLastStatusKey)
+
+                if result.failedCount > 0 && result.succeededCount == 0 && result.skippedCount == 0 {
+                    let firstErr = result.outcomes.first(where: { $0.errorMessage != nil })?.errorMessage ?? "唤醒失败"
+                    self.lastMessage = "自动唤醒失败：\(firstErr)"
+                    self.lastMessageIsError = true
+                } else {
+                    let prefix = userInitiated ? "已手动唤醒" : "今日自动唤醒完成"
+                    self.lastMessage = "\(prefix)：\(result.shortSummary)"
+                    self.lastMessageIsError = false
+                    self.showTransientTitle("⚡ 额度已唤醒", seconds: 2.6)
+                }
+
+                // 定时唤醒完成后推送系统通知提醒今天额度已激活、可放心用掉
+                if !userInitiated && self.notificationAuthorized {
+                    let content = UNMutableNotificationContent()
+                    content.title = "Codex 额度已自动唤醒"
+                    if result.succeededCount > 0 {
+                        let names = result.outcomes.filter { $0.succeeded && !$0.wasSkipped }.map(\.accountName).joined(separator: "、")
+                        content.body = "已启动 \(names) 的 5 小时刷新倒计时，记得优先把本轮额度用掉"
+                    } else if result.skippedCount > 0 {
+                        content.body = "今日窗口已在倒计时中（\(result.shortSummary)），额度可随时使用"
+                    } else {
+                        content.body = "自动唤醒未成功（\(result.shortSummary)），可打开面板检查账号状态"
+                    }
+                    content.sound = .default
+                    self.addTiboNotification(id: "wakeup|\(todayKey)", content: content)
+                }
+
+                // 唤醒成功后刷新一次真实 API 额度，让面板立即展示最新 5 小时倒计时
+                if result.succeededCount > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                        self?.refreshFromAPI(userInitiated: false)
+                    }
+                }
+            }
         }
     }
 

@@ -38,6 +38,9 @@ public sealed partial class MainWindow : Window
     private string _tokenRange = "today"; // today | week | month
     private string _insightsTab = "usage"; // usage | quota
     private AccountInfo? _recommendedAccount;
+    private List<AccountInfo> _accounts = new();
+    private bool _isWakingUp;
+    private readonly DispatcherTimer _wakeUpTimer = new();
 
     private List<QuotaSamplePoint> _quotaSamples = new();
     private QuotaTrendRange _quotaRange = QuotaTrendRange.Hours24;
@@ -74,13 +77,19 @@ public sealed partial class MainWindow : Window
         _suppressToggleEvents = true;
         StartupToggle.IsOn = SettingsStore.IsLaunchAtStartupEnabled();
         AutoUpdateToggle.IsOn = _settings.AutoCheckUpdates;
+        InitWakeUpControls();
         _suppressToggleEvents = false;
 
         TrayIcon.LeftClickCommand = new SimpleCommand(ToggleWindowVisibility);
 
         ApplyModeUI();
         ApplyInsightsTabUI();
+        RefreshWakeUpUI();
         RefreshCliUI();
+
+        _wakeUpTimer.Interval = TimeSpan.FromSeconds(30);
+        _wakeUpTimer.Tick += (_, _) => CheckScheduledWakeUp();
+        _wakeUpTimer.Start();
 
         _ = LoadAccountsAsync(refreshApi: false);
         _ = LoadTokenStatsAsync();
@@ -99,6 +108,7 @@ public sealed partial class MainWindow : Window
 
     private void OnQuitClicked(object sender, RoutedEventArgs e)
     {
+        _wakeUpTimer.Stop();
         TrayIcon.Dispose();
         Application.Current.Exit();
     }
@@ -274,6 +284,8 @@ public sealed partial class MainWindow : Window
 
     private void RenderAccounts(List<AccountInfo> accounts)
     {
+        _accounts = accounts;
+        CheckScheduledWakeUp();
         _recommendedAccount = CodexService.RecommendSwitchTarget(accounts);
         if (_recommendedAccount is AccountInfo rec)
         {
@@ -1274,6 +1286,167 @@ public sealed partial class MainWindow : Window
         _suppressToggleEvents = true;
         StartupToggle.IsOn = actual;
         _suppressToggleEvents = false;
+    }
+
+    // MARK: - Daily Scheduled Auto Wake-Up
+
+    private void InitWakeUpControls()
+    {
+        WakeUpToggle.IsOn = _settings.DailyWakeUpEnabled;
+        WakeUpTimeCombo.Items.Clear();
+        string target = $"{Math.Clamp(_settings.DailyWakeUpHour, 0, 23):D2}:{Math.Clamp(_settings.DailyWakeUpMinute, 0, 59):D2}";
+        int selectedIdx = 16; // 默认 08:00
+        int idx = 0;
+        for (int h = 0; h < 24; h++)
+        {
+            foreach (var m in new[] { 0, 30 })
+            {
+                var label = $"{h:D2}:{m:D2}";
+                WakeUpTimeCombo.Items.Add(label);
+                if (label == target) selectedIdx = idx;
+                idx++;
+            }
+        }
+        WakeUpTimeCombo.SelectedIndex = selectedIdx;
+    }
+
+    private void RefreshWakeUpUI()
+    {
+        var enabled = _settings.DailyWakeUpEnabled;
+        var h = Math.Clamp(_settings.DailyWakeUpHour, 0, 23);
+        var m = Math.Clamp(_settings.DailyWakeUpMinute, 0, 59);
+        var hhmm = $"{h:D2}:{m:D2}";
+        var nextLabel = WakeUpService.NextScheduleLabel(h, m, _settings.DailyWakeUpLastDayKey);
+        var scope = WakeUpService.ParseScope(_settings.DailyWakeUpScope);
+
+        WakeUpConfigPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        WakeUpSubtitleText.Text = enabled
+            ? $"每天 {hhmm} 轻触额度 · 下次 {nextLabel}"
+            : "定时轻触额度，提前启动 5h 刷新倒计时";
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        WakeUpScopeActiveBtn.Style = scope == WakeUpTargetScope.ActiveOnly ? accentStyle : null;
+        WakeUpScopeAllBtn.Style = scope == WakeUpTargetScope.AllAccounts ? accentStyle : null;
+
+        WakeUpNowBtn.IsEnabled = !_isWakingUp && _accounts.Count > 0;
+        WakeUpNowBtn.Content = _isWakingUp ? "唤醒中…" : "⚡ 立即唤醒";
+
+        if (!string.IsNullOrWhiteSpace(_settings.DailyWakeUpLastStatus))
+        {
+            WakeUpLastStatusText.Text = $"最近记录：{_settings.DailyWakeUpLastStatus}";
+            WakeUpLastStatusText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WakeUpLastStatusText.Visibility = Visibility.Collapsed;
+        }
+
+        HeaderWakeUpIcon.Foreground = enabled
+            ? new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        ToolTipService.SetToolTip(HeaderWakeUpBtn, enabled
+            ? $"每日自动唤醒已开启（{hhmm} · 下次 {nextLabel}）"
+            : "每日自动唤醒（未开启）· 点击前往设置");
+    }
+
+    private void OnWakeUpToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggleEvents) return;
+        _settings.DailyWakeUpEnabled = WakeUpToggle.IsOn;
+        SettingsStore.Save(_settings);
+        RefreshWakeUpUI();
+        if (_settings.DailyWakeUpEnabled)
+            CheckScheduledWakeUp();
+    }
+
+    private void OnWakeUpTimeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressToggleEvents) return;
+        if (WakeUpTimeCombo.SelectedItem is not string label) return;
+        var parts = label.Split(':');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int h) || !int.TryParse(parts[1], out int m)) return;
+        _settings.DailyWakeUpHour = Math.Clamp(h, 0, 23);
+        _settings.DailyWakeUpMinute = Math.Clamp(m, 0, 59);
+        var now = DateTimeOffset.Now;
+        var scheduled = new DateTimeOffset(now.Year, now.Month, now.Day, _settings.DailyWakeUpHour, _settings.DailyWakeUpMinute, 0, now.Offset);
+        if (scheduled > now && _settings.DailyWakeUpLastDayKey == TokenStatsService.DayKey(now))
+            _settings.DailyWakeUpLastDayKey = null;
+        SettingsStore.Save(_settings);
+        RefreshWakeUpUI();
+    }
+
+    private void OnWakeUpScopeActiveClicked(object sender, RoutedEventArgs e)
+    {
+        _settings.DailyWakeUpScope = "active";
+        SettingsStore.Save(_settings);
+        RefreshWakeUpUI();
+    }
+
+    private void OnWakeUpScopeAllClicked(object sender, RoutedEventArgs e)
+    {
+        _settings.DailyWakeUpScope = "all";
+        SettingsStore.Save(_settings);
+        RefreshWakeUpUI();
+    }
+
+    private void OnWakeUpNowClicked(object sender, RoutedEventArgs e) => _ = RunWakeUpAsync(userInitiated: true);
+
+    private void CheckScheduledWakeUp()
+    {
+        if (!_hasLoadedAccountsOnce || _accounts.Count == 0 || _isWakingUp) return;
+        if (!WakeUpService.ShouldTriggerScheduledWakeUp(
+                _settings.DailyWakeUpEnabled,
+                _settings.DailyWakeUpHour,
+                _settings.DailyWakeUpMinute,
+                _settings.DailyWakeUpLastDayKey))
+            return;
+        _ = RunWakeUpAsync(userInitiated: false);
+    }
+
+    private async Task RunWakeUpAsync(bool userInitiated)
+    {
+        if (_isWakingUp || _accounts.Count == 0) return;
+        _isWakingUp = true;
+        var todayKey = TokenStatsService.DayKey(DateTimeOffset.Now);
+        if (!userInitiated)
+        {
+            _settings.DailyWakeUpLastDayKey = todayKey;
+            SettingsStore.Save(_settings);
+        }
+        RefreshWakeUpUI();
+
+        try
+        {
+            var scope = WakeUpService.ParseScope(_settings.DailyWakeUpScope);
+            var snapshot = _accounts.ToList();
+            var result = await WakeUpService.RunWakeUpBatchAsync(snapshot, scope, skipIfAlreadyActive: !userInitiated);
+
+            var statusSummary = $"{AppFormat.Time(result.TriggeredAt)} {result.ShortSummary}";
+            _settings.DailyWakeUpLastStatus = statusSummary;
+            SettingsStore.Save(_settings);
+
+            if (result.FailedCount > 0 && result.SucceededCount == 0 && result.SkippedCount == 0)
+            {
+                var err = result.Outcomes.FirstOrDefault(o => o.ErrorMessage is not null)?.ErrorMessage ?? "唤醒失败";
+                ShowBanner($"自动唤醒失败：{err}");
+            }
+            else
+            {
+                var prefix = userInitiated ? "已手动唤醒" : "今日自动唤醒完成";
+                ShowBanner($"⚡ {prefix}：{result.ShortSummary}，记得优先把本轮额度用掉");
+            }
+
+            if (result.SucceededCount > 0)
+            {
+                await Task.Delay(1200);
+                await LoadAccountsAsync(refreshApi: true);
+            }
+        }
+        finally
+        {
+            _isWakingUp = false;
+            RefreshWakeUpUI();
+        }
     }
 
     private void OnAutoUpdateToggled(object sender, RoutedEventArgs e)

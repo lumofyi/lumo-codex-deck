@@ -49,7 +49,8 @@
 - **Daily / 7-Day / Monthly Token & Estimated API Cost Dashboard**:
   - Ultra-fast local scanner for `~/.codex/sessions` (256-byte header filter + byte-offset incremental seek + deduplication + persistent cache — refreshes an 18 GB session folder in ~15 ms).
   - Displays **Today / 7-Day / Month-to-Date tokens, Prompt Cache hit rate, estimated OpenAI API value (USD & CNY)**, **Top-3 per-model breakdown**, and an interactive 7-day bar chart.
-- **24H / 7D Quota Trend Chart (Battery Style)**: Persists quota snapshots locally and merges historical `rate_limits` from `~/.codex/sessions`, highlighting overnight lows and exact reset jumps back to `100%` with interactive hover scrubbing.
+- **24H / 7D Quota Trend Chart (Unified Tab with Usage)**: Combined with the Token/Cost card into a compact single-screen tabbed panel; persists snapshots locally and merges historical `rate_limits` from `~/.codex/sessions`, highlighting overnight lows and sharp vertical reset jumps back to `100%` with interactive hover scrubbing.
+- **Daily Scheduled Auto Wake-Up**: Automatically sends an ultra-light, non-persistent (`store: false`) wake-up ping at your chosen time (e.g. `08:00`) for your active account or all bound accounts without switching `~/.codex/auth.json` or interrupting open sessions, starting the 5-hour quota refresh clock early and notifying you so quota never goes to waste.
 - **Global Reset Tracker (Tibo)**: Live 24H / 48H reset probabilities, ETA countdown, confirmed reset history, and bilingual Chinese/original quote toggle.
 - **Silent Background Auto-Update**: Checks `latest.json`, downloads & verifies **SHA-256** in the background, displays real release notes, and upgrades on click or next launch.
 
