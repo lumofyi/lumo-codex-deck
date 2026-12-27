@@ -86,6 +86,7 @@ struct PopoverView: View {
     @State private var quotaMetric: QuotaWindowMetric = .weekly
     @State private var hoveredQuotaPoint: QuotaChartPoint?
     @State private var hoveredSection: String?
+    @State private var showMoreSettings = false
 
     private var insightsTab: InsightsTab {
         InsightsTab(rawValue: insightsTabRaw) ?? .usage
@@ -1425,17 +1426,13 @@ struct PopoverView: View {
             .zIndex(50)
 
             VStack(spacing: 0) {
+                // 1. 顶部一键总开关：免重启无感切号 + 自动安全接力（开启即生效，首次接入会提前弹窗确认重启一次）
                 seamlessHotSwitchSection
                 rowDivider
-                nativeSettingRow(
-                    icon: "arrow.triangle.2.circlepath",
-                    title: "切换后自动重启 ChatGPT",
-                    subtitle: model.seamlessModeEnabled ? "无感通道就绪时自动跳过窗口重启" : "让桌面端立即加载新凭据",
-                    isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
-                )
+                // 2. 每日定时自动唤醒
+                dailyWakeUpSection
                 rowDivider
-                cliStatusRow
-                rowDivider
+                // 3. 登录时自动启动
                 nativeSettingRow(
                     icon: "power",
                     title: "登录时自动启动",
@@ -1443,37 +1440,79 @@ struct PopoverView: View {
                     isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) })
                 )
                 rowDivider
-                dailyWakeUpSection
-                rowDivider
-                nativeSettingRow(
-                    icon: "bell.badge",
-                    title: "Tibo 全员重置提醒",
-                    subtitle: "预告与生效时发送系统通知",
-                    isOn: Binding(get: { model.tiboRemindersEnabled }, set: { model.setTiboReminders($0) })
-                )
-                rowDivider
-                nativeSettingRow(
-                    icon: "exclamationmark.triangle",
-                    title: "低额度切号提醒",
-                    subtitle: "剩余 ≤10% 时通知并推荐备用账号",
-                    isOn: Binding(get: { model.lowQuotaAlertsEnabled }, set: { model.setLowQuotaAlerts($0) })
-                )
-                rowDivider
-                nativeSettingRow(
-                    icon: "command",
-                    title: "全局快捷键 ⌘⇧C",
-                    subtitle: "任意界面快速呼出或收起面板",
-                    isOn: Binding(get: { model.globalHotkeyEnabled }, set: { model.setGlobalHotkey($0) })
-                )
-                rowDivider
-                nativeSettingRow(
-                    icon: "arrow.down.circle",
-                    title: "自动检查更新",
-                    subtitle: "启动时静默检查新版本",
-                    isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
-                )
-                rowDivider
+                // 4. 软件更新
                 updateActionRow
+                rowDivider
+                // 5. 折叠抽屉：更多设置（其余低频选项默认收起，保持界面极简）
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showMoreSettings.toggle()
+                    }
+                }) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("更多设置与提醒")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.primary)
+                            Text("CLI、通知提醒、⌘⇧C 快捷键与重启偏好")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Image(systemName: showMoreSettings ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if showMoreSettings {
+                    rowDivider
+                    nativeSettingRow(
+                        icon: "bell.badge",
+                        title: "Tibo 全员重置提醒",
+                        subtitle: "预告与生效时发送系统通知",
+                        isOn: Binding(get: { model.tiboRemindersEnabled }, set: { model.setTiboReminders($0) })
+                    )
+                    rowDivider
+                    nativeSettingRow(
+                        icon: "exclamationmark.triangle",
+                        title: "低额度切号提醒",
+                        subtitle: "剩余 ≤10% 时通知并推荐备用账号",
+                        isOn: Binding(get: { model.lowQuotaAlertsEnabled }, set: { model.setLowQuotaAlerts($0) })
+                    )
+                    rowDivider
+                    nativeSettingRow(
+                        icon: "command",
+                        title: "全局快捷键 ⌘⇧C",
+                        subtitle: "任意界面快速呼出或收起面板",
+                        isOn: Binding(get: { model.globalHotkeyEnabled }, set: { model.setGlobalHotkey($0) })
+                    )
+                    rowDivider
+                    nativeSettingRow(
+                        icon: "arrow.triangle.2.circlepath",
+                        title: "普通模式切号后自动重启",
+                        subtitle: "仅在未开启无感切号时生效",
+                        isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
+                    )
+                    rowDivider
+                    cliStatusRow
+                    rowDivider
+                    nativeSettingRow(
+                        icon: "arrow.down.circle",
+                        title: "自动检查更新",
+                        subtitle: "启动时静默检查新版本",
+                        isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
+                    )
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
@@ -1517,62 +1556,39 @@ struct PopoverView: View {
     }
 
     private var seamlessHotSwitchSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             nativeSettingRow(
                 icon: "bolt.horizontal.circle",
-                title: "免重启无感切号通道",
+                title: "免重启无感切号",
                 subtitle: model.isSeamlessHotSwitchActive
-                    ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 切号不关窗口"
-                    : "用官方 WebSocket 通道启动桌面端，切号仅重载后端",
+                    ? "已生效 · 切号不关窗口 · 触底空闲自动接力"
+                    : "首次开启将重启一次 Codex，之后零重启并自动接力",
                 isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) })
             )
 
             if model.seamlessModeEnabled {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(model.isSeamlessHotSwitchActive ? Color.green : tiboAmber)
-                            .frame(width: 6, height: 6)
-                        Text(model.isSeamlessHotSwitchActive
-                             ? "桌面端已连入 · 零注入原版链路"
-                             : "点击右侧一键接入无感通道")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button(model.isSeamlessHotSwitchActive ? "重新连接" : "立即接入") {
-                            model.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(model.isSeamlessHotSwitchActive ? Color.green : tiboAmber)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(model.autoRelayStatusText
+                         ?? (model.isSeamlessHotSwitchActive
+                             ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 防风控限频守护中"
+                             : "未连接桌面端 · 点击右侧接入（会重启一次 Codex）"))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !model.isSeamlessHotSwitchActive {
+                        Button("立即接入") {
+                            model.setSeamlessModeEnabled(true)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
                     }
-
-                    // 安全自动接力（含防封号 5 道护栏）
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("额度耗尽自动安全接力")
-                                .font(.system(size: 11, weight: .medium))
-                            Text("≤5% 且任务空闲时自动切换 · 冷却限频防风控")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        Toggle("", isOn: Binding(get: { model.autoRelayEnabled }, set: { model.setAutoRelayEnabled($0) }))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.mini)
-                    }
-
-                    if let relayMsg = model.autoRelayStatusText, !relayMsg.isEmpty {
-                        Text("接力状态：\(relayMsg)")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
                 }
                 .padding(.leading, 34)
-                .padding(.bottom, 8)
+                .padding(.bottom, 7)
             }
         }
     }

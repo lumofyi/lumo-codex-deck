@@ -913,17 +913,64 @@ final class AppModel: ObservableObject {
         seamlessModeEnabled && isDesktopAttachedToSeamless()
     }
 
-    func setSeamlessModeEnabled(_ enabled: Bool) {
-        seamlessModeEnabled = enabled
-        defaults.set(enabled, forKey: seamlessModeEnabledKey)
-        if enabled {
-            activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
-        } else {
+    /// 一键开关「免重启无感切号 + 额度耗尽自动安全接力」：
+    /// - 开启时若检测到 ChatGPT/Codex 桌面端已在运行，先弹出清晰提示征求确认（提前告知仅这一次会重启客户端接入通道，避免正在运行的任务被打断）；
+    /// - 确认接入后同时激活无感通道 + 安全自动接力（≤5% 且任务空闲 + 冷却限频防风控），无需再配第二个开关。
+    func setSeamlessModeEnabled(_ enabled: Bool, skipConfirmation: Bool = false) {
+        if !enabled {
+            seamlessModeEnabled = false
+            autoRelayEnabled = false
+            defaults.set(false, forKey: seamlessModeEnabledKey)
+            defaults.set(false, forKey: autoRelayEnabledKey)
+            autoRelayStatusText = nil
             seamlessEngine.stopServer()
             seamlessEngineState = .inactive
-            lastMessage = "已关闭免重启无感切号通道"
+            lastMessage = "已关闭免重启无感切号与自动接力"
             lastMessageIsError = false
+            return
         }
+
+        let desktopRunning = chatGPTRunning()
+        if desktopRunning && !isDesktopAttachedToSeamless() && !skipConfirmation && NSApp != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let alert = NSAlert()
+                alert.messageText = "开启免重启无感切号需要重启一次 Codex"
+                alert.informativeText = """
+                首次接入本地无感通道会重启一次当前运行中的 ChatGPT / Codex 桌面端（如有正在生成的任务请先保存或等其完成）。
+
+                接入完成后：
+                • 以后每次切换账号都将零重启客户端、不关窗口直接生效
+                • 额度 ≤5% 且任务空闲时自动安全接力切号（内置冷却限频防风控）
+                """
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "立即重启并接入")
+                alert.addButton(withTitle: "暂不开启")
+
+                let handle: (NSApplication.ModalResponse) -> Void = { resp in
+                    guard resp == .alertFirstButtonReturn else { return }
+                    self.commitEnableSeamlessAndRelay()
+                }
+                if let window = NSApp.keyWindow {
+                    alert.beginSheetModal(for: window, completionHandler: handle)
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                    handle(alert.runModal())
+                }
+            }
+            return
+        }
+
+        commitEnableSeamlessAndRelay()
+    }
+
+    private func commitEnableSeamlessAndRelay() {
+        seamlessModeEnabled = true
+        autoRelayEnabled = true
+        defaults.set(true, forKey: seamlessModeEnabledKey)
+        defaults.set(true, forKey: autoRelayEnabledKey)
+        prepareNotifications()
+        activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
     }
 
     func setAutoRelayEnabled(_ enabled: Bool) {
@@ -955,9 +1002,10 @@ final class AppModel: ObservableObject {
             case .success(let port):
                 self.seamlessEngineState = .ready(port: port)
                 self.isChatGPTRunning = true
-                self.lastMessage = "⚡ 无感通道已就绪（127.0.0.1:\(port)），之后切号不再重启桌面端"
+                self.lastMessage = "⚡ 无感切号与安全自动接力已开启（以后切号不再重启客户端）"
                 self.lastMessageIsError = false
-                self.showTransientTitle("⚡ 无感通道已就绪", seconds: 2.6)
+                self.showTransientTitle("⚡ 无感切号已就绪", seconds: 2.6)
+                self.checkAutoRelayIfNeeded(now: Date())
             case .failure(let error):
                 self.seamlessEngineState = .failed(AppFormat.shortMessage(error.localizedDescription))
                 self.lastMessage = "启动无感通道失败：\(AppFormat.shortMessage(error.localizedDescription))"

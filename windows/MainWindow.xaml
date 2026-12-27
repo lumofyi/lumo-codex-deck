@@ -395,12 +395,12 @@
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="12">
                     <StackPanel Spacing="10">
-                        <!-- 免重启无感切号通道 + 安全自动接力（官方 WebSocket 模式） -->
-                        <StackPanel Spacing="8">
+                        <!-- 1. 顶部一键总开关：免重启无感切号 + 自动安全接力 -->
+                        <StackPanel Spacing="6">
                             <Grid>
                                 <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="免重启无感切号通道" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock x:Name="SeamlessSubtitleText" Text="官方 WebSocket 本地通道 · 切号仅重载后端不关窗口"
+                                    <TextBlock Text="免重启无感切号" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="SeamlessSubtitleText" Text="首次开启将重启一次 Codex，之后零重启并自动接力"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
@@ -408,52 +408,23 @@
                                               OnContent="" OffContent="" MinWidth="0" Toggled="OnSeamlessToggled" />
                             </Grid>
 
-                            <StackPanel x:Name="SeamlessConfigPanel" Visibility="Collapsed" Spacing="8">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="SeamlessStatusText" Text="点击右侧以无感通道启动桌面端"
-                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                    <Button x:Name="SeamlessLaunchBtn" Grid.Column="1" Content="立即接入"
-                                            Click="OnSeamlessLaunchClicked" Padding="10,3" FontSize="11" CornerRadius="10" />
-                                </Grid>
-
-                                <Grid>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="额度耗尽自动安全接力" FontSize="12" FontWeight="SemiBold" />
-                                        <TextBlock Text="≤5% 且任务空闲时自动切换 · 冷却限频防风控"
-                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="AutoRelayToggle" HorizontalAlignment="Right"
-                                                  OnContent="" OffContent="" MinWidth="0" Toggled="OnAutoRelayToggled" />
-                                </Grid>
-
-                                <TextBlock x:Name="AutoRelayStatusText" Visibility="Collapsed" FontSize="10.5"
-                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                            </StackPanel>
+                            <Grid x:Name="SeamlessStatusRow" Visibility="Collapsed" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="SeamlessStatusText" Text="已接入 · 防风控限频守护中"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="SeamlessLaunchBtn" Grid.Column="1" Content="立即接入" Visibility="Collapsed"
+                                        Click="OnSeamlessLaunchClicked" Padding="10,3" FontSize="11" CornerRadius="10" />
+                            </Grid>
                         </StackPanel>
 
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                        <!-- 开机自启 -->
-                        <Grid>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="开机自动启动" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="登录 Windows 时自动运行" Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <ToggleSwitch x:Name="StartupToggle" HorizontalAlignment="Right"
-                                          OnContent="" OffContent="" MinWidth="0" Toggled="OnStartupToggled" />
-                        </Grid>
-
-                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                        <!-- 每日定时自动唤醒（提前启动 5h 刷新倒计时并提醒用掉额度） -->
+                        <!-- 2. 每日定时自动唤醒 -->
                         <StackPanel Spacing="8">
                             <Grid>
                                 <StackPanel VerticalAlignment="Center">
@@ -502,38 +473,20 @@
 
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                        <!-- Codex CLI 状态 -->
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Codex CLI" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="SettingsCliStatusText" Text="正在检测…"
-                                           Style="{StaticResource CaptionTextBlockStyle}"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <Button Grid.Column="1" x:Name="SettingsCliButton" Content="打开终端"
-                                    Click="OnSettingsCliClicked" />
-                        </Grid>
-
-                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                        <!-- 自动检查更新 -->
+                        <!-- 3. 开机自启 -->
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="自动检查更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="后台静默下载，重启自动升级" Style="{StaticResource CaptionTextBlockStyle}"
+                                <TextBlock Text="开机自动启动" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="登录 Windows 时自动运行" Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
-                            <ToggleSwitch x:Name="AutoUpdateToggle" HorizontalAlignment="Right"
-                                          OnContent="" OffContent="" MinWidth="0" Toggled="OnAutoUpdateToggled" />
+                            <ToggleSwitch x:Name="StartupToggle" HorizontalAlignment="Right"
+                                          OnContent="" OffContent="" MinWidth="0" Toggled="OnStartupToggled" />
                         </Grid>
 
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                        <!-- 软件更新操作行 -->
+                        <!-- 4. 软件更新 -->
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -549,6 +502,43 @@
                             <Button Grid.Column="1" x:Name="CheckUpdateButton" Content="检查更新"
                                     Click="OnCheckUpdateClicked" />
                         </Grid>
+
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <!-- 5. 折叠抽屉：更多设置（CLI 与自动检查更新） -->
+                        <Button x:Name="ToggleMoreSettingsBtn" Content="更多设置（CLI 与自动更新） ⌄"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Click="OnToggleMoreSettingsClicked" Padding="2,4" FontSize="11.5"
+                                Background="Transparent" BorderThickness="0" />
+
+                        <StackPanel x:Name="MoreSettingsPanel" Visibility="Collapsed" Spacing="10">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Codex CLI" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="SettingsCliStatusText" Text="正在检测…"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" x:Name="SettingsCliButton" Content="打开终端"
+                                        Click="OnSettingsCliClicked" />
+                            </Grid>
+
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="自动检查更新" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock Text="后台静默下载，重启自动升级" Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoUpdateToggle" HorizontalAlignment="Right"
+                                              OnContent="" OffContent="" MinWidth="0" Toggled="OnAutoUpdateToggled" />
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </ScrollViewer>
