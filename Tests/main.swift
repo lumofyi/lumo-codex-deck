@@ -200,6 +200,23 @@ precondition(qSeries.resets.count == 1, "Expected 1 merged reset jump, got \(qSe
 precondition(qSeries.resets[0].fromRemaining == 27 && qSeries.resets[0].toRemaining == 100)
 precondition(qSeries.latestPoint?.remaining == 84)
 
+// 验证重置回满及长间隔大幅落差必须触发垂直直角阶跃，而正常消耗保持平滑折线
+let lowPt = QuotaChartPoint(timestamp: qEnd - 10 * 3600, remaining: 6, isResetPeak: false, isLowest: true)
+let resetPt = QuotaChartPoint(timestamp: qEnd - 1000, remaining: 100, isResetPeak: true, isLowest: false)
+let normalDropPt = QuotaChartPoint(timestamp: qEnd - 300, remaining: 92, isResetPeak: false, isLowest: false)
+let longDropPt = QuotaChartPoint(timestamp: qEnd + 6 * 3600, remaining: 18, isResetPeak: false, isLowest: false)
+let q7Series = QuotaHistoryService.buildSeries(from: [
+    QuotaSamplePoint(timestamp: qEnd - 30 * 3600, fiveHourRemaining: nil, weeklyRemaining: 6, accountKey: nil),
+    QuotaSamplePoint(timestamp: qEnd - 20 * 3600, fiveHourRemaining: nil, weeklyRemaining: 100, accountKey: nil)
+], range: .days7, metric: .weekly, now: qNow)
+precondition(q7Series.shouldStepBefore(from: lowPt, to: resetPt), "Reset jump must step vertically")
+precondition(!q7Series.shouldStepBefore(from: resetPt, to: normalDropPt), "Normal burn should stay diagonal")
+precondition(q7Series.shouldStepBefore(from: resetPt, to: longDropPt), "Long silent drop should step vertically")
+// 鼠标悬停在水平保持段中间应停留在低点 6%，贴近重置竖线时才吸附到 100%
+let midTs = (qEnd - 30 * 3600 + qEnd - 20 * 3600) / 2
+precondition(q7Series.nearestPoint(for: midTs, snapTolerance: 600)?.remaining == 6)
+precondition(q7Series.nearestPoint(for: qEnd - 20 * 3600 - 120, snapTolerance: 600)?.remaining == 100)
+
 let qHistFile = tokenDir.appendingPathComponent("quota-history.json")
 QuotaHistoryService.recordAppSnapshot(accounts: [lowActive], now: qNow, historyURL: qHistFile)
 let qMerged = QuotaHistoryService.loadMergedSamples(now: qNow, historyURL: qHistFile, sessionRoots: [], sessionCacheURL: tokenDir.appendingPathComponent("qcache.json"))

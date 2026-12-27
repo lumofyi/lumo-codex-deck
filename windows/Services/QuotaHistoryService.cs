@@ -40,6 +40,32 @@ public sealed record QuotaTrendSeries(
 )
 {
     public bool IsEmpty => Points.Count == 0;
+
+    /// 判断从上一数据点到当前数据点是否应绘制“先水平保持、再垂直拉满/落差”的直角阶跃：
+    /// 1. 任何向上跃升（重置回满或切到高额度账号）：剩余额度不会缓慢斜坡上升，必须垂直拉满；
+    /// 2. 长时间静默后突然大幅跌落（如切换回低额度账号）：同样水平保持再垂直落差，避免虚假斜坡。
+    public bool ShouldStepBefore(QuotaChartPoint prev, QuotaChartPoint next)
+    {
+        if (next.IsResetPeak || next.Remaining > prev.Remaining)
+            return true;
+        double bucketSeconds = Range == QuotaTrendRange.Hours24 ? 10 * 60 : 90 * 60;
+        double gap = next.Timestamp - prev.Timestamp;
+        return gap >= bucketSeconds * 2.5 && prev.Remaining - next.Remaining >= 35;
+    }
+
+    public QuotaChartPoint? NearestPoint(double targetTs, double snapTolerance)
+    {
+        if (Points.Count == 0) return null;
+        int nextIdx = Points.FindIndex(p => p.Timestamp >= targetTs);
+        if (nextIdx > 0)
+        {
+            var prev = Points[nextIdx - 1];
+            var next = Points[nextIdx];
+            if (ShouldStepBefore(prev, next))
+                return (next.Timestamp - targetTs) <= snapTolerance ? next : prev;
+        }
+        return Points.OrderBy(p => Math.Abs(p.Timestamp - targetTs)).FirstOrDefault();
+    }
 }
 
 /// <summary>
@@ -223,7 +249,11 @@ public static class QuotaHistoryService
             if (maxVal - minVal >= 20 && maxPos > minPos)
             {
                 var lowItem = items[minPos];
-                var highItem = items[maxPos];
+                int lastLowPos = items.FindLastIndex(x => x.Rem <= minVal + 2 && x.Rem < maxVal - 15);
+                if (lastLowPos < 0) lastLowPos = minPos;
+                int stableHighPos = items.FindIndex(lastLowPos, x => x.Rem == maxVal);
+                if (stableHighPos < 0) stableHighPos = maxPos;
+                var highItem = items[stableHighPos];
                 var prevVal = clean.Count > 0 ? clean[^1].Rem : lowItem.Rem;
                 if (clean.Count == 0 || clean[^1].Rem != lowItem.Rem)
                     clean.Add((lowItem.Ts, lowItem.Rem, false));

@@ -69,6 +69,33 @@ struct QuotaTrendSeries: Equatable {
     let latestPoint: QuotaChartPoint?
 
     var isEmpty: Bool { points.isEmpty }
+
+    /// 判断从上一数据点到当前数据点是否应绘制“先水平保持、再垂直拉满/落差”的直角阶跃：
+    /// 1. 任何向上跃升（重置回满或切到高额度账号）：额度不会缓慢斜坡上升，必须水平保持后垂直拉满；
+    /// 2. 长时间静默后突然大幅跌落（如切换回低额度账号）：同样水平保持再垂直落差，避免画出虚假斜坡。
+    func shouldStepBefore(from prev: QuotaChartPoint, to next: QuotaChartPoint) -> Bool {
+        if next.isResetPeak || next.remaining > prev.remaining {
+            return true
+        }
+        let gap = next.timestamp - prev.timestamp
+        if gap >= range.bucketSeconds * 2.5 && prev.remaining - next.remaining >= 35 {
+            return true
+        }
+        return false
+    }
+
+    /// 鼠标游标按视觉曲线拾取最近真实数据点（在直角阶跃前的水平段内优先停留在左侧真实状态，靠近竖线时吸附到峰值）。
+    func nearestPoint(for targetTs: TimeInterval, snapTolerance: TimeInterval) -> QuotaChartPoint? {
+        guard !points.isEmpty else { return nil }
+        if let nextIdx = points.firstIndex(where: { $0.timestamp >= targetTs }), nextIdx > 0 {
+            let prev = points[nextIdx - 1]
+            let next = points[nextIdx]
+            if shouldStepBefore(from: prev, to: next) {
+                return (next.timestamp - targetTs) <= snapTolerance ? next : prev
+            }
+        }
+        return points.min(by: { abs($0.timestamp - targetTs) < abs($1.timestamp - targetTs) })
+    }
 }
 
 /// 高性能额度历史持久化与趋势曲线服务：
@@ -240,13 +267,15 @@ final class QuotaHistoryService {
                 recentResetFloor = nil
             }
 
-            // 桶内出现大幅正向跃升（例如 06:20 是 27%，06:24 突然变成 100%）
+            // 桶内出现大幅正向跃升（例如 06:24 是 27%，06:32 突然变成 100%）
             let minPos = items.firstIndex(where: { $0.rem == minVal }) ?? 0
             let maxPos = items.lastIndex(where: { $0.rem == maxVal }) ?? (items.count - 1)
             if maxVal - minVal >= 20 && maxPos > minPos {
-                // 先保留低谷，再紧跟重置跃升峰值，形成清晰陡峭的回满竖线
+                // 先保留低谷，再定位最后一个低值之后首次稳定达到峰值的精准重置时间（避免 7 天大桶漂移到后续满额时间）
                 let lowItem = items[minPos]
-                let highItem = items[maxPos]
+                let lastLowPos = items.lastIndex(where: { $0.rem <= minVal + 2 && $0.rem < maxVal - 15 }) ?? minPos
+                let stableHighPos = items[lastLowPos...].firstIndex(where: { $0.rem == maxVal }) ?? maxPos
+                let highItem = items[stableHighPos]
                 let prevVal = cleanPoints.last?.rem ?? lowItem.rem
                 if cleanPoints.last?.rem != lowItem.rem {
                     cleanPoints.append((lowItem.ts, lowItem.rem, false))

@@ -849,7 +849,8 @@ public sealed partial class MainWindow : Window
         var pos = e.GetCurrentPoint(QuotaChartCanvas).Position;
         var span = Math.Max(1.0, _currentQuotaSeries.EndAt - _currentQuotaSeries.StartAt);
         var targetTs = _currentQuotaSeries.StartAt + Math.Clamp(pos.X / w, 0.0, 1.0) * span;
-        var nearest = _currentQuotaSeries.Points.OrderBy(p => Math.Abs(p.Timestamp - targetTs)).FirstOrDefault();
+        var snapTolerance = (10.0 / w) * span;
+        var nearest = _currentQuotaSeries.NearestPoint(targetTs, snapTolerance);
         if (_hoveredQuotaPoint != nearest)
         {
             _hoveredQuotaPoint = nearest;
@@ -997,18 +998,45 @@ public sealed partial class MainWindow : Window
             }
         };
 
+        foreach (var jump in _currentQuotaSeries.Resets)
+        {
+            var rx = XFor(jump.Timestamp);
+            QuotaChartCanvas.Children.Add(new Line
+            {
+                X1 = rx, X2 = rx, Y1 = YFor(100), Y2 = YFor(0),
+                Stroke = new SolidColorBrush(Color.FromArgb(90, 22, 163, 74)),
+                StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 2, 2 }
+            });
+        }
+
         if (_currentQuotaSeries.Points.Count >= 2)
         {
+            var coords = new List<Point>(_currentQuotaSeries.Points.Count * 2);
+            for (int i = 0; i < _currentQuotaSeries.Points.Count; i++)
+            {
+                var pt = _currentQuotaSeries.Points[i];
+                var cur = new Point(XFor(pt.Timestamp), YFor(pt.Remaining));
+                if (i > 0)
+                {
+                    var prev = _currentQuotaSeries.Points[i - 1];
+                    if (_currentQuotaSeries.ShouldStepBefore(prev, pt))
+                    {
+                        coords.Add(new Point(cur.X, YFor(prev.Remaining)));
+                    }
+                }
+                coords.Add(cur);
+            }
+
             var area = new Polygon { Fill = fillBrush };
             var line = new Polyline { Stroke = greenBrush, StrokeThickness = 1.8 };
-            area.Points.Add(new Point(XFor(_currentQuotaSeries.Points[0].Timestamp), YFor(0)));
-            foreach (var pt in _currentQuotaSeries.Points)
+            area.Points.Add(new Point(coords[0].X, YFor(0)));
+            foreach (var p in coords)
             {
-                var p = new Point(XFor(pt.Timestamp), YFor(pt.Remaining));
                 area.Points.Add(p);
                 line.Points.Add(p);
             }
-            area.Points.Add(new Point(XFor(_currentQuotaSeries.Points[^1].Timestamp), YFor(0)));
+            area.Points.Add(new Point(coords[^1].X, YFor(0)));
             QuotaChartCanvas.Children.Add(area);
             QuotaChartCanvas.Children.Add(line);
         }
@@ -1016,13 +1044,16 @@ public sealed partial class MainWindow : Window
         foreach (var jump in _currentQuotaSeries.Resets)
         {
             var rx = XFor(jump.Timestamp);
-            QuotaChartCanvas.Children.Add(new Line
+            var peakDot = new Ellipse
             {
-                X1 = rx, X2 = rx, Y1 = YFor(100), Y2 = YFor(0),
-                Stroke = new SolidColorBrush(Color.FromArgb(130, 22, 163, 74)),
-                StrokeThickness = 1,
-                StrokeDashArray = new DoubleCollection { 2, 2 }
-            });
+                Width = 6, Height = 6,
+                Fill = greenBrush,
+                Stroke = new SolidColorBrush(Colors.White),
+                StrokeThickness = 1
+            };
+            Canvas.SetLeft(peakDot, rx - 3);
+            Canvas.SetTop(peakDot, YFor(jump.ToRemaining) - 3);
+            QuotaChartCanvas.Children.Add(peakDot);
         }
 
         if (_currentQuotaSeries.MinPoint is QuotaChartPoint minPt)

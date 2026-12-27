@@ -1826,18 +1826,43 @@ struct QuotaTrendChartView: View {
                             .position(x: plotW + 4 + labelWidth / 2, y: y)
                     }
 
-                    // 面积填充与折线
+                    // 重置回满节点垂直指示线（置于曲线下方，与垂直拉满折线对齐）
+                    ForEach(series.resets) { jump in
+                        let rx = xFor(jump.timestamp)
+                        Path { p in
+                            p.move(to: CGPoint(x: rx, y: yFor(100)))
+                            p.addLine(to: CGPoint(x: rx, y: yFor(0)))
+                        }
+                        .stroke(lineColor.opacity(0.32), style: StrokeStyle(lineWidth: 0.9, dash: [2, 2]))
+                    }
+
+                    // 面积填充与折线（重置回满与静默跳变采用“先水平保持、再垂直拉满”直角阶跃，杜绝虚假斜坡）
                     if series.points.count >= 2 {
+                        let polylineCoords: [CGPoint] = {
+                            var coords: [CGPoint] = []
+                            coords.reserveCapacity(series.points.count * 2)
+                            for (i, pt) in series.points.enumerated() {
+                                let cur = CGPoint(x: xFor(pt.timestamp), y: yFor(pt.remaining))
+                                if i > 0 {
+                                    let prev = series.points[i - 1]
+                                    if series.shouldStepBefore(from: prev, to: pt) {
+                                        coords.append(CGPoint(x: cur.x, y: yFor(prev.remaining)))
+                                    }
+                                }
+                                coords.append(cur)
+                            }
+                            return coords
+                        }()
+
                         Path { path in
-                            let first = series.points[0]
-                            path.move(to: CGPoint(x: xFor(first.timestamp), y: yFor(0)))
-                            for pt in series.points {
-                                path.addLine(to: CGPoint(x: xFor(pt.timestamp), y: yFor(pt.remaining)))
+                            if let first = polylineCoords.first, let last = polylineCoords.last {
+                                path.move(to: CGPoint(x: first.x, y: yFor(0)))
+                                for p in polylineCoords {
+                                    path.addLine(to: p)
+                                }
+                                path.addLine(to: CGPoint(x: last.x, y: yFor(0)))
+                                path.closeSubpath()
                             }
-                            if let last = series.points.last {
-                                path.addLine(to: CGPoint(x: xFor(last.timestamp), y: yFor(0)))
-                            }
-                            path.closeSubpath()
                         }
                         .fill(
                             LinearGradient(
@@ -1851,8 +1876,7 @@ struct QuotaTrendChartView: View {
                         )
 
                         Path { path in
-                            for (i, pt) in series.points.enumerated() {
-                                let p = CGPoint(x: xFor(pt.timestamp), y: yFor(pt.remaining))
+                            for (i, p) in polylineCoords.enumerated() {
                                 if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
                             }
                         }
@@ -1864,15 +1888,9 @@ struct QuotaTrendChartView: View {
                             .position(x: xFor(only.timestamp), y: yFor(only.remaining))
                     }
 
-                    // 重置回满节点垂直指示线与圆点
+                    // 重置回满节点顶峰圆点（置于曲线之上）
                     ForEach(series.resets) { jump in
                         let rx = xFor(jump.timestamp)
-                        Path { p in
-                            p.move(to: CGPoint(x: rx, y: yFor(100)))
-                            p.addLine(to: CGPoint(x: rx, y: yFor(0)))
-                        }
-                        .stroke(lineColor.opacity(0.45), style: StrokeStyle(lineWidth: 0.9, dash: [2, 2]))
-
                         Circle()
                             .fill(lineColor)
                             .frame(width: 5.5, height: 5.5)
@@ -1918,7 +1936,8 @@ struct QuotaTrendChartView: View {
                                 guard !series.points.isEmpty else { return }
                                 let clampedX = max(0, min(plotW, loc.x))
                                 let targetTs = series.startAt + Double(clampedX / plotW) * span
-                                let nearest = series.points.min(by: { abs($0.timestamp - targetTs) < abs($1.timestamp - targetTs) })
+                                let snapTolerance = Double(10.0 / plotW) * span
+                                let nearest = series.nearestPoint(for: targetTs, snapTolerance: snapTolerance)
                                 if hoveredPoint != nearest {
                                     hoveredPoint = nearest
                                 }

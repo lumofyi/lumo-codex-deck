@@ -201,6 +201,23 @@ try
     Assert("QuotaHistory merges concurrent jitter to 1 reset", qSeries.Resets.Count == 1 && qSeries.Resets[0].FromRemaining == 27 && qSeries.Resets[0].ToRemaining == 100, $"resets={qSeries.Resets.Count}");
     Assert("QuotaHistory latest remaining == 84%", qSeries.LatestPoint?.Remaining == 84);
 
+    // Vertical step before reset jumps & long silent drops (no fake upward slope)
+    var q7Series = QuotaHistoryService.BuildSeries(new List<QuotaSamplePoint>
+    {
+        new(qEnd - 30 * 3600, null, 6, null),
+        new(qEnd - 20 * 3600, null, 100, null)
+    }, QuotaTrendRange.Days7, QuotaWindowMetric.Weekly, qNow);
+    var pLow = new QuotaChartPoint(qEnd - 30 * 3600, 6, false, true);
+    var pReset = new QuotaChartPoint(qEnd - 20 * 3600, 100, true, false);
+    var pBurn = new QuotaChartPoint(qEnd - 19 * 3600, 92, false, false);
+    var pSilentDrop = new QuotaChartPoint(qEnd - 14 * 3600, 18, false, false);
+    Assert("QuotaHistory steps vertically on reset jump", q7Series.ShouldStepBefore(pLow, pReset));
+    Assert("QuotaHistory stays diagonal on normal burn", !q7Series.ShouldStepBefore(pReset, pBurn));
+    Assert("QuotaHistory steps vertically on long silent drop", q7Series.ShouldStepBefore(pReset, pSilentDrop));
+    double midTs = (qEnd - 30 * 3600 + qEnd - 20 * 3600) / 2.0;
+    Assert("QuotaHistory cursor stays on flat low plateau before reset", q7Series.NearestPoint(midTs, 600)?.Remaining == 6);
+    Assert("QuotaHistory cursor snaps to peak near reset vertical", q7Series.NearestPoint(qEnd - 20 * 3600 - 120, 600)?.Remaining == 100);
+
     var qHistPath = Path.Combine(tmpDir, "quota-history.json");
     QuotaHistoryService.RecordAppSnapshot(new List<AccountInfo> { lowActive }, qNow, qHistPath);
     var qLoaded = QuotaHistoryService.LoadMergedSamples(qNow, qHistPath, Array.Empty<string>(), Path.Combine(tmpDir, "qcache.json"));
