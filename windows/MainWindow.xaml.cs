@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window
     private string? _hoveredTokenDayKey;
     private bool _showTokenDetails;
     private string _tokenRange = "today"; // today | week | month
+    private string _insightsTab = "usage"; // usage | quota
     private AccountInfo? _recommendedAccount;
 
     private List<QuotaSamplePoint> _quotaSamples = new();
@@ -64,6 +65,7 @@ public sealed partial class MainWindow : Window
 
         _settings = SettingsStore.Load();
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);
+        _insightsTab = string.Equals(_settings.InsightsTab, "quota", StringComparison.OrdinalIgnoreCase) ? "quota" : "usage";
         _cliInfo = CodexService.DetectCodexCli();
 
         SettingsVersionText.Text = $"v{UpdateService.CurrentVersion}";
@@ -77,6 +79,7 @@ public sealed partial class MainWindow : Window
         TrayIcon.LeftClickCommand = new SimpleCommand(ToggleWindowVisibility);
 
         ApplyModeUI();
+        ApplyInsightsTabUI();
         RefreshCliUI();
 
         _ = LoadAccountsAsync(refreshApi: false);
@@ -131,6 +134,7 @@ public sealed partial class MainWindow : Window
         SettingsStore.Save(_settings);
         _cliInfo = CodexService.DetectCodexCli();
         ApplyModeUI();
+        ApplyInsightsTabUI();
         RefreshCliUI();
         BannerBorder.Visibility = Visibility.Collapsed;
     }
@@ -826,6 +830,42 @@ public sealed partial class MainWindow : Window
             $"{TokenStatsService.FormatTokens(summary.TotalMonthTokens)} Tokens · ≈ {TokenStatsService.FormatUsd(summary.TotalMonthCostUsd)} ({TokenStatsService.FormatCny(summary.TotalMonthCostUsd)})";
     }
 
+    // MARK: - Unified Insights Tab (用量费用 | 电量趋势)
+
+    private void OnInsightsTabUsageClicked(object sender, RoutedEventArgs e)
+    {
+        if (_insightsTab == "usage") return;
+        _insightsTab = "usage";
+        _hoveredQuotaPoint = null;
+        _settings.InsightsTab = "usage";
+        SettingsStore.Save(_settings);
+        ApplyInsightsTabUI();
+    }
+
+    private void OnInsightsTabQuotaClicked(object sender, RoutedEventArgs e)
+    {
+        if (_insightsTab == "quota") return;
+        _insightsTab = "quota";
+        _hoveredTokenDayKey = null;
+        _settings.InsightsTab = "quota";
+        SettingsStore.Save(_settings);
+        ApplyInsightsTabUI();
+        DrawQuotaCanvas();
+    }
+
+    private void ApplyInsightsTabUI()
+    {
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        bool isUsage = _insightsTab == "usage";
+        InsightsTabUsageBtn.Style = isUsage ? accentStyle : null;
+        InsightsTabQuotaBtn.Style = isUsage ? null : accentStyle;
+
+        UsageRangeControls.Visibility = isUsage ? Visibility.Visible : Visibility.Collapsed;
+        QuotaRangeControls.Visibility = isUsage ? Visibility.Collapsed : Visibility.Visible;
+        UsageTabPanel.Visibility = isUsage ? Visibility.Visible : Visibility.Collapsed;
+        QuotaTabPanel.Visibility = isUsage ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     // MARK: - Quota trend curve (24H / 7D)
 
     private async Task LoadQuotaHistoryAsync()
@@ -953,7 +993,9 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            QuotaTrendTitleText.Text = "电量趋势";
+            var rangeLabel = _quotaRange == QuotaTrendRange.Hours24 ? "过去 24 小时" : "过去 7 天";
+            var metricLabel = _quotaMetric == QuotaWindowMetric.FiveHour ? "5h 窗口" : "周额度";
+            QuotaTrendTitleText.Text = $"{rangeLabel} · {metricLabel}";
         }
         DrawQuotaCanvas();
     }

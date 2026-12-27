@@ -119,100 +119,34 @@
                     <!-- 账号卡片列表 -->
                     <StackPanel x:Name="AccountsPanel" Spacing="8" />
 
-                    <!-- 今日用量 / 7天 / 本月 Token 与费用卡片 -->
+                    <!-- 统一数据看板卡片（Tab：用量费用 | 电量趋势，大幅压缩纵向高度） -->
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1" CornerRadius="8" Padding="12">
                         <StackPanel Spacing="8">
+                            <!-- 顶部统一 Tab 栏 + 右侧当前 Tab 周期切换 -->
                             <Grid ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="TokenHeaderText" Text="今日用量"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                <Border x:Name="CacheRateBadge" Grid.Column="1" Visibility="Collapsed"
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                        CornerRadius="10" Padding="6,2" VerticalAlignment="Center"
-                                        ToolTipService.ToolTip="Prompt Cache 命中率（缓存输入费率约为标准输入的 10%）">
-                                    <TextBlock x:Name="CacheRateText" FontSize="10"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </Border>
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
+                                    <Button x:Name="InsightsTabUsageBtn" Content="用量费用" Click="OnInsightsTabUsageClicked"
+                                            Padding="9,3" FontSize="11" CornerRadius="12" />
+                                    <Button x:Name="InsightsTabQuotaBtn" Content="电量趋势" Click="OnInsightsTabQuotaClicked"
+                                            Padding="9,3" FontSize="11" CornerRadius="12" />
+                                </StackPanel>
+
+                                <!-- 用量费用 Tab 右侧周期切换 -->
+                                <StackPanel x:Name="UsageRangeControls" Grid.Column="2" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="RangeTodayBtn" Content="今日" Click="OnTokenRangeTodayClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
                                     <Button x:Name="RangeWeekBtn" Content="7天" Click="OnTokenRangeWeekClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
                                     <Button x:Name="RangeMonthBtn" Content="本月" Click="OnTokenRangeMonthClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
                                 </StackPanel>
-                            </Grid>
 
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom">
-                                    <TextBlock x:Name="TokenCountText" Text="--" FontSize="19" FontWeight="Bold" />
-                                    <TextBlock Text="Tokens" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,2"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom"
-                                            ToolTipService.ToolTip="按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）">
-                                    <TextBlock x:Name="TokenUsdText" Text="≈ $0.00" FontSize="15" FontWeight="Bold"
-                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    <TextBlock x:Name="TokenCnyText" Text="(¥0)" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,1"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </StackPanel>
-                            </Grid>
-
-                            <!-- 7 天交互柱状图（悬停任意柱子实时切换上方标题与数值） -->
-                            <Grid x:Name="TokenBarChartGrid" Height="42" ColumnSpacing="4" />
-
-                            <!-- 按模型拆分（7天 / 本月模式下展示 Top 3） -->
-                            <StackPanel x:Name="TokenModelBreakdownPanel" Visibility="Collapsed" Spacing="4" />
-
-                            <!-- 展开/收起每日明细按钮 -->
-                            <Button x:Name="Toggle7dButton" Content="展开 7 天明细 ⌄" HorizontalAlignment="Right"
-                                    Click="OnToggle7dClicked" Padding="6,2" FontSize="10.5"
-                                    Background="Transparent" BorderThickness="0" />
-
-                            <!-- 可展开近 7 天明细 -->
-                            <StackPanel x:Name="TokenDetailsPanel" Visibility="Collapsed" Spacing="5">
-                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                <StackPanel x:Name="TokenDailyRowsPanel" Spacing="4" />
-                                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                                <Grid>
-                                    <TextBlock Text="本月累计" Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock x:Name="Token7dTotalText" HorizontalAlignment="Right"
-                                               Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
-                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                </Grid>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 电量 / 额度趋势图卡片（24H / 7天，最低点 + 重置回满节点标注） -->
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="12">
-                        <StackPanel Spacing="8">
-                            <Grid ColumnSpacing="6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="QuotaTrendTitleText" Text="电量趋势"
-                                           Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                <Border x:Name="QuotaMinBadge" Grid.Column="1" Visibility="Collapsed"
-                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                        CornerRadius="10" Padding="6,2" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QuotaMinBadgeText" FontSize="10" FontWeight="SemiBold" />
-                                </Border>
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2">
+                                <!-- 电量趋势 Tab 右侧窗口与周期切换 -->
+                                <StackPanel x:Name="QuotaRangeControls" Grid.Column="2" Visibility="Collapsed" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="QuotaMetric5hBtn" Content="5h" Visibility="Collapsed"
                                             Click="OnQuotaMetric5hClicked" Padding="6,2" FontSize="10" CornerRadius="10" />
                                     <Button x:Name="QuotaMetricWeekBtn" Content="周" Visibility="Collapsed"
@@ -224,35 +158,111 @@
                                 </StackPanel>
                             </Grid>
 
-                            <TextBlock x:Name="QuotaEmptyText" Text="正在加载历史电量曲线…"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <!-- Tab 1：用量与折算费用 -->
+                            <StackPanel x:Name="UsageTabPanel" Spacing="7">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock x:Name="TokenHeaderText" Text="今日用量"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <Border x:Name="CacheRateBadge" Visibility="Collapsed"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="10" Padding="6,1" VerticalAlignment="Center"
+                                            ToolTipService.ToolTip="Prompt Cache 命中率（缓存输入费率约为标准输入的 10%）">
+                                        <TextBlock x:Name="CacheRateText" FontSize="10"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Border>
+                                </StackPanel>
 
-                            <Grid x:Name="QuotaChartContainer" Visibility="Collapsed" RowSpacing="4">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="76" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <Canvas x:Name="QuotaChartCanvas" Grid.Row="0" Background="Transparent"
-                                        SizeChanged="OnQuotaChartSizeChanged"
-                                        PointerMoved="OnQuotaChartPointerMoved"
-                                        PointerExited="OnQuotaChartPointerExited" />
-                                <Grid Grid.Row="1">
-                                    <TextBlock x:Name="QuotaAxisStart" FontSize="9.5"
-                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                    <TextBlock x:Name="QuotaAxisMid" FontSize="9.5" HorizontalAlignment="Center"
-                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                    <TextBlock x:Name="QuotaAxisEnd" FontSize="9.5" HorizontalAlignment="Right"
-                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom">
+                                        <TextBlock x:Name="TokenCountText" Text="--" FontSize="19" FontWeight="Bold" />
+                                        <TextBlock Text="Tokens" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom"
+                                                ToolTipService.ToolTip="按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）">
+                                        <TextBlock x:Name="TokenUsdText" Text="≈ $0.00" FontSize="15" FontWeight="Bold"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock x:Name="TokenCnyText" Text="(¥0)" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,1"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
                                 </Grid>
-                            </Grid>
 
-                            <Grid x:Name="QuotaSummaryRow" Visibility="Collapsed">
-                                <TextBlock x:Name="QuotaSummaryLeft" FontSize="10.5"
+                                <!-- 7 天交互柱状图（悬停任意柱子实时切换上方标题与数值） -->
+                                <Grid x:Name="TokenBarChartGrid" Height="42" ColumnSpacing="4" />
+
+                                <!-- 按模型拆分（7天 / 本月模式下展示 Top 3） -->
+                                <StackPanel x:Name="TokenModelBreakdownPanel" Visibility="Collapsed" Spacing="4" />
+
+                                <!-- 展开/收起每日明细按钮 -->
+                                <Button x:Name="Toggle7dButton" Content="展开 7 天明细 ⌄" HorizontalAlignment="Right"
+                                        Click="OnToggle7dClicked" Padding="6,2" FontSize="10.5"
+                                        Background="Transparent" BorderThickness="0" />
+
+                                <!-- 可展开近 7 天明细 -->
+                                <StackPanel x:Name="TokenDetailsPanel" Visibility="Collapsed" Spacing="5">
+                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <StackPanel x:Name="TokenDailyRowsPanel" Spacing="4" />
+                                    <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                    <Grid>
+                                        <TextBlock Text="本月累计" Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        <TextBlock x:Name="Token7dTotalText" HorizontalAlignment="Right"
+                                                   Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Tab 2：电量 / 额度趋势图（24H / 7天，最低点 + 重置回满节点标注） -->
+                            <StackPanel x:Name="QuotaTabPanel" Visibility="Collapsed" Spacing="7">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <TextBlock x:Name="QuotaTrendTitleText" Text="过去 24 小时"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                    <Border x:Name="QuotaMinBadge" Visibility="Collapsed"
+                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                            CornerRadius="10" Padding="6,1" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QuotaMinBadgeText" FontSize="10" FontWeight="SemiBold" />
+                                    </Border>
+                                </StackPanel>
+
+                                <TextBlock x:Name="QuotaEmptyText" Text="正在加载历史电量曲线…"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="QuotaSummaryRight" FontSize="10.5" HorizontalAlignment="Right"
-                                           FontWeight="SemiBold" Foreground="#16A34A" />
-                            </Grid>
+
+                                <Grid x:Name="QuotaChartContainer" Visibility="Collapsed" RowSpacing="4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="78" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Canvas x:Name="QuotaChartCanvas" Grid.Row="0" Background="Transparent"
+                                            SizeChanged="OnQuotaChartSizeChanged"
+                                            PointerMoved="OnQuotaChartPointerMoved"
+                                            PointerExited="OnQuotaChartPointerExited" />
+                                    <Grid Grid.Row="1">
+                                        <TextBlock x:Name="QuotaAxisStart" FontSize="9.5"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        <TextBlock x:Name="QuotaAxisMid" FontSize="9.5" HorizontalAlignment="Center"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                        <TextBlock x:Name="QuotaAxisEnd" FontSize="9.5" HorizontalAlignment="Right"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    </Grid>
+                                </Grid>
+
+                                <Grid x:Name="QuotaSummaryRow" Visibility="Collapsed">
+                                    <TextBlock x:Name="QuotaSummaryLeft" FontSize="10.5"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="QuotaSummaryRight" FontSize="10.5" HorizontalAlignment="Right"
+                                               FontWeight="SemiBold" Foreground="#16A34A" />
+                                </Grid>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

@@ -13,6 +13,7 @@ public sealed class UserSettings
 {
     public string UsageMode { get; set; } = "desktop";
     public bool AutoCheckUpdates { get; set; } = true;
+    public string InsightsTab { get; set; } = "usage";
 }
 
 public static class SettingsStore
