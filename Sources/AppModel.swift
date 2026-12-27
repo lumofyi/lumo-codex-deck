@@ -280,6 +280,8 @@ final class AppModel: ObservableObject {
     var hotRestartBackend: () throws -> Void = { }
     var isDesktopAttachedToSeamless: () -> Bool = { false }
     private var autoRelayTimestamps: [TimeInterval] = []
+    private var desktopTerminateObserver: NSObjectProtocol?
+    private var cachedSeamlessAttached = false
     private var pendingUpdateInfo: PendingUpdateInfo?
 
     private var agentPlistURL: URL {
@@ -361,13 +363,18 @@ final class AppModel: ObservableObject {
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
         let engine = seamlessEngine
         hotRestartBackend = { try engine.hotRestartBackend() }
-        isDesktopAttachedToSeamless = { engine.isDesktopAttachedToSeamless() }
+        isDesktopAttachedToSeamless = { [weak self] in
+            guard let self else { return false }
+            return self.cachedSeamlessAttached && engine.isServerRunning() && !CodexService.runningChatGPTApps().isEmpty
+        }
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
         loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
         notifiedTiboKeys = defaults.stringArray(forKey: notifiedTiboKeysKey) ?? []
         notifiedLowQuotaKeys = defaults.stringArray(forKey: notifiedLowQuotaKeysKey) ?? []
         if startAutomatically {
+            reconcileSeamlessOnStartup()
+            observeDesktopTermination()
             refreshRuntimeState()
             loadInitialState()
             startTimer()
@@ -387,7 +394,58 @@ final class AppModel: ObservableObject {
         transientWork?.cancel()
         loginCopiedWork?.cancel()
         loginSession?.cancel()
-        seamlessEngine.stopServer()
+        if let obs = desktopTerminateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        _ = seamlessEngine.stopServerIfUnattached(forceWhenNoDesktop: true)
+    }
+
+    /// App 启动时自动对账：若上次托管的本地 WebSocket 后端仍在服务已打开的 ChatGPT，无损接管；
+    /// 否则立即彻底清理所有无连接的孤儿后端与子进程树，彻底释放会话锁（杜绝“已在另一个应用中打开”）。
+    private func reconcileSeamlessOnStartup() {
+        let engine = seamlessEngine
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let adopted = engine.reconcileExistingServersOnStartup()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.cachedSeamlessAttached = adopted
+                if adopted {
+                    self.seamlessEngineState = .ready(port: engine.port)
+                }
+                self.refreshRuntimeState()
+            }
+        }
+    }
+
+    /// 监听 ChatGPT / Codex 桌面端退出事件：桌面端一关闭立刻回收本地托管后端并释放会话独占锁。
+    private func observeDesktopTermination() {
+        desktopTerminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self else { return }
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bid = app?.bundleIdentifier ?? ""
+            guard bid == CodexService.chatGPTBundleID || bid.hasPrefix(CodexService.chatGPTBundleID + ".") else { return }
+            let engine = self.seamlessEngine
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                let stopped = engine.stopServerIfUnattached(forceWhenNoDesktop: true)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if stopped || CodexService.runningChatGPTApps().isEmpty {
+                        self.cachedSeamlessAttached = false
+                        self.seamlessEngineState = .inactive
+                        self.refreshRuntimeState()
+                    }
+                }
+            }
+        }
+    }
+
+    /// 退出 Lumo CodexDeck 前调用：若已无桌面端连接则立刻停止托管后端；若桌面端仍活跃连接则保留持久化状态供更新重启后无损接管。
+    func cleanupBeforeTermination() {
+        _ = seamlessEngine.stopServerIfUnattached(forceWhenNoDesktop: true)
     }
 
     private func startTimer() {
@@ -419,6 +477,21 @@ final class AppModel: ObservableObject {
         }
         checkScheduledWakeUp(now: now)
         checkAutoRelayIfNeeded(now: now)
+        // 后台兜底巡检：若本地托管后端已无桌面端连接，立刻回收释放会话锁
+        if seamlessEngine.currentPid != nil {
+            let engine = seamlessEngine
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let stopped = engine.stopServerIfUnattached(forceWhenNoDesktop: true)
+                let attached = !stopped && engine.isDesktopAttachedToSeamless()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if self.cachedSeamlessAttached != attached {
+                        self.cachedSeamlessAttached = attached
+                        self.refreshRuntimeState()
+                    }
+                }
+            }
+        }
     }
 
     private func refreshRuntimeState() {
@@ -920,6 +993,7 @@ final class AppModel: ObservableObject {
         if !enabled {
             seamlessModeEnabled = false
             autoRelayEnabled = false
+            cachedSeamlessAttached = false
             defaults.set(false, forKey: seamlessModeEnabledKey)
             defaults.set(false, forKey: autoRelayEnabledKey)
             autoRelayStatusText = nil
@@ -1000,6 +1074,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             switch result {
             case .success(let port):
+                self.cachedSeamlessAttached = true
                 self.seamlessEngineState = .ready(port: port)
                 self.isChatGPTRunning = true
                 self.lastMessage = "⚡ 无感切号与安全自动接力已开启（以后切号不再重启客户端）"
@@ -1738,15 +1813,51 @@ final class AppModel: ObservableObject {
     }
 
     func openChatGPT() {
-        if seamlessModeEnabled {
-            activateSeamlessDesktopChannel(restartIfAlreadyRunning: !isDesktopAttachedToSeamless())
-        } else {
+        guard seamlessModeEnabled else {
             CodexService.activateChatGPT()
+            return
+        }
+        if !chatGPTRunning() {
+            // 桌面端未启动：直接通过无感通道冷启动，无需确认
+            activateSeamlessDesktopChannel(restartIfAlreadyRunning: false)
+            return
+        }
+        if isDesktopAttachedToSeamless() {
+            // 已连入无感通道：仅切到前景窗口，绝不重启
+            CodexService.activateChatGPT()
+            return
+        }
+        // 桌面端已在普通模式下运行：绝不静默强杀，弹窗让用户选择仅切到窗口或重启接入
+        guard NSApp != nil else {
+            CodexService.activateChatGPT()
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let alert = NSAlert()
+            alert.messageText = "当前 Codex 正在普通模式下运行"
+            alert.informativeText = "如需接入「免重启无感切号」，需要重启一次当前的 Codex 桌面端（如有运行中的任务建议先选择“仅切到窗口”）。"
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "仅切到窗口")
+            alert.addButton(withTitle: "重启一次并接入")
+            let handle: (NSApplication.ModalResponse) -> Void = { resp in
+                if resp == .alertSecondButtonReturn {
+                    self.activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+                } else {
+                    CodexService.activateChatGPT()
+                }
+            }
+            if let window = NSApp.keyWindow {
+                alert.beginSheetModal(for: window, completionHandler: handle)
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                handle(alert.runModal())
+            }
         }
     }
 
     func quit() {
-        seamlessEngine.stopServer()
+        cleanupBeforeTermination()
         NSApp.terminate(nil)
     }
 

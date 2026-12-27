@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text.Json;
 
 namespace CodexDeck.Services;
 
@@ -15,21 +17,32 @@ public sealed record AutoRelayDecision(
     AccountInfo? Target = null,
     string? Reason = null);
 
+public sealed record PersistedSeamlessServer(int Pid, int Port, long StartedAtUnix);
+
 /// <summary>
 /// Windows 端官方合法免重启热切号引擎与安全自动接力保护（与 macOS 端同架构）：
-/// 1. 托管官方原版 `codex app-server --listen ws://127.0.0.1:&lt;port&gt;` 本地回环进程；
-/// 2. 启动桌面端时注入官方原生环境变量 `CODEX_APP_SERVER_WS_URL=ws://127.0.0.1:&lt;port&gt;`，
-///    切号时仅热重启后台 `app-server`（~2 秒），桌面端窗口不关闭、自动重连即生效新账号；
-/// 3. 内置 5 道防封号护栏：触底阈值（≤5% 或归零）、会话忙碌检测、1 小时最多 2 次冷却、≥15 分钟间隔、仅用官方原版二进制。
+/// 1. 托管官方原版 `codex app-server --listen ws://127.0.0.1:&lt;port&gt;` 本地回环进程并持久化 `(pid, port)`；
+/// 2. 启动时自动接管仍有桌面端 TCP ESTABLISHED 连接的活跃后端，并彻底清理无连接的孤儿进程树释放会话独占锁；
+/// 3. 切号时彻底终止旧后端进程树并原地重启（~1–2 秒），桌面端窗口不关闭、自动重连即生效新账号；
+/// 4. 内置 5 道防封号护栏：触底阈值（≤5% 或归零）、会话忙碌检测、1 小时最多 2 次冷却、≥15 分钟间隔、仅用官方原版二进制。
 /// </summary>
 public sealed class SeamlessSwitchEngine : IDisposable
 {
     public const int DefaultPort = 18791;
+    public const int MaxManagedPort = 18815;
 
     private readonly object _lock = new();
     private Process? _serverProcess;
+    private int? _managedPid;
     private int _activePort = DefaultPort;
+    private DateTimeOffset _lastSpawnedAt = DateTimeOffset.MinValue;
     private bool _launchedDesktopInSeamlessMode;
+    private readonly string _statePath;
+
+    public SeamlessSwitchEngine(string? statePath = null)
+    {
+        _statePath = statePath ?? Path.Combine(SettingsStore.DataDirectory, "seamless-server.json");
+    }
 
     public int Port
     {
@@ -58,28 +71,99 @@ public sealed class SeamlessSwitchEngine : IDisposable
     public bool IsServerRunning()
     {
         Process? proc;
+        int? pid;
         int p;
         lock (_lock)
         {
             proc = _serverProcess;
+            pid = _managedPid;
             p = _activePort;
         }
         if (proc is not null && !proc.HasExited)
+            return IsLoopbackPortOpen(p);
+        if (pid is int existingPid && IsCodexProcessAlive(existingPid))
             return IsLoopbackPortOpen(p);
         return false;
     }
 
     public bool IsDesktopAttachedToSeamless()
     {
+        bool launched;
+        int p;
+        DateTimeOffset spawned;
         lock (_lock)
         {
-            if (!_launchedDesktopInSeamlessMode) return false;
+            launched = _launchedDesktopInSeamlessMode;
+            p = _activePort;
+            spawned = _lastSpawnedAt;
         }
-        return IsServerRunning();
+        if (!IsServerRunning()) return false;
+        if (launched && (DateTimeOffset.UtcNow - spawned).TotalSeconds < 15)
+            return true;
+        if (HasEstablishedClient(p))
+        {
+            lock (_lock) { _launchedDesktopInSeamlessMode = true; }
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 启动时对账：若上次托管的后端仍在服务已连接的桌面端，无损接管；若已断开成为孤儿，立刻整树终止释放会话锁。
+    /// </summary>
+    public bool ReconcileExistingServerOnStartup()
+    {
+        var saved = LoadPersistedState();
+        if (saved is null) return false;
+        if (!IsCodexProcessAlive(saved.Pid) || !IsLoopbackPortOpen(saved.Port))
+        {
+            ClearPersistedState();
+            return false;
+        }
+        if (HasEstablishedClient(saved.Port))
+        {
+            lock (_lock)
+            {
+                _managedPid = saved.Pid;
+                _activePort = saved.Port;
+                _launchedDesktopInSeamlessMode = true;
+                _lastSpawnedAt = DateTimeOffset.UtcNow.AddSeconds(-30);
+            }
+            return true;
+        }
+        TerminatePidTree(saved.Pid);
+        ClearPersistedState();
+        return false;
+    }
+
+    /// <summary>
+    /// 若已无任何桌面端客户端连接，立刻停止托管后端并释放会话锁；若仍有活跃客户端连接则保持存活不中断任务。
+    /// </summary>
+    public bool StopServerIfUnattached()
+    {
+        int p;
+        DateTimeOffset spawned;
+        bool hasManaged;
+        lock (_lock)
+        {
+            p = _activePort;
+            spawned = _lastSpawnedAt;
+            hasManaged = (_serverProcess is not null && !_serverProcess.HasExited) || _managedPid.HasValue;
+        }
+        if (!hasManaged) return false;
+        if ((DateTimeOffset.UtcNow - spawned).TotalSeconds < 15) return false;
+        if (!HasEstablishedClient(p))
+        {
+            StopServer();
+            return true;
+        }
+        return false;
     }
 
     public int EnsureServerRunning(int preferredPort = DefaultPort)
     {
+        if (IsServerRunning()) return Port;
+        ReconcileExistingServerOnStartup();
         if (IsServerRunning()) return Port;
         var codexBin = ResolveOfficialCodexBinary()
             ?? throw new InvalidOperationException("未检测到官方 codex 可执行文件，请先安装 Codex CLI 或桌面端。");
@@ -103,7 +187,6 @@ public sealed class SeamlessSwitchEngine : IDisposable
         int port = EnsureServerRunning();
         var wsUrl = $"ws://127.0.0.1:{port}";
 
-        // 通过设置当前用户级启动子进程环境拉起 ChatGPT/Codex 桌面端
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var candidates = new[]
         {
@@ -123,35 +206,51 @@ public sealed class SeamlessSwitchEngine : IDisposable
             Process.Start(new ProcessStartInfo("https://chatgpt.com") { UseShellExecute = true });
         }
 
-        lock (_lock) { _launchedDesktopInSeamlessMode = true; }
+        lock (_lock)
+        {
+            _launchedDesktopInSeamlessMode = true;
+            _lastSpawnedAt = DateTimeOffset.UtcNow;
+        }
         return port;
     }
 
     public void StopServer()
     {
         Process? proc;
+        int? pid;
         lock (_lock)
         {
             proc = _serverProcess;
+            pid = proc?.Id ?? _managedPid;
             _serverProcess = null;
+            _managedPid = null;
+            _launchedDesktopInSeamlessMode = false;
         }
-        if (proc is null) return;
-        try
+        if (proc is not null)
         {
-            if (!proc.HasExited)
+            try
             {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(2500);
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(2500);
+                }
             }
+            catch { }
+            finally { proc.Dispose(); }
         }
-        catch { }
-        finally
+        else if (pid is int existingPid)
         {
-            proc.Dispose();
+            TerminatePidTree(existingPid);
         }
+        ClearPersistedState();
     }
 
-    public void Dispose() => StopServer();
+    public void Dispose()
+    {
+        // 若仍有桌面端活跃连接，保留状态文件供重启后接管；若无连接则立刻清理防止孤儿锁
+        StopServerIfUnattached();
+    }
 
     private void SpawnServer(string codexBinary, int port)
     {
@@ -171,7 +270,6 @@ public sealed class SeamlessSwitchEngine : IDisposable
         var proc = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动官方 codex app-server。");
 
-        // 异步丢弃输出流避免管道满阻塞
         _ = Task.Run(() => { try { _ = proc.StandardOutput.ReadToEnd(); } catch { } });
         _ = Task.Run(() => { try { _ = proc.StandardError.ReadToEnd(); } catch { } });
 
@@ -182,11 +280,15 @@ public sealed class SeamlessSwitchEngine : IDisposable
                 throw new InvalidOperationException($"官方 app-server 启动后意外退出（退出码 {proc.ExitCode}）。");
             if (IsLoopbackPortOpen(port))
             {
+                var now = DateTimeOffset.UtcNow;
                 lock (_lock)
                 {
                     _serverProcess = proc;
+                    _managedPid = proc.Id;
                     _activePort = port;
+                    _lastSpawnedAt = now;
                 }
+                SavePersistedState(new PersistedSeamlessServer(proc.Id, port, now.ToUnixTimeSeconds()));
                 return;
             }
             Thread.Sleep(80);
@@ -195,6 +297,74 @@ public sealed class SeamlessSwitchEngine : IDisposable
         try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
         proc.Dispose();
         throw new TimeoutException("等待本地 WebSocket app-server 就绪超时。");
+    }
+
+    // MARK: - Persistence & Process Helpers
+
+    private PersistedSeamlessServer? LoadPersistedState()
+    {
+        try
+        {
+            if (!File.Exists(_statePath)) return null;
+            return JsonSerializer.Deserialize<PersistedSeamlessServer>(File.ReadAllText(_statePath));
+        }
+        catch { return null; }
+    }
+
+    private void SavePersistedState(PersistedSeamlessServer state)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_statePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(_statePath, JsonSerializer.Serialize(state));
+        }
+        catch { }
+    }
+
+    private void ClearPersistedState()
+    {
+        try { if (File.Exists(_statePath)) File.Delete(_statePath); } catch { }
+    }
+
+    private static bool IsCodexProcessAlive(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited && p.ProcessName.Contains("codex", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static void TerminatePidTree(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            if (!p.HasExited && p.ProcessName.Contains("codex", StringComparison.OrdinalIgnoreCase))
+            {
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(2500);
+            }
+        }
+        catch { }
+    }
+
+    public static bool HasEstablishedClient(int port)
+    {
+        try
+        {
+            var conns = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections();
+            return conns.Any(c =>
+                c.State == TcpState.Established
+                && c.LocalEndPoint.Address.Equals(System.Net.IPAddress.Loopback)
+                && c.LocalEndPoint.Port == port);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // MARK: - Anti-Ban Safety Guardrails
@@ -292,7 +462,7 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
     public static int PickAvailableLoopbackPort(int preferred)
     {
-        for (int candidate = preferred; candidate < preferred + 20; candidate++)
+        for (int candidate = preferred; candidate <= MaxManagedPort; candidate++)
         {
             if (!IsLoopbackPortOpen(candidate))
                 return candidate;

@@ -95,9 +95,17 @@ public sealed partial class MainWindow : Window
         {
             CheckScheduledWakeUp();
             CheckAutoRelayIfNeeded();
+            _ = ReconcileOrCleanSeamlessAsync();
         };
         _wakeUpTimer.Start();
 
+        Closed += (_, _) =>
+        {
+            _wakeUpTimer.Stop();
+            _seamlessEngine.Dispose();
+        };
+
+        _ = ReconcileSeamlessOnStartupAsync();
         _ = LoadAccountsAsync(refreshApi: false);
         _ = LoadTokenStatsAsync();
         _ = LoadQuotaHistoryAsync();
@@ -1388,6 +1396,18 @@ public sealed partial class MainWindow : Window
 
     private async void OnSeamlessLaunchClicked(object sender, RoutedEventArgs e) =>
         await ActivateSeamlessChannelAsync();
+
+    private async Task ReconcileSeamlessOnStartupAsync()
+    {
+        await Task.Run(() => _seamlessEngine.ReconcileExistingServerOnStartup());
+        RefreshSeamlessUI();
+    }
+
+    private async Task ReconcileOrCleanSeamlessAsync()
+    {
+        var stopped = await Task.Run(() => _seamlessEngine.StopServerIfUnattached());
+        if (stopped) RefreshSeamlessUI();
+    }
 
     private async Task ActivateSeamlessChannelAsync()
     {

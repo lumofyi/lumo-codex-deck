@@ -293,6 +293,9 @@ try
         okDecision.Kind == AutoRelayOutcomeKind.ShouldRelay && okDecision.Target?.AccountKey == "u2");
     Assert("SeamlessSwitchEngine builds ws://127.0.0.1 args",
         SeamlessSwitchEngine.BuildAppServerArguments(18791).Contains("ws://127.0.0.1:18791"));
+    using var isolatedSeamless = new SeamlessSwitchEngine(Path.Combine(tmpDir, "seamless-test.json"));
+    Assert("SeamlessSwitchEngine startup reconcile safe when empty", !isolatedSeamless.ReconcileExistingServerOnStartup());
+    Assert("SeamlessSwitchEngine stopIfUnattached false when idle", !isolatedSeamless.StopServerIfUnattached());
 }
 finally
 {

@@ -354,4 +354,11 @@ waitUntil { !seamlessModel2.isSwitching && !seamlessModel2.isRefreshing }
 precondition(hotRestartCalls == 1, "Expected exactly 1 backend hot-restart, got \(hotRestartCalls)")
 UserDefaults.standard.removeObject(forKey: "seamlessModeEnabled")
 
+// 7) 孤儿后端校验：isManagedCodexProcess 绝不能误判普通 PID（例如当前测试进程自身）
+precondition(!SeamlessSwitchEngine.isManagedCodexProcess(pid: ProcessInfo.processInfo.processIdentifier, expectedPort: 18791))
+// 持久化状态文件在无连接调用 stopServerIfUnattached 时能安全清理
+let fakeStateFile = tokenDir.appendingPathComponent("seamless-server-test.json")
+let isolatedEng = SeamlessSwitchEngine(stateFileURL: fakeStateFile)
+precondition(!isolatedEng.stopServerIfUnattached())
+
 print("Account regression tests passed")

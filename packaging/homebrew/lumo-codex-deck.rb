@@ -1,7 +1,7 @@
 cask "lumo-codex-deck" do
   arch arm: "arm64", intel: "x64"
 
-  version "2.4.2"
+  version "2.4.3"
   sha256 :no_check
 
   url "https://github.com/lumofyi/lumo-codex-deck/releases/latest/download/Lumo-CodexDeck-macOS-#{arch}.dmg"

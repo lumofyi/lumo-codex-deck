@@ -52,6 +52,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        hotkeyManager.unregister()
+        model?.cleanupBeforeTermination()
+    }
+
     // MARK: - Status item
 
     private func setupStatusItem() {
