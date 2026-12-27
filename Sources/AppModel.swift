@@ -361,17 +361,17 @@ final class AppModel: ObservableObject {
         seamlessModeEnabled = defaults.bool(forKey: seamlessModeEnabledKey)
         autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
+        let initialPlist = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
+        loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
+        notifiedTiboKeys = defaults.stringArray(forKey: notifiedTiboKeysKey) ?? []
+        notifiedLowQuotaKeys = defaults.stringArray(forKey: notifiedLowQuotaKeysKey) ?? []
         let engine = seamlessEngine
         hotRestartBackend = { try engine.hotRestartBackend() }
         isDesktopAttachedToSeamless = { [weak self] in
             guard let self else { return false }
             return self.cachedSeamlessAttached && engine.isServerRunning() && !CodexService.runningChatGPTApps().isEmpty
         }
-        let initialPlist = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
-        loginItemEnabled = FileManager.default.fileExists(atPath: initialPlist.path)
-        notifiedTiboKeys = defaults.stringArray(forKey: notifiedTiboKeysKey) ?? []
-        notifiedLowQuotaKeys = defaults.stringArray(forKey: notifiedLowQuotaKeysKey) ?? []
         if startAutomatically {
             reconcileSeamlessOnStartup()
             observeDesktopTermination()
