@@ -36,10 +36,10 @@ jobs:
 
             local TMP_NPM
             TMP_NPM=$(mktemp -d)
-            npm --prefix "${TMP_NPM}" install --no-save "${NPM_PKG}@0.4.1"
-            cp "${TMP_NPM}/node_modules/${NPM_PKG}/bin/codex-auth" "${APP_DIR}/Contents/Helpers/codex-auth"
+            (cd "${TMP_NPM}" && npm pack --silent "${NPM_PKG}@0.4.1" && tar -xzf *.tgz)
+            cp "${TMP_NPM}/package/bin/codex-auth" "${APP_DIR}/Contents/Helpers/codex-auth"
             chmod +x "${APP_DIR}/Contents/Helpers/codex-auth"
-            cp "${TMP_NPM}/node_modules/${NPM_PKG}/LICENSE" "${APP_DIR}/Contents/Resources/codex-auth-LICENSE"
+            cp "${TMP_NPM}/package/LICENSE" "${APP_DIR}/Contents/Resources/codex-auth-LICENSE"
             rm -rf "${TMP_NPM}"
 
             cp assets/Info.plist "${APP_DIR}/Contents/Info.plist"
