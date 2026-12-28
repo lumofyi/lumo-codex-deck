@@ -373,7 +373,7 @@ final class AppModel: ObservableObject {
         hotRestartBackend = { try engine.hotRestartBackend() }
         isDesktopAttachedToSeamless = { [weak self] in
             guard let self else { return false }
-            return self.cachedSeamlessAttached && engine.isServerRunning() && !CodexService.runningChatGPTApps().isEmpty
+            return self.cachedSeamlessAttached && engine.isServerProcessAlive() && !CodexService.runningChatGPTApps().isEmpty
         }
         if startAutomatically {
             reconcileSeamlessOnStartup()
@@ -421,6 +421,7 @@ final class AppModel: ObservableObject {
     }
 
     /// 监听 ChatGPT / Codex 桌面端退出事件：桌面端一关闭立刻回收本地托管后端并释放会话独占锁。
+    /// 注意：若正处于本工具主动重启接入无感通道或热切宽限期，绝不触发清理（根治 ECONNREFUSED 竞态）！
     private func observeDesktopTermination() {
         desktopTerminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
@@ -432,10 +433,13 @@ final class AppModel: ObservableObject {
             let bid = app?.bundleIdentifier ?? ""
             guard bid == CodexService.chatGPTBundleID || bid.hasPrefix(CodexService.chatGPTBundleID + ".") else { return }
             let engine = self.seamlessEngine
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard !engine.isTransitioningOrInGracePeriod else { return }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard !engine.isTransitioningOrInGracePeriod else { return }
                 let stopped = engine.stopServerIfUnattached(forceWhenNoDesktop: true)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    guard !engine.isTransitioningOrInGracePeriod else { return }
                     if stopped || CodexService.runningChatGPTApps().isEmpty {
                         self.cachedSeamlessAttached = false
                         self.seamlessEngineState = .inactive
@@ -480,10 +484,11 @@ final class AppModel: ObservableObject {
         }
         checkScheduledWakeUp(now: now)
         checkAutoRelayIfNeeded(now: now)
-        // 后台兜底巡检：若本地托管后端已无桌面端连接，立刻回收释放会话锁
-        if seamlessEngine.currentPid != nil {
+        // 后台兜底巡检：若本地托管后端已无桌面端连接，立刻回收释放会话锁（过渡/宽限期内跳过）
+        if seamlessEngine.currentPid != nil && !seamlessEngine.isTransitioningOrInGracePeriod {
             let engine = seamlessEngine
             DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard !engine.isTransitioningOrInGracePeriod else { return }
                 let stopped = engine.stopServerIfUnattached(forceWhenNoDesktop: true)
                 let attached = !stopped && engine.isDesktopAttachedToSeamless()
                 DispatchQueue.main.async { [weak self] in
@@ -505,7 +510,7 @@ final class AppModel: ObservableObject {
         if seamlessModeEnabled {
             if isDesktopAttachedToSeamless() {
                 seamlessEngineState = .ready(port: seamlessEngine.port)
-            } else if seamlessEngine.isServerRunning() {
+            } else if seamlessEngine.isServerProcessAlive() {
                 seamlessEngineState = .ready(port: seamlessEngine.port)
             } else if case .starting = seamlessEngineState {
                 // keep starting

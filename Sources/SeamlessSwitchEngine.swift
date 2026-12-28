@@ -63,11 +63,42 @@ final class SeamlessSwitchEngine {
     private var managedPid: Int32?
     private var activePort: Int = SeamlessSwitchEngine.defaultPort
     private var lastSpawnedAt: Date = .distantPast
+    private var graceDeadline: Date = .distantPast
+    private var isTransitioning = false
     private var launchedDesktopInSeamlessMode = false
     private let customStateURL: URL?
 
     init(stateFileURL: URL? = nil) {
         self.customStateURL = stateFileURL
+    }
+
+    /// 当正在接入无感通道、重启旧桌面端或热重载后端（及随后 25 秒握手宽限期）时返回 `true`。
+    /// 此期间绝不允许退出监听或后台巡检误杀刚刚启动的 `codex app-server`！
+    var isTransitioningOrInGracePeriod: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isTransitioning || Date() < graceDeadline
+    }
+
+    /// 供单元测试与内部流程显式设置过渡/宽限保护窗口。
+    func beginTransition(graceSeconds: TimeInterval = 30) {
+        lock.lock()
+        isTransitioning = true
+        let next = Date().addingTimeInterval(graceSeconds)
+        if next > graceDeadline { graceDeadline = next }
+        lock.unlock()
+    }
+
+    func endTransition(extendGraceSeconds: TimeInterval = 25) {
+        lock.lock()
+        isTransitioning = false
+        if extendGraceSeconds > 0 {
+            let next = Date().addingTimeInterval(extendGraceSeconds)
+            if next > graceDeadline { graceDeadline = next }
+        } else {
+            graceDeadline = .distantPast
+        }
+        lock.unlock()
     }
 
     private var resolvedStateURL: URL {
@@ -134,6 +165,21 @@ final class SeamlessSwitchEngine {
         return args
     }
 
+    /// 轻量级零 Socket 存活检测（供 SwiftUI 高频渲染使用，绝不在主线程频繁向 WebSocket 端口发起空 TCP 连接）。
+    func isServerProcessAlive() -> Bool {
+        lock.lock()
+        let proc = serverProcess
+        let pid = managedPid
+        lock.unlock()
+        if let proc, proc.isRunning {
+            return true
+        }
+        if let pid, pid > 1, kill(pid, 0) == 0 {
+            return true
+        }
+        return false
+    }
+
     /// 检测本地托管的 `codex app-server`（无论是当前进程拉起还是更新重启后接管）是否存活且 TCP 端口可连。
     func isServerRunning() -> Bool {
         lock.lock()
@@ -151,15 +197,17 @@ final class SeamlessSwitchEngine {
     }
 
     /// 检查当前运行中的 ChatGPT 桌面端是否正在使用本无感通道。
-    /// 通过实际托管状态 + 本地回环端口存活 + ChatGPT 运行态综合判断；若刚启动超过 15 秒则进一步核实是否有真实 TCP 连接。
+    /// 通过实际托管状态 + 本地回环端口存活 + ChatGPT 运行态综合判断；过渡/宽限期内直接视为活跃，避免握手尚未完成时闪回未接入。
     func isDesktopAttachedToSeamless() -> Bool {
         lock.lock()
         let launched = launchedDesktopInSeamlessMode
         let p = activePort
         let spawnedAt = lastSpawnedAt
+        let transitioning = isTransitioning
+        let grace = graceDeadline
         lock.unlock()
-        guard isServerRunning(), !CodexService.runningChatGPTApps().isEmpty else { return false }
-        if launched && Date().timeIntervalSince(spawnedAt) < 15 {
+        guard isServerProcessAlive(), !CodexService.runningChatGPTApps().isEmpty else { return false }
+        if transitioning || Date() < grace || (launched && Date().timeIntervalSince(spawnedAt) < 25) {
             return true
         }
         if Self.hasEstablishedClient(onPort: p) {
@@ -217,18 +265,24 @@ final class SeamlessSwitchEngine {
     }
 
     /// 当 ChatGPT 桌面端退出或无任何活跃连接时，立即停止托管后端并释放全部会话独占锁。
-    /// 若桌面端仍在连接使用中，则保持存活避免中断任务。
+    /// 若正处于启动/重启/热切过渡期或 25 秒握手宽限期，或桌面端仍在连接使用中，则绝不误杀！
     @discardableResult
     func stopServerIfUnattached(forceWhenNoDesktop: Bool = true) -> Bool {
         lock.lock()
         let p = activePort
         let spawnedAt = lastSpawnedAt
+        let transitioning = isTransitioning
+        let grace = graceDeadline
         let hasManaged = (serverProcess?.isRunning == true) || (managedPid != nil)
         lock.unlock()
         guard hasManaged else { return false }
 
-        // 刚刚拉起桌面端的 12 秒宽限期内不误杀，等待 Electron 完成 WebSocket 握手
-        if Date().timeIntervalSince(spawnedAt) < 12 && !CodexService.runningChatGPTApps().isEmpty {
+        // 铁律：正在重启旧桌面端、拉起新桌面端或热重载后端期间（含 25 秒握手宽限），
+        // 即使瞬间 runningChatGPTApps() 为空，也绝不能杀掉刚拉起的后端（根治 ECONNREFUSED 127.0.0.1:18791）！
+        if transitioning || Date() < grace {
+            return false
+        }
+        if Date().timeIntervalSince(spawnedAt) < 20 && !CodexService.runningChatGPTApps().isEmpty {
             return false
         }
 
@@ -243,12 +297,12 @@ final class SeamlessSwitchEngine {
     /// 确保本地 WebSocket `codex app-server` 已启动就绪，返回监听端口。
     @discardableResult
     func ensureServerRunning(preferredPort: Int = SeamlessSwitchEngine.defaultPort) throws -> Int {
-        if isServerRunning() {
+        if isServerRunning() && Self.isServerHTTPReady(port: port) {
             return port
         }
         // 拉起新后端前，先彻底清扫任何已断开连接的孤儿后端，避免多开锁冲突与端口漂移
         _ = reconcileExistingServersOnStartup()
-        if isServerRunning() {
+        if isServerRunning() && Self.isServerHTTPReady(port: port) {
             return port
         }
         guard let codexBin = Self.resolveOfficialCodexBinary() else {
@@ -261,7 +315,8 @@ final class SeamlessSwitchEngine {
     }
 
     /// 热重启后台 `codex app-server`（在相同 `ws://127.0.0.1:<port>` 上重新拉起），
-    /// 先彻底终止旧后端及其子进程树释放全部会话锁，再立刻原地拉起，并保留无感接入态与重连宽限期，桌面端窗口不关闭、自动重连生效新账号！
+    /// 先彻底终止旧后端及其子进程树释放全部会话锁，再立刻原地拉起（失败自动重试一次），
+    /// 全程持有过渡锁防止被后台巡检误杀，桌面端窗口不关闭、自动重连生效新账号！
     func hotRestartBackend() throws {
         guard let codexBin = Self.resolveOfficialCodexBinary() else {
             throw CodexServiceError.commandFailed("未找到官方 Codex 内核")
@@ -271,11 +326,24 @@ final class SeamlessSwitchEngine {
         let targetPort = activePort
         lock.unlock()
 
-        stopServer()
-        // 留出 150ms 给内核释放 TCP 端口监听与文件锁
-        Thread.sleep(forTimeInterval: 0.15)
-        try spawnServer(codexBinary: codexBin, port: targetPort)
+        beginTransition(graceSeconds: 30)
+        var succeeded = false
+        defer {
+            endTransition(extendGraceSeconds: succeeded ? 25 : 0)
+        }
 
+        stopServer(preserveTransition: true)
+        // 留出 200ms 给内核释放 TCP 端口监听与文件锁
+        Thread.sleep(forTimeInterval: 0.20)
+        do {
+            try spawnServer(codexBinary: codexBin, port: targetPort)
+        } catch {
+            // 若旧端口刚处于短暂 TIME_WAIT / 退出收尾，延迟 0.6s 原端口重试一次，防止客户端连不上原 WS 地址
+            Thread.sleep(forTimeInterval: 0.60)
+            try spawnServer(codexBinary: codexBin, port: targetPort)
+        }
+
+        succeeded = true
         if wasAttached {
             lock.lock()
             launchedDesktopInSeamlessMode = true
@@ -285,29 +353,48 @@ final class SeamlessSwitchEngine {
     }
 
     /// 以官方 WebSocket 通道启动（或一次性重启切入）ChatGPT 桌面端。
-    /// 之后只要保持在此模式，后续所有切号均不再重启桌面端客户端。
+    /// 正确顺序（根治 ECONNREFUSED 竞态）：
+    /// 1. 立即上过渡锁（30s 宽限），阻断 `didTerminateApplicationNotification` 与后台巡检误杀；
+    /// 2. 先优雅关闭旧普通模式 ChatGPT 并等待完全退出（释放全部 `~/.codex` 会话与 SQLite 锁）；
+    /// 3. 再启动官方 `codex app-server` 并等待 `/readyz` HTTP 就绪；
+    /// 4. 最后注入 `CODEX_APP_SERVER_WS_URL` 启动新桌面端并续期 25 秒握手宽限。
     func launchDesktopWithSeamlessChannel(restartIfAlreadyRunning: Bool, completion: @escaping (Result<Int, Error>) -> Void) {
+        beginTransition(graceSeconds: 35)
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let p = try self.ensureServerRunning()
                 let running = CodexService.runningChatGPTApps()
                 if !running.isEmpty && !restartIfAlreadyRunning && self.isDesktopAttachedToSeamless() {
+                    let existingPort = self.port
+                    self.endTransition(extendGraceSeconds: 10)
                     DispatchQueue.main.async {
                         CodexService.activateChatGPT()
-                        completion(.success(p))
+                        completion(.success(existingPort))
                     }
                     return
                 }
+
+                // 1) 必须先退出旧普通模式桌面端，避免它退出时触发清理通知，也避免新旧后端抢占 ~/.codex 文件锁
                 if !running.isEmpty {
                     for app in running { app.terminate() }
-                    let deadline = Date().addingTimeInterval(5)
+                    let deadline = Date().addingTimeInterval(6)
                     while Date() < deadline && !CodexService.runningChatGPTApps().isEmpty {
                         Thread.sleep(forTimeInterval: 0.12)
                     }
                     if !CodexService.runningChatGPTApps().isEmpty {
-                        throw CodexServiceError.commandFailed("ChatGPT 未能在 5 秒内退出，请保存工作后重试切入无感通道")
+                        self.endTransition(extendGraceSeconds: 0)
+                        throw CodexServiceError.commandFailed("ChatGPT 未能在 6 秒内退出，请保存工作后重试切入无感通道")
                     }
-                    Thread.sleep(forTimeInterval: 0.18)
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+
+                // 2) 旧桌面端已彻底退出，现在拉起本地官方 WebSocket app-server 并等待 /readyz 真正就绪
+                let p = try self.ensureServerRunning()
+
+                // 3) 拉起桌面端前最后一次实检后端存活且端口已就绪，杜绝向桌面端传入死端口
+                guard self.isServerProcessAlive() && Self.isServerHTTPReady(port: p) else {
+                    self.stopServer()
+                    self.endTransition(extendGraceSeconds: 0)
+                    throw CodexServiceError.commandFailed("本地 WebSocket 后端未能稳定就绪，已中止重启以避免报错")
                 }
 
                 let config = NSWorkspace.OpenConfiguration()
@@ -320,6 +407,8 @@ final class SeamlessSwitchEngine {
 
                 NSWorkspace.shared.openApplication(at: CodexService.chatGPTAppURL, configuration: config) { _, error in
                     if let error {
+                        self.stopServer()
+                        self.endTransition(extendGraceSeconds: 0)
                         DispatchQueue.main.async { completion(.failure(error)) }
                         return
                     }
@@ -327,16 +416,18 @@ final class SeamlessSwitchEngine {
                     self.launchedDesktopInSeamlessMode = true
                     self.lastSpawnedAt = Date()
                     self.lock.unlock()
+                    self.endTransition(extendGraceSeconds: 25)
                     DispatchQueue.main.async { completion(.success(p)) }
                 }
             } catch {
+                self.endTransition(extendGraceSeconds: 0)
                 DispatchQueue.main.async { completion(.failure(error)) }
             }
         }
     }
 
     /// 彻底停止本地托管的 `codex app-server` 及其全部子进程树（确保零残留、释放全部会话锁）。
-    func stopServer() {
+    func stopServer(preserveTransition: Bool = false) {
         lock.lock()
         let proc = serverProcess
         let pid = proc?.processIdentifier ?? managedPid
@@ -344,6 +435,10 @@ final class SeamlessSwitchEngine {
         serverProcess = nil
         managedPid = nil
         launchedDesktopInSeamlessMode = false
+        if !preserveTransition {
+            isTransitioning = false
+            graceDeadline = .distantPast
+        }
         lock.unlock()
 
         if let pid, pid > 0 {
@@ -379,13 +474,13 @@ final class SeamlessSwitchEngine {
         try proc.run()
         let pid = proc.processIdentifier
 
-        // 轮询等待 WebSocket 端口就绪（最长 8 秒）
-        let deadline = Date().addingTimeInterval(8)
+        // 轮询等待 WebSocket 端口监听且 /readyz HTTP 真正就绪（最长 15 秒，兼容冷启动 3–6 秒耗时）
+        let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             if !proc.isRunning {
                 throw CodexServiceError.commandFailed("官方 app-server 启动后意外退出（退出码 \(proc.terminationStatus)）")
             }
-            if Self.isLoopbackPortOpen(port) {
+            if Self.isServerHTTPReady(port: port) {
                 let nowTs = Date()
                 lock.lock()
                 self.serverProcess = proc
@@ -396,11 +491,11 @@ final class SeamlessSwitchEngine {
                 savePersistedState(PersistedSeamlessServer(pid: pid, port: port, startedAt: nowTs.timeIntervalSince1970))
                 return
             }
-            Thread.sleep(forTimeInterval: 0.08)
+            Thread.sleep(forTimeInterval: 0.12)
         }
 
         Self.terminateManagedPID(pid, expectedPort: port)
-        throw CodexServiceError.commandFailed("等待本地 WebSocket app-server 就绪超时")
+        throw CodexServiceError.commandFailed("等待本地 WebSocket app-server 就绪超时（15 秒）")
     }
 
     // MARK: - Persistence & Process-Tree Management
@@ -590,7 +685,43 @@ final class SeamlessSwitchEngine {
         return .shouldRelay(target: target, reason: reason)
     }
 
-    // MARK: - Loopback TCP helpers
+    // MARK: - Loopback TCP & HTTP Readiness Helpers
+
+    /// 通过极轻量本地回环 HTTP 请求检查 `http://127.0.0.1:<port>/readyz` 是否真正开始应答，
+    /// 确保 WebSocket 服务已完成初始化并可被 Electron 一次连上（兼容无 `/readyz` 的旧版 CLI，任何有效 HTTP 响应头均视为就绪）。
+    static func isServerHTTPReady(port: Int) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+
+        var tv = timeval(tv_sec: 0, tv_usec: 400_000)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let res = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard res == 0 else { return false }
+
+        let req = "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n"
+        let sent = req.withCString { ptr in
+            send(fd, ptr, strlen(ptr), 0)
+        }
+        guard sent > 0 else { return false }
+
+        var buf = [UInt8](repeating: 0, count: 64)
+        let n = recv(fd, &buf, buf.count, 0)
+        guard n >= 12, let head = String(bytes: buf[0..<n], encoding: .ascii) else { return false }
+        return head.hasPrefix("HTTP/1.")
+    }
 
     static func isLoopbackPortOpen(_ port: Int) -> Bool {
         let fd = socket(AF_INET, SOCK_STREAM, 0)

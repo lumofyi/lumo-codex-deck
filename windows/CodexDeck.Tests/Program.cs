@@ -302,6 +302,16 @@ try
     var polishedTibo = TiboService.PolishChineseTranslation("再加上重置有点卡住（太平洋标准时间），已传播。");
     Assert("TiboService polishes Plus reset Chinese translation",
         polishedTibo == "Plus 重置有点卡住（太平洋时间），已同步生效。", $"got {polishedTibo}");
+
+    using var guardedSeamless = new SeamlessSwitchEngine(Path.Combine(tmpDir, "seamless-guard-test.json"));
+    Assert("Seamless guard inactive initially", !guardedSeamless.IsTransitioningOrInGracePeriod);
+    guardedSeamless.BeginTransition(30);
+    Assert("Seamless guard active during transition", guardedSeamless.IsTransitioningOrInGracePeriod && !guardedSeamless.StopServerIfUnattached());
+    guardedSeamless.EndTransition(20);
+    Assert("Seamless guard stays active during grace period", guardedSeamless.IsTransitioningOrInGracePeriod && !guardedSeamless.StopServerIfUnattached());
+    guardedSeamless.EndTransition(0);
+    Assert("Seamless guard clears cleanly", !guardedSeamless.IsTransitioningOrInGracePeriod);
+    Assert("IsServerHttpReady false on closed port", !SeamlessSwitchEngine.IsServerHttpReady(19999));
 }
 finally
 {

@@ -1449,6 +1449,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ReconcileOrCleanSeamlessAsync()
     {
+        if (_seamlessEngine.IsTransitioningOrInGracePeriod) return;
         var stopped = await Task.Run(() => _seamlessEngine.StopServerIfUnattached());
         if (stopped) RefreshSeamlessUI();
     }

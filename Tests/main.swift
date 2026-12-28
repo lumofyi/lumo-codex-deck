@@ -395,4 +395,17 @@ UserDefaults.standard.removeObject(forKey: "dailyWakeUpLastDay")
 let polishedQuote = TiboService.polishChineseTranslation("再加上重置有点卡住（太平洋标准时间），已传播。", source: "Plus reset got a bit stuck (PST), mostly propagated.")
 precondition(polishedQuote == "Plus 重置有点卡住（太平洋时间），已同步生效。", "Unexpected polished quote: \(polishedQuote)")
 
+// 11) 无感通道过渡锁与宽限期防误杀校验（根治 ECONNREFUSED 127.0.0.1:18791 竞态）
+let guardedEng = SeamlessSwitchEngine(stateFileURL: tokenDir.appendingPathComponent("seamless-guard-test.json"))
+precondition(!guardedEng.isTransitioningOrInGracePeriod)
+guardedEng.beginTransition(graceSeconds: 30)
+precondition(guardedEng.isTransitioningOrInGracePeriod)
+precondition(!guardedEng.stopServerIfUnattached(forceWhenNoDesktop: true), "Must never stop server during transition!")
+guardedEng.endTransition(extendGraceSeconds: 20)
+precondition(guardedEng.isTransitioningOrInGracePeriod, "Grace period must remain active after transition!")
+precondition(!guardedEng.stopServerIfUnattached(forceWhenNoDesktop: true), "Must never stop server during grace period!")
+guardedEng.endTransition(extendGraceSeconds: 0)
+precondition(!guardedEng.isTransitioningOrInGracePeriod)
+precondition(!SeamlessSwitchEngine.isServerHTTPReady(port: 19999))
+
 print("Account regression tests passed")

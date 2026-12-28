@@ -36,12 +36,52 @@ public sealed class SeamlessSwitchEngine : IDisposable
     private int? _managedPid;
     private int _activePort = DefaultPort;
     private DateTimeOffset _lastSpawnedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _graceDeadline = DateTimeOffset.MinValue;
+    private bool _isTransitioning;
     private bool _launchedDesktopInSeamlessMode;
     private readonly string _statePath;
 
     public SeamlessSwitchEngine(string? statePath = null)
     {
         _statePath = statePath ?? Path.Combine(SettingsStore.DataDirectory, "seamless-server.json");
+    }
+
+    public bool IsTransitioningOrInGracePeriod
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _isTransitioning || DateTimeOffset.UtcNow < _graceDeadline;
+            }
+        }
+    }
+
+    public void BeginTransition(double graceSeconds = 30)
+    {
+        lock (_lock)
+        {
+            _isTransitioning = true;
+            var next = DateTimeOffset.UtcNow.AddSeconds(graceSeconds);
+            if (next > _graceDeadline) _graceDeadline = next;
+        }
+    }
+
+    public void EndTransition(double extendGraceSeconds = 25)
+    {
+        lock (_lock)
+        {
+            _isTransitioning = false;
+            if (extendGraceSeconds > 0)
+            {
+                var next = DateTimeOffset.UtcNow.AddSeconds(extendGraceSeconds);
+                if (next > _graceDeadline) _graceDeadline = next;
+            }
+            else
+            {
+                _graceDeadline = DateTimeOffset.MinValue;
+            }
+        }
     }
 
     public int Port
@@ -68,6 +108,20 @@ public sealed class SeamlessSwitchEngine : IDisposable
         "-c", "features.statsig_gates=true"
     };
 
+    public bool IsServerProcessAlive()
+    {
+        Process? proc;
+        int? pid;
+        lock (_lock)
+        {
+            proc = _serverProcess;
+            pid = _managedPid;
+        }
+        if (proc is not null && !proc.HasExited) return true;
+        if (pid is int existingPid && IsCodexProcessAlive(existingPid)) return true;
+        return false;
+    }
+
     public bool IsServerRunning()
     {
         Process? proc;
@@ -91,14 +145,18 @@ public sealed class SeamlessSwitchEngine : IDisposable
         bool launched;
         int p;
         DateTimeOffset spawned;
+        bool transitioning;
+        DateTimeOffset grace;
         lock (_lock)
         {
             launched = _launchedDesktopInSeamlessMode;
             p = _activePort;
             spawned = _lastSpawnedAt;
+            transitioning = _isTransitioning;
+            grace = _graceDeadline;
         }
-        if (!IsServerRunning()) return false;
-        if (launched && (DateTimeOffset.UtcNow - spawned).TotalSeconds < 15)
+        if (!IsServerProcessAlive() || !IsDesktopAppRunning()) return false;
+        if (transitioning || DateTimeOffset.UtcNow < grace || (launched && (DateTimeOffset.UtcNow - spawned).TotalSeconds < 25))
             return true;
         if (HasEstablishedClient(p))
         {
@@ -137,22 +195,28 @@ public sealed class SeamlessSwitchEngine : IDisposable
     }
 
     /// <summary>
-    /// 若已无任何桌面端客户端连接，立刻停止托管后端并释放会话锁；若仍有活跃客户端连接则保持存活不中断任务。
+    /// 若已无任何桌面端客户端连接，立刻停止托管后端并释放会话锁；
+    /// 过渡期或 25 秒握手宽限期内绝不误杀（根治 ECONNREFUSED 竞态）。
     /// </summary>
     public bool StopServerIfUnattached()
     {
         int p;
         DateTimeOffset spawned;
+        bool transitioning;
+        DateTimeOffset grace;
         bool hasManaged;
         lock (_lock)
         {
             p = _activePort;
             spawned = _lastSpawnedAt;
+            transitioning = _isTransitioning;
+            grace = _graceDeadline;
             hasManaged = (_serverProcess is not null && !_serverProcess.HasExited) || _managedPid.HasValue;
         }
         if (!hasManaged) return false;
-        if ((DateTimeOffset.UtcNow - spawned).TotalSeconds < 15) return false;
-        if (!HasEstablishedClient(p))
+        if (transitioning || DateTimeOffset.UtcNow < grace) return false;
+        if ((DateTimeOffset.UtcNow - spawned).TotalSeconds < 20 && IsDesktopAppRunning()) return false;
+        if (!IsDesktopAppRunning() || !HasEstablishedClient(p))
         {
             StopServer();
             return true;
@@ -162,9 +226,9 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
     public int EnsureServerRunning(int preferredPort = DefaultPort)
     {
-        if (IsServerRunning()) return Port;
+        if (IsServerRunning() && IsServerHttpReady(Port)) return Port;
         ReconcileExistingServerOnStartup();
-        if (IsServerRunning()) return Port;
+        if (IsServerRunning() && IsServerHttpReady(Port)) return Port;
         var codexBin = ResolveOfficialCodexBinary()
             ?? throw new InvalidOperationException("未检测到官方 codex 可执行文件，请先安装 Codex CLI 或桌面端。");
         int targetPort = PickAvailableLoopbackPort(preferredPort);
@@ -183,16 +247,34 @@ public sealed class SeamlessSwitchEngine : IDisposable
             wasAttached = _launchedDesktopInSeamlessMode;
             targetPort = _activePort;
         }
-        StopServer();
-        Thread.Sleep(150);
-        SpawnServer(codexBin, targetPort);
-        if (wasAttached)
+        BeginTransition(graceSeconds: 30);
+        bool ok = false;
+        try
         {
-            lock (_lock)
+            StopServer(preserveTransition: true);
+            Thread.Sleep(200);
+            try
             {
-                _launchedDesktopInSeamlessMode = true;
-                _lastSpawnedAt = DateTimeOffset.UtcNow;
+                SpawnServer(codexBin, targetPort);
             }
+            catch
+            {
+                Thread.Sleep(600);
+                SpawnServer(codexBin, targetPort);
+            }
+            ok = true;
+            if (wasAttached)
+            {
+                lock (_lock)
+                {
+                    _launchedDesktopInSeamlessMode = true;
+                    _lastSpawnedAt = DateTimeOffset.UtcNow;
+                }
+            }
+        }
+        finally
+        {
+            EndTransition(extendGraceSeconds: ok ? 25 : 0);
         }
     }
 
@@ -208,9 +290,6 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
     public int LaunchDesktopWithSeamlessChannel(bool restartIfAlreadyRunning = true)
     {
-        int port = EnsureServerRunning();
-        var wsUrl = $"ws://127.0.0.1:{port}";
-
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var candidates = new[]
         {
@@ -221,44 +300,63 @@ public sealed class SeamlessSwitchEngine : IDisposable
         if (exe is null)
             throw new InvalidOperationException("未检测到标准安装版 ChatGPT.exe / Codex.exe，暂无法注入本地 WebSocket 无感通道。");
 
-        // Windows Electron 为单实例锁：若旧普通模式窗口已在运行，必须先优雅关闭后再带 CODEX_APP_SERVER_WS_URL 重启，
-        // 否则新进程会把焦点转发给旧进程而忽略环境变量，导致无感通道假接入。
-        if (restartIfAlreadyRunning && IsDesktopAppRunning())
+        BeginTransition(graceSeconds: 35);
+        bool ok = false;
+        try
         {
-            foreach (var name in new[] { "ChatGPT", "Codex" })
+            // 1. 先关闭旧普通模式单实例窗口释放全部锁，避免与新后端冲突或 Electron 单实例锁吞掉环境变量
+            if (restartIfAlreadyRunning && IsDesktopAppRunning())
             {
-                foreach (var p in Process.GetProcessesByName(name))
+                foreach (var name in new[] { "ChatGPT", "Codex" })
                 {
-                    try
+                    foreach (var p in Process.GetProcessesByName(name))
                     {
-                        p.CloseMainWindow();
-                        if (!p.WaitForExit(3500) && !p.HasExited)
+                        try
                         {
-                            p.Kill(entireProcessTree: true);
-                            p.WaitForExit(1500);
+                            p.CloseMainWindow();
+                            if (!p.WaitForExit(3500) && !p.HasExited)
+                            {
+                                p.Kill(entireProcessTree: true);
+                                p.WaitForExit(1500);
+                            }
                         }
+                        catch { }
+                        finally { p.Dispose(); }
                     }
-                    catch { }
-                    finally { p.Dispose(); }
                 }
+                Thread.Sleep(300);
             }
-            Thread.Sleep(250);
+
+            // 2. 旧实例彻底退出后再启动本地 WebSocket app-server 并等待 /readyz 真正就绪
+            int port = EnsureServerRunning();
+            if (!IsServerProcessAlive() || !IsServerHttpReady(port))
+            {
+                StopServer(preserveTransition: true);
+                throw new InvalidOperationException("本地 WebSocket 后端未能稳定就绪，已中止重启以避免客户端报错。");
+            }
+
+            // 3. 注入官方环境变量启动桌面端
+            var wsUrl = $"ws://127.0.0.1:{port}";
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+            psi.Environment["CODEX_APP_SERVER_WS_URL"] = wsUrl;
+            psi.Environment.Remove("CODEX_APP_SERVER_FORCE_CLI");
+            Process.Start(psi);
+
+            lock (_lock)
+            {
+                _launchedDesktopInSeamlessMode = true;
+                _lastSpawnedAt = DateTimeOffset.UtcNow;
+            }
+            ok = true;
+            return port;
         }
-
-        var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
-        psi.Environment["CODEX_APP_SERVER_WS_URL"] = wsUrl;
-        psi.Environment.Remove("CODEX_APP_SERVER_FORCE_CLI");
-        Process.Start(psi);
-
-        lock (_lock)
+        finally
         {
-            _launchedDesktopInSeamlessMode = true;
-            _lastSpawnedAt = DateTimeOffset.UtcNow;
+            EndTransition(extendGraceSeconds: ok ? 25 : 0);
         }
-        return port;
     }
 
-    public void StopServer()
+    public void StopServer(bool preserveTransition = false)
     {
         Process? proc;
         int? pid;
@@ -269,6 +367,11 @@ public sealed class SeamlessSwitchEngine : IDisposable
             _serverProcess = null;
             _managedPid = null;
             _launchedDesktopInSeamlessMode = false;
+            if (!preserveTransition)
+            {
+                _isTransitioning = false;
+                _graceDeadline = DateTimeOffset.MinValue;
+            }
         }
         if (proc is not null)
         {
@@ -317,12 +420,12 @@ public sealed class SeamlessSwitchEngine : IDisposable
         _ = Task.Run(() => { try { _ = proc.StandardOutput.ReadToEnd(); } catch { } });
         _ = Task.Run(() => { try { _ = proc.StandardError.ReadToEnd(); } catch { } });
 
-        var deadline = DateTime.UtcNow.AddSeconds(8);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < deadline)
         {
             if (proc.HasExited)
                 throw new InvalidOperationException($"官方 app-server 启动后意外退出（退出码 {proc.ExitCode}）。");
-            if (IsLoopbackPortOpen(port))
+            if (IsServerHttpReady(port))
             {
                 var now = DateTimeOffset.UtcNow;
                 lock (_lock)
@@ -335,12 +438,37 @@ public sealed class SeamlessSwitchEngine : IDisposable
                 SavePersistedState(new PersistedSeamlessServer(proc.Id, port, now.ToUnixTimeSeconds()));
                 return;
             }
-            Thread.Sleep(80);
+            Thread.Sleep(120);
         }
 
         try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
         proc.Dispose();
-        throw new TimeoutException("等待本地 WebSocket app-server 就绪超时。");
+        throw new TimeoutException("等待本地 WebSocket app-server 就绪超时（15 秒）。");
+    }
+
+    public static bool IsServerHttpReady(int port)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            var ar = client.BeginConnect("127.0.0.1", port, null, null);
+            if (!ar.AsyncWaitHandle.WaitOne(400)) return false;
+            client.EndConnect(ar);
+            client.ReceiveTimeout = 400;
+            client.SendTimeout = 400;
+            var stream = client.GetStream();
+            var req = System.Text.Encoding.ASCII.GetBytes($"GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+            stream.Write(req, 0, req.Length);
+            var buf = new byte[64];
+            int n = stream.Read(buf, 0, buf.Length);
+            if (n < 12) return false;
+            var head = System.Text.Encoding.ASCII.GetString(buf, 0, n);
+            return head.StartsWith("HTTP/1.", StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // MARK: - Persistence & Process Helpers
