@@ -61,14 +61,25 @@ can_notarize() {
 notarize_file() {
   local FILE_PATH="$1"
   echo "  -> 提交 Apple 公证: $(basename "$FILE_PATH")"
+  local OUT
   if [[ -n "$NOTARY_PROFILE" ]]; then
-    xcrun notarytool submit "$FILE_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    OUT="$(xcrun notarytool submit "$FILE_PATH" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1)"
   else
-    xcrun notarytool submit "$FILE_PATH" \
+    OUT="$(xcrun notarytool submit "$FILE_PATH" \
       --apple-id "$APPLE_ID" \
       --password "$APPLE_APP_SPECIFIC_PASSWORD" \
       --team-id "$APPLE_TEAM_ID" \
-      --wait
+      --wait 2>&1)"
+  fi
+  echo "$OUT"
+  if ! grep -q "status: Accepted" <<< "$OUT"; then
+    local SUB_ID
+    SUB_ID="$(awk '/id:/ { print $2; exit }' <<< "$OUT")"
+    echo "错误：Apple 公证未通过（$(basename "$FILE_PATH")），拉取详细日志..." >&2
+    if [[ -n "$SUB_ID" && -n "$NOTARY_PROFILE" ]]; then
+      xcrun notarytool log "$SUB_ID" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+    fi
+    exit 1
   fi
 }
 

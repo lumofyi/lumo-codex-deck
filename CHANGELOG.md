@@ -2,7 +2,8 @@
 
 ## v2.4.7 (2026-12-28)
 
-### 彻底根治无感接入偶发 `ECONNREFUSED 127.0.0.1:18791` 竞态（macOS + Windows 双端同步）
+### 彻底根治无感接入偶发 `ECONNREFUSED 127.0.0.1:18791` 竞态 & Apple 官方公证（macOS + Windows 双端同步）
+- **macOS 双架构全面通过 Apple 官方公证（Notarized Developer ID）**：`arm64` 与 Intel `x64` 的 `.app`、`.zip`、`.dmg` 均完成 Apple Developer ID 正式签名 + Hardened Runtime + Apple 云端公证并装订离线票据（`stapler`），下载即用零 Gatekeeper 安全拦截弹窗。
 - **根治接入重启期间后端被误杀的竞态 Bug**：
   - 调整 `launchDesktopWithSeamlessChannel` 启动顺序为**先加 35 秒过渡保护锁 → 先优雅关闭旧普通模式 Codex 释放文件锁 → 再拉起本地 `codex app-server` 并等待 `/readyz` HTTP 200 就绪 → 最后拉起新桌面端并续期 25 秒握手宽限**，彻底杜绝旧窗口退出回调误杀刚启动的 `18791` 后端导致客户端报 `connect ECONNREFUSED`。
   - 后台退出监听与定时巡检全面识别过渡期与宽限期，绝不在重启与热切途中误停后端。

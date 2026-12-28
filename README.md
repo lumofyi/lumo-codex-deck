@@ -72,7 +72,7 @@
 
 发布包已合规内置 [`@loongphy/codex-auth`](https://github.com/Loongphy/codex-auth)（MIT 协议，详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)）对应平台的原生独立二进制文件（仅约 1.2 MB）。运行时优先调用内置版本，若找不到则自动回退到系统已安装的 `codex-auth`。
 
-> **签名说明**：macOS 发布包已采用官方 **Apple Developer ID Application** 证书与 **Hardened Runtime** 签名（并附权威时间戳）。如个别未公证测试包弹出系统提示，可在「系统设置 → 隐私与安全性」点击「仍要打开」；Windows SmartScreen 弹窗点击「更多信息 → 仍要运行」即可。
+> **官方签名与公证**：macOS 双架构（Apple Silicon + Intel）安装包已通过 **Apple Developer ID Application** 官方签名、**Hardened Runtime** 加固与 **Apple 官方公证（Notarized）**，下载拖入「应用程序」即可直接双击打开，**零安全拦截弹窗**；Windows SmartScreen 弹窗点击「更多信息 → 仍要运行」即可。
 
 ---
 
