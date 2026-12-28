@@ -1,8 +1,9 @@
 # 更新日志
 
-## v2.4.6 (2026-12-27)
+## v2.4.6 (2026-12-28)
 
-### 第二轮极限压测与线上实测修复（macOS + Windows 双端同步）
+### Apple Developer ID 官方签名与第二轮极限压测修复（macOS + Windows 双端同步）
+- **macOS 客户端全面升级 Apple Developer ID 官方签名 + Hardened Runtime**：新增 `scripts/sign-and-package-macos.sh` 与 GitHub Actions 自动签名/公证工作流，按苹果规范由内而外签名内置 `codex-auth`、主 `.app` 与双架构 `.dmg`（启用 Hardened Runtime 并附权威安全时间戳）。
 - **消除无感热切后 1–3 秒状态闪烁（双端）**：`hotRestartBackend()` 重启后端 `codex app-server` 时保留已接入态并刷新宽限计时，避免 ChatGPT / Codex 桌面端自动重连期间界面短暂闪回“未接入”。
 - **修复 Windows WinUI 3 `ContentDialog` 快速连点并发弹窗崩溃隐患**：新增统一 `ShowDialogSafeAsync` 重入保护，彻底杜绝快速双击触发 `COMException: Only a single ContentDialog can be open at any time`。
 - **升级 macOS 在线自动更新为原子备份回滚替换**：`UpdateService` 安装脚本改为先将旧版移至 `.bak` 备份再用 `ditto` 完整复制新版，若中途拷贝异常自动无损还原旧版，绝不删丢应用。

@@ -61,7 +61,7 @@
 
 No Node.js or global CLI setup required. Release artifacts bundle the standalone native binary from [`@loongphy/codex-auth`](https://github.com/Loongphy/codex-auth) under the MIT license (see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)).
 
-> **First-launch note**: Because open-source builds are currently ad-hoc signed, on macOS allow the app in *System Settings → Privacy & Security* (or run `xattr -cr "/Applications/Lumo CodexDeck.app"`). On Windows SmartScreen, choose *More info → Run anyway*.
+> **Code signing note**: macOS release builds are officially signed with an **Apple Developer ID Application** certificate with **Hardened Runtime** and a secure timestamp. On Windows SmartScreen, choose *More info → Run anyway*.
 
 ---
 

@@ -18,11 +18,53 @@ jobs:
       asset_x64: ${{ steps.pack.outputs.asset_x64 }}
     steps:
       - uses: actions/checkout@v4
+      - name: Import Apple Developer ID certificate (if configured)
+        id: cert
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${MACOS_CERTIFICATE_P12_BASE64}" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/app-signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+            echo -n "${MACOS_CERTIFICATE_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${MACOS_CERTIFICATE_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychain -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+            rm -f "${CERT_PATH}"
+            IDENTITY="${MACOS_SIGN_IDENTITY}"
+            if [[ -z "${IDENTITY}" ]]; then
+              IDENTITY="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk -F'"' '/Developer ID Application:/ { print $2; exit }')"
+            fi
+            echo "identity=${IDENTITY}" >> "$GITHUB_OUTPUT"
+            echo "has_cert=true" >> "$GITHUB_OUTPUT"
+            echo "Imported Developer ID certificate: ${IDENTITY}"
+          else
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            echo "has_cert=false" >> "$GITHUB_OUTPUT"
+            echo "No MACOS_CERTIFICATE_P12_BASE64 secret configured; falling back to ad-hoc signing."
+          fi
       - name: Build and package macOS (Apple Silicon arm64 + Intel x64)
         id: pack
+        env:
+          SIGN_IDENTITY: ${{ steps.cert.outputs.identity }}
+          HAS_CERT: ${{ steps.cert.outputs.has_cert }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+
+          can_notarize() {
+            [[ "${HAS_CERT}" == "true" && -n "${APPLE_ID}" && -n "${APPLE_APP_SPECIFIC_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]
+          }
 
           build_arch() {
             local ARCH="$1"
@@ -51,10 +93,28 @@ jobs:
               -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon \
               -o "${APP_DIR}/Contents/MacOS/CodexSwitch"
             xattr -cr "${APP_DIR}"
-            codesign --force --deep --sign - "${APP_DIR}"
+
+            if [[ "${HAS_CERT}" == "true" ]]; then
+              codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${APP_DIR}/Contents/Helpers/codex-auth"
+              codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${APP_DIR}"
+              codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+            else
+              codesign --force --deep --sign - "${APP_DIR}"
+            fi
 
             local ZIP_NAME="Lumo-CodexDeck-${VERSION}-macOS-${ARCH}.zip"
             ditto -c -k --keepParent "${APP_DIR}" "build/${ZIP_NAME}"
+
+            if can_notarize; then
+              xcrun notarytool submit "build/${ZIP_NAME}" \
+                --apple-id "${APPLE_ID}" \
+                --password "${APPLE_APP_SPECIFIC_PASSWORD}" \
+                --team-id "${APPLE_TEAM_ID}" \
+                --wait
+              xcrun stapler staple "${APP_DIR}"
+              rm -f "build/${ZIP_NAME}"
+              ditto -c -k --keepParent "${APP_DIR}" "build/${ZIP_NAME}"
+            fi
 
             local DMG_STAGE
             DMG_STAGE=$(mktemp -d)
@@ -62,6 +122,19 @@ jobs:
             ln -s /Applications "${DMG_STAGE}/Applications"
             hdiutil create -volname "Lumo CodexDeck" -srcfolder "${DMG_STAGE}" -ov -format UDZO "build/Lumo-CodexDeck-macOS-${ARCH}.dmg"
             rm -rf "${DMG_STAGE}"
+
+            if [[ "${HAS_CERT}" == "true" ]]; then
+              codesign --force --timestamp --sign "${SIGN_IDENTITY}" "build/Lumo-CodexDeck-macOS-${ARCH}.dmg"
+              if can_notarize; then
+                xcrun notarytool submit "build/Lumo-CodexDeck-macOS-${ARCH}.dmg" \
+                  --apple-id "${APPLE_ID}" \
+                  --password "${APPLE_APP_SPECIFIC_PASSWORD}" \
+                  --team-id "${APPLE_TEAM_ID}" \
+                  --wait
+                xcrun stapler staple "build/Lumo-CodexDeck-macOS-${ARCH}.dmg"
+              fi
+            fi
+
             echo "asset_${ARCH}=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
           }
 
