@@ -221,6 +221,20 @@ final class AppModel: ObservableObject {
     @Published var quotaSamples: [QuotaSamplePoint] = []
     @Published var quotaHistoryLoading = false
 
+    // 实用工具套件状态（会话记录 / 空间清理 / 配置中心 / 系统体检）
+    @Published var sessionRecords: [SessionRecord] = []
+    @Published var sessionsLoading = false
+    @Published var diskScanSummary: CodexDiskScanSummary?
+    @Published var diskScanning = false
+    @Published var diskCleaning = false
+    @Published var diskRetentionDays: Int = 14
+    @Published var diskActionStatus: String?
+    @Published var configSnapshot: CodexConfigSnapshot?
+    @Published var configActionStatus: String?
+    @Published var healthReport: CodexHealthReport?
+    @Published var healthChecking = false
+    @Published var healthActionStatus: String?
+
     @Published var loginKind: LoginKind?
     @Published var loginCode: String?
     @Published var loginStage: LoginStage = .starting
@@ -2231,6 +2245,170 @@ final class AppModel: ObservableObject {
     func quit() {
         cleanupBeforeTermination()
         NSApp.terminate(nil)
+    }
+
+    // MARK: - Codex Companion Toolkit (Sessions / Disk Cleaner / Config / Health)
+
+    func refreshSessionRecords(force: Bool = false) {
+        if sessionsLoading { return }
+        if !force && !sessionRecords.isEmpty { return }
+        sessionsLoading = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let list = SessionHistoryService.loadSessions(dayCount: 90, maxSessions: 300)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sessionRecords = list
+                self.sessionsLoading = false
+            }
+        }
+    }
+
+    func scanDiskSpace(retentionDays: Int? = nil) {
+        let days = retentionDays ?? diskRetentionDays
+        diskRetentionDays = days
+        if diskScanning { return }
+        diskScanning = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let summary = CodexCleanerService.scan(retentionDays: days)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.diskScanSummary = summary
+                self.diskScanning = false
+            }
+        }
+    }
+
+    func cleanDiskCategories(_ categories: [CodexCleanCategory]) {
+        guard !diskCleaning, !categories.isEmpty else { return }
+        diskCleaning = true
+        diskActionStatus = "正在安全释放磁盘空间…"
+        let days = diskRetentionDays
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = CodexCleanerService.clean(categories: categories)
+            let updated = CodexCleanerService.scan(retentionDays: days)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.diskCleaning = false
+                self.diskScanSummary = updated
+                if result.removedItems > 0 {
+                    self.diskActionStatus = "已释放 \(CodexCleanerService.formatBytes(result.freedBytes))（清理 \(result.removedItems) 项\(result.skippedItems > 0 ? "，跳过 \(result.skippedItems) 项受保护/占用文件" : "")）"
+                } else {
+                    self.diskActionStatus = "没有可释放的过期项目"
+                }
+            }
+        }
+    }
+
+    func refreshConfigCenter() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let snap = CodexConfigService.loadSnapshot()
+            DispatchQueue.main.async {
+                self?.configSnapshot = snap
+            }
+        }
+    }
+
+    func setMcpServerEnabled(_ name: String, enabled: Bool) {
+        do {
+            try CodexConfigService.setMcpEnabled(name: name, enabled: enabled)
+            configSnapshot = CodexConfigService.loadSnapshot()
+            configActionStatus = "已\(enabled ? "启用" : "停用") MCP「\(name)」（已自动备份 config.toml.codexdeck.bak，重开会话或重启 Codex 生效）"
+        } catch {
+            configActionStatus = "更新 MCP 失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func setPluginEnabled(_ name: String, enabled: Bool) {
+        do {
+            try CodexConfigService.setPluginEnabled(name: name, enabled: enabled)
+            configSnapshot = CodexConfigService.loadSnapshot()
+            configActionStatus = "已\(enabled ? "启用" : "停用")插件「\(name)」"
+        } catch {
+            configActionStatus = "更新插件失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func saveCoreModelConfig(model: String, reasoningEffort: String) {
+        do {
+            try CodexConfigService.updateCoreModelSettings(model: model, reasoningEffort: reasoningEffort)
+            configSnapshot = CodexConfigService.loadSnapshot()
+            configActionStatus = "已保存默认模型「\(model)」与思考深度「\(reasoningEffort)」（自动备份已留存）"
+        } catch {
+            configActionStatus = "保存模型配置失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func saveAgentsMarkdown(_ content: String) {
+        do {
+            try CodexConfigService.saveAgentsMarkdown(content)
+            configSnapshot = CodexConfigService.loadSnapshot()
+            configActionStatus = "已保存全局 AGENTS.md（自动备份 AGENTS.md.codexdeck.bak 已更新）"
+        } catch {
+            configActionStatus = "保存 AGENTS.md 失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func runHealthCheck() {
+        if healthChecking { return }
+        healthChecking = true
+        let desync = isDesktopAuthDesynced
+        let liveName = liveDesktopAccount?.displayName
+        let authName = activeAccount?.displayName
+        let managedPid = seamlessEngine.currentPid
+        let reloginCnt = accounts.filter(\.needsRelogin).count
+        let cliOk = cliInfo.isInstalled
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let report = CodexHealthService.runDiagnostics(
+                isDesktopAuthDesynced: desync,
+                liveAccountName: liveName,
+                authAccountName: authName,
+                managedSeamlessPid: managedPid,
+                reloginAccountCount: reloginCnt,
+                cliInstalled: cliOk
+            )
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.healthReport = report
+                self.healthChecking = false
+            }
+        }
+    }
+
+    func applyHealthFix(_ fix: HealthFixKind) {
+        switch fix {
+        case .none, .jumpToCleaner, .jumpToAccounts:
+            break
+        case .syncDesktopAuth:
+            syncAuthToLiveDesktopAccount()
+            healthActionStatus = "已发起凭据静默对齐"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.runHealthCheck()
+            }
+        case .killOrphanProcesses(let pids):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let count = CodexHealthService.terminateOrphanProcesses(pids)
+                DispatchQueue.main.async {
+                    self?.healthActionStatus = "已安全结束 \(count) 个孤儿进程"
+                    self?.runHealthCheck()
+                }
+            }
+        case .cleanStaleLocks(let paths):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let count = CodexHealthService.removeSafePaths(paths)
+                DispatchQueue.main.async {
+                    self?.healthActionStatus = "已安全清理 \(count) 个陈旧锁与临时文件"
+                    self?.runHealthCheck()
+                }
+            }
+        case .cleanStaleWorktrees(let paths):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let count = CodexHealthService.removeSafePaths(paths)
+                DispatchQueue.main.async {
+                    self?.healthActionStatus = "已安全清理 \(count) 个久置 Worktree"
+                    self?.runHealthCheck()
+                }
+            }
+        }
     }
 
     // MARK: - Helpers

@@ -48,17 +48,28 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Spacing="4">
-                    <TextBlock Text="导航" FontSize="10.5" FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,4" />
+                <StackPanel Grid.Row="0" Spacing="3">
+                    <TextBlock Text="核心运营" FontSize="9.5" FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,2" />
                     <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavAnalyticsBtn" Content="账单分析" Click="OnNavAnalyticsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                    <Button x:Name="NavSessionsBtn" Content="会话记录" Click="OnNavSessionsClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+
+                    <TextBlock Text="实用工具" FontSize="9.5" FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,8,0,2" />
+                    <Button x:Name="NavCleanerBtn" Content="空间清理" Click="OnNavCleanerClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                    <Button x:Name="NavConfigBtn" Content="配置中心" Click="OnNavConfigClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                    <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                 </StackPanel>
 
                 <StackPanel Grid.Row="2" Spacing="8">
@@ -603,6 +614,185 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 会话记录、效率洞察与全文检索视图 -->
+        <Grid x:Name="SessionsView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="会话记录与效率洞察" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="SessionsSummaryText" Text="统计每条会话的响应时间、Token 速度、持续时间、技能与 MCP 调用"
+                               Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button x:Name="SessionsSubagentBtn" Content="隐藏审核" Click="OnToggleSessionSubagentsClicked" Padding="8,4" FontSize="11" CornerRadius="10" />
+                    <Button Content="重新扫描" Click="OnRefreshSessionsClicked" Padding="10,4" FontSize="11" CornerRadius="10" />
+                </StackPanel>
+            </Grid>
+            <Grid Grid.Row="1" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="SessionSearchBox" PlaceholderText="全文检索提示词、项目、技能名或 MCP…" TextChanged="OnSessionSearchChanged" FontSize="11.5" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
+                    <Button x:Name="SessSortRecentBtn" Content="最近" Click="OnSessSortRecentClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
+                    <Button x:Name="SessSortCostBtn" Content="最贵" Click="OnSessSortCostClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
+                    <Button x:Name="SessSortSpeedBtn" Content="最快" Click="OnSessSortSpeedClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
+                    <Button x:Name="SessSortDurBtn" Content="最久" Click="OnSessSortDurClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
+                </StackPanel>
+            </Grid>
+            <Grid Grid.Row="2" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="300" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="SessionsListPanel" Spacing="7" />
+                </ScrollViewer>
+                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="SessionDetailPanel" Spacing="10" />
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- 空间清理（磁盘瘦身）视图 -->
+        <Grid x:Name="CleanerView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="~/.codex 磁盘瘦身与垃圾清理" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="CleanerHeaderSummary" Text="正在扫描空间占用…" FontSize="16" FontWeight="Bold" />
+                        <TextBlock x:Name="CleanerStatusText" Text="受保护清单：auth.json / config.toml / AGENTS.md / skills / 数据库永不删除"
+                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="6" HorizontalAlignment="Right">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <Button x:Name="CleanRet7Btn" Content="7天前" Click="OnCleanRet7Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
+                            <Button x:Name="CleanRet14Btn" Content="14天前" Click="OnCleanRet14Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
+                            <Button x:Name="CleanRet30Btn" Content="30天前" Click="OnCleanRet30Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
+                            <Button x:Name="CleanRet0Btn" Content="全部可清" Click="OnCleanRet0Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                            <Button Content="重新扫描" Click="OnRescanDiskClicked" Padding="10,4" FontSize="11" />
+                            <Button x:Name="CleanSelectedBtn" Content="一键释放已选" Style="{StaticResource AccentButtonStyle}"
+                                    Click="OnCleanSelectedClicked" Padding="10,4" FontSize="11" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="CleanerListPanel" Spacing="8" />
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 配置中心（MCP 开关 / 默认模型 / AGENTS.md）视图 -->
+        <Grid x:Name="ConfigView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0">
+                <StackPanel>
+                    <TextBlock Text="配置中心（MCP / 模型 / AGENTS.md）" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="ConfigStatusText" Text="每次写入自动留存 .codexdeck.bak 备份，不破坏原有注释与配置"
+                               Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <Button Content="重新加载" Click="OnReloadConfigClicked" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="10,4" FontSize="11" />
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" Padding="0,0,4,10">
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <StackPanel Spacing="8">
+                            <Grid>
+                                <TextBlock Text="默认模型与思考深度（config.toml）" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                <Button Content="保存模型配置" Style="{StaticResource AccentButtonStyle}" Click="OnSaveCoreModelClicked"
+                                        HorizontalAlignment="Right" Padding="10,4" FontSize="11" />
+                            </Grid>
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="180" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ConfigModelBox" Header="默认模型" PlaceholderText="例如 gpt-5.4 / gpt-6.3-astra" />
+                                <ComboBox x:Name="ConfigEffortCombo" Grid.Column="1" Header="思考深度" HorizontalAlignment="Stretch" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="ConfigMcpTitle" Text="MCP 服务器管理" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <StackPanel x:Name="ConfigMcpListPanel" Spacing="6" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <StackPanel Spacing="8">
+                            <Grid>
+                                <TextBlock Text="全局 AGENTS.md 规则编辑器" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                    <Button Content="+ 简体中文规范" Click="OnAppendAgentsZhClicked" Padding="8,3" FontSize="10.5" />
+                                    <Button Content="+ 改完必测规范" Click="OnAppendAgentsVerifyClicked" Padding="8,3" FontSize="10.5" />
+                                    <Button Content="保存 AGENTS.md" Style="{StaticResource AccentButtonStyle}" Click="OnSaveAgentsClicked" Padding="10,4" FontSize="11" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="ConfigAgentsBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="140" MaxHeight="240"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 系统体检（1 秒诊断与安全急救）视图 -->
+        <Grid x:Name="HealthView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="HealthScoreText" Text="--" FontSize="28" FontWeight="Bold" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="HealthOverallText" Text="正在执行 1 秒系统体检…" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock x:Name="HealthStatusText" Text="扫描孤儿进程、残留锁、久置 Worktree、账号同步与缓存膨胀"
+                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Content="重新体检" Style="{StaticResource AccentButtonStyle}"
+                            Click="OnRunHealthCheckClicked" VerticalAlignment="Center" Padding="12,5" />
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="HealthItemsPanel" Spacing="8" />
             </ScrollViewer>
         </Grid>
 

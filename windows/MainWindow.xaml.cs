@@ -154,38 +154,82 @@ public sealed partial class MainWindow : Window
         RenderAccounts(_accounts);
     }
 
+    private void HideAllRightViews()
+    {
+        MainView.Visibility = Visibility.Collapsed;
+        AnalyticsView.Visibility = Visibility.Collapsed;
+        SessionsView.Visibility = Visibility.Collapsed;
+        CleanerView.Visibility = Visibility.Collapsed;
+        ConfigView.Visibility = Visibility.Collapsed;
+        HealthView.Visibility = Visibility.Collapsed;
+        SettingsView.Visibility = Visibility.Collapsed;
+    }
+
     private void OnNavWorkbenchClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "workbench";
+        HideAllRightViews();
         MainView.Visibility = Visibility.Visible;
-        AnalyticsView.Visibility = Visibility.Collapsed;
-        SettingsView.Visibility = Visibility.Collapsed;
         ApplyWindowLayoutMode(resizeWindow: false);
     }
 
     private void OnNavPoolClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "pool";
+        HideAllRightViews();
         MainView.Visibility = Visibility.Visible;
-        AnalyticsView.Visibility = Visibility.Collapsed;
-        SettingsView.Visibility = Visibility.Collapsed;
         ApplyWindowLayoutMode(resizeWindow: false);
     }
 
     private void OnNavAnalyticsClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "analytics";
-        MainView.Visibility = Visibility.Collapsed;
-        SettingsView.Visibility = Visibility.Collapsed;
+        HideAllRightViews();
         AnalyticsView.Visibility = Visibility.Visible;
         RefreshWideSidebarSelection();
         RenderAnalyticsView();
     }
 
+    private void OnNavSessionsClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "sessions";
+        HideAllRightViews();
+        SessionsView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        _ = EnsureSessionsLoadedAsync(force: false);
+    }
+
+    private void OnNavCleanerClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "cleaner";
+        HideAllRightViews();
+        CleanerView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        if (_diskScanSummary is null) _ = ScanDiskAsync();
+        else RenderDiskCleaner();
+    }
+
+    private void OnNavConfigClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "config";
+        HideAllRightViews();
+        ConfigView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        LoadConfigCenterUI();
+    }
+
+    private void OnNavHealthClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "health";
+        HideAllRightViews();
+        HealthView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        _ = RunHealthCheckAsync();
+    }
+
     private void OnNavSettingsClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "settings";
-        AnalyticsView.Visibility = Visibility.Collapsed;
         OnOpenSettingsClicked(sender, e);
         RefreshWideSidebarSelection();
     }
@@ -196,6 +240,10 @@ public sealed partial class MainWindow : Window
         NavWorkbenchBtn.Style = _wideNavTab == "workbench" ? accentStyle : null;
         NavPoolBtn.Style = _wideNavTab == "pool" ? accentStyle : null;
         NavAnalyticsBtn.Style = _wideNavTab == "analytics" ? accentStyle : null;
+        NavSessionsBtn.Style = _wideNavTab == "sessions" ? accentStyle : null;
+        NavCleanerBtn.Style = _wideNavTab == "cleaner" ? accentStyle : null;
+        NavConfigBtn.Style = _wideNavTab == "config" ? accentStyle : null;
+        NavHealthBtn.Style = _wideNavTab == "health" ? accentStyle : null;
         NavSettingsBtn.Style = _wideNavTab == "settings" ? accentStyle : null;
         NavPoolBtn.Content = $"号池管理 ({_accounts.Count})";
         var summary = FormatPoolSummarySuffix(_accounts).TrimStart(' ', '·');
@@ -607,15 +655,13 @@ public sealed partial class MainWindow : Window
     {
         _cliInfo = CodexService.DetectCodexCli();
         RefreshCliUI();
-        MainView.Visibility = Visibility.Collapsed;
-        AnalyticsView.Visibility = Visibility.Collapsed;
+        HideAllRightViews();
         SettingsView.Visibility = Visibility.Visible;
     }
 
     private void OnCloseSettingsClicked(object sender, RoutedEventArgs e)
     {
-        SettingsView.Visibility = Visibility.Collapsed;
-        AnalyticsView.Visibility = Visibility.Collapsed;
+        HideAllRightViews();
         MainView.Visibility = Visibility.Visible;
         _wideNavTab = "workbench";
         if (_isWideMode) RefreshWideSidebarSelection();

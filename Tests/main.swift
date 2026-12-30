@@ -569,4 +569,110 @@ precondition(v4Summary.forecast.monthForecastUSD >= v4Summary.forecast.monthActu
 precondition(AppThemeSkin.allCases.count == 6 && AppAppearanceMode.allCases.count == 3, "Expected 6 skins & 3 appearance modes")
 precondition(AppThemeSkin.obsidianGold.forcedAppearance != nil && AppThemeSkin.classic.forcedAppearance == nil)
 
+// 17) 实用工具套件回归校验：空间清理安全白名单、config.toml 外科修改、系统体检与会话效率/技能/MCP 提取
+let kitHome = tokenDir.appendingPathComponent("kit-codex-home", isDirectory: true)
+try FileManager.default.createDirectory(at: kitHome.appendingPathComponent("visualizations"), withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: kitHome.appendingPathComponent("computer-use/.refresh-abc"), withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: kitHome.appendingPathComponent("computer-use/Codex Computer Use.app"), withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: kitHome.appendingPathComponent("thread-writer-locks"), withIntermediateDirectories: true)
+try FileManager.default.createDirectory(at: kitHome.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+
+let oldDate = Date().addingTimeInterval(-20 * 86400)
+let oldViz = kitHome.appendingPathComponent("visualizations/old-shot.png")
+try Data(repeating: 7, count: 4096).write(to: oldViz)
+try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldViz.path)
+let refreshFile = kitHome.appendingPathComponent("computer-use/.refresh-abc/tmp.bin")
+try Data(repeating: 3, count: 2048).write(to: refreshFile)
+try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: kitHome.appendingPathComponent("computer-use/.refresh-abc").path)
+let protectedAuth = kitHome.appendingPathComponent("auth.json")
+try Data("{\"keep\":true}".utf8).write(to: protectedAuth)
+let appBin = kitHome.appendingPathComponent("computer-use/Codex Computer Use.app/bin")
+try Data("app".utf8).write(to: appBin)
+
+precondition(!CodexCleanerService.isSafeToClean(path: protectedAuth.path, codexHome: kitHome), "Must NEVER allow cleaning auth.json")
+precondition(!CodexCleanerService.isSafeToClean(path: appBin.path, codexHome: kitHome), "Must NEVER allow cleaning .app bundle")
+precondition(CodexCleanerService.isSafeToClean(path: oldViz.path, codexHome: kitHome))
+let scanRes = CodexCleanerService.scan(retentionDays: 14, now: Date(), codexHome: kitHome)
+precondition(scanRes.totalReclaimableBytes >= 6144, "Expected >=6144 reclaimable bytes, got \(scanRes.totalReclaimableBytes)")
+let cleanTargets = scanRes.categories.filter { $0.category == .visualizations || $0.category == .computerUseRefresh }
+let cleanOut = CodexCleanerService.clean(categories: cleanTargets, codexHome: kitHome)
+precondition(cleanOut.removedItems >= 2 && FileManager.default.fileExists(atPath: protectedAuth.path) && FileManager.default.fileExists(atPath: appBin.path))
+
+// Config Center surgical TOML edit + backup
+let sampleToml = """
+model = "gpt-5.3-codex"
+model_reasoning_effort = "medium"
+
+[mcp_servers.node_repl]
+command = "/bin/node_repl"
+
+[mcp_servers.node_repl.env]
+FOO = "bar"
+
+[mcp_servers.pachat]
+url = "https://pachat.ai/mcp"
+enabled = false
+"""
+try sampleToml.write(to: kitHome.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+let snap1 = CodexConfigService.loadSnapshot(codexHome: kitHome)
+precondition(snap1.model == "gpt-5.3-codex" && snap1.reasoningEffort == "medium")
+precondition(snap1.mcpServers.count == 2, "Must ignore .env subtable; got \(snap1.mcpServers.count)")
+precondition(snap1.mcpServers[0].name == "node_repl" && snap1.mcpServers[0].enabled == true)
+precondition(snap1.mcpServers[1].name == "pachat" && snap1.mcpServers[1].enabled == false && snap1.mcpServers[1].transport == "HTTP")
+try CodexConfigService.setMcpEnabled(name: "node_repl", enabled: false, codexHome: kitHome)
+try CodexConfigService.setMcpEnabled(name: "pachat", enabled: true, codexHome: kitHome)
+try CodexConfigService.updateCoreModelSettings(model: "gpt-6.3-astra", reasoningEffort: "xhigh", codexHome: kitHome)
+let snap2 = CodexConfigService.loadSnapshot(codexHome: kitHome)
+precondition(snap2.model == "gpt-6.3-astra" && snap2.reasoningEffort == "xhigh")
+precondition(snap2.mcpServers.first(where: { $0.name == "node_repl" })?.enabled == false)
+precondition(snap2.mcpServers.first(where: { $0.name == "pachat" })?.enabled == true)
+let rawAfterToml = try String(contentsOf: kitHome.appendingPathComponent("config.toml"), encoding: .utf8)
+precondition(rawAfterToml.contains("FOO = \"bar\""), "Surgical TOML edit must preserve subtable env!")
+precondition(FileManager.default.fileExists(atPath: kitHome.appendingPathComponent("config.toml.codexdeck.bak").path))
+
+// Health Check orphan process & stale lock detection
+let staleLock = kitHome.appendingPathComponent("thread-writer-locks/dead.lock")
+try Data("1".utf8).write(to: staleLock)
+try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-5 * 3600)], ofItemAtPath: staleLock.path)
+let fakeProcs = [
+    CodexHealthService.ProcessEntry(pid: 88888, ppid: 1, command: "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"),
+    CodexHealthService.ProcessEntry(pid: 88889, ppid: 1234, command: "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl") // active child, must NOT be flagged!
+]
+let healthRep = CodexHealthService.runDiagnostics(
+    isDesktopAuthDesynced: true, liveAccountName: "账号 2", authAccountName: "账号 1",
+    managedSeamlessPid: nil, reloginAccountCount: 0, cliInstalled: true,
+    codexHome: kitHome, processesOverride: fakeProcs
+)
+precondition(healthRep.issueCount == 2, "Expected auth desync + 1 ppid=1 orphan, got \(healthRep.issueCount)")
+precondition(healthRep.items.contains(where: { $0.id == "stale_locks" && $0.severity == .warning }))
+
+// SessionHistoryService: response time, duration, token speed, skills, MCP & Markdown report
+let sessFile = kitHome.appendingPathComponent("sessions/rollout-test-metrics.jsonl")
+let sessCache = kitHome.appendingPathComponent("sess-cache.json")
+let sessLines = [
+    "{\"timestamp\":\"2026-12-30T10:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"sess-001\",\"cwd\":\"/Users/dev/demo-proj\",\"creator_user_id\":\"u1\",\"creator_account_id\":\"a1\",\"originator\":\"Codex Desktop\"}}",
+    "{\"timestamp\":\"2026-12-30T10:00:00.500Z\",\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.4\"}}",
+    "{\"timestamp\":\"2026-12-30T10:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}",
+    "{\"timestamp\":\"2026-12-30T10:00:01.100Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"帮我部署服务并检查浏览器\"}]}}",
+    "{\"timestamp\":\"2026-12-30T10:00:03.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"js\",\"namespace\":\"mcp__cua_repl\",\"arguments\":\"/Users/dev/.agents/skills/docker-remote-deploy/SKILL.md\"}}",
+    "{\"timestamp\":\"2026-12-30T10:00:11.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":100000,\"cached_input_tokens\":80000,\"output_tokens\":2000,\"total_tokens\":102000}}}}",
+    "{\"timestamp\":\"2026-12-30T10:00:12.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"已完成部署与检查。\"}]}}",
+    "{\"timestamp\":\"2026-12-30T10:00:13.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"已完成部署与检查。\"}}"
+].joined(separator: "\n") + "\n"
+try Data(sessLines.utf8).write(to: sessFile)
+let loadedSessions = SessionHistoryService.loadSessions(dayCount: 90, maxSessions: 50, now: Date(), codexHome: kitHome, cacheURL: sessCache)
+precondition(loadedSessions.count == 1, "Expected 1 parsed session")
+let sRec = loadedSessions[0]
+precondition(sRec.title.contains("帮我部署服务"), "Expected cleaned user prompt as title, got \(sRec.title)")
+precondition(sRec.projectName == "demo-proj" && sRec.model == "gpt-5.4")
+precondition(abs((sRec.avgFirstResponseSeconds ?? 0) - 2.0) < 0.2, "Expected ~2.0s first response, got \(sRec.avgFirstResponseSeconds ?? -1)")
+precondition(abs(sRec.activeDurationSeconds - 12.0) < 0.2, "Expected 12s active turn duration, got \(sRec.activeDurationSeconds)")
+precondition((sRec.outputTokensPerSecond ?? 0) > 100, "Expected ~200 tok/s output speed, got \(sRec.outputTokensPerSecond ?? -1)")
+precondition(sRec.skills["docker-remote-deploy"] == 1, "Expected docker-remote-deploy skill")
+precondition(sRec.mcpServers["cua_repl"] == 1, "Expected cua_repl MCP server")
+let trMsgs = SessionHistoryService.loadTranscript(filePath: sessFile.path)
+precondition(trMsgs.count == 2 && trMsgs[0].role == "user" && trMsgs[1].role == "assistant")
+let mdOut = SessionHistoryService.buildMarkdownReport(session: sRec, accountDisplayName: "账号 1", messages: trMsgs)
+precondition(mdOut.contains("docker-remote-deploy") && mdOut.contains("cua_repl") && mdOut.contains("tok/s"))
+
 print("Account regression tests passed")

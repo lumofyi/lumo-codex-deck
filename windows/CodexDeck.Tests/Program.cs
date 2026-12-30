@@ -419,6 +419,85 @@ try
         && ThemeSkinCatalog.ParseSkin("lumoCrimson") == AppThemeSkin.LumoCrimson
         && ThemeSkinCatalog.PaletteFor(AppThemeSkin.ObsidianGold).ForceDark
         && ThemeSkinCatalog.ParseAppearance("dark") == AppAppearanceMode.Dark);
+
+    // 13. CodexCleanerService, CodexConfigService, CodexHealthService & SessionHistoryService
+    var kitHome = Path.Combine(tmpDir, "kit-codex-home");
+    Directory.CreateDirectory(Path.Combine(kitHome, "visualizations"));
+    Directory.CreateDirectory(Path.Combine(kitHome, "computer-use", ".refresh-abc"));
+    Directory.CreateDirectory(Path.Combine(kitHome, "computer-use", "Codex Computer Use.app"));
+    Directory.CreateDirectory(Path.Combine(kitHome, "thread-writer-locks"));
+    Directory.CreateDirectory(Path.Combine(kitHome, "sessions"));
+
+    var oldUtc = DateTime.UtcNow.AddDays(-20);
+    var oldViz = Path.Combine(kitHome, "visualizations", "old-shot.png");
+    File.WriteAllBytes(oldViz, new byte[4096]);
+    File.SetLastWriteTimeUtc(oldViz, oldUtc);
+    var refDir = Path.Combine(kitHome, "computer-use", ".refresh-abc");
+    File.WriteAllBytes(Path.Combine(refDir, "tmp.bin"), new byte[2048]);
+    Directory.SetLastWriteTimeUtc(refDir, oldUtc);
+    var keepAuth = Path.Combine(kitHome, "auth.json");
+    File.WriteAllText(keepAuth, "{}");
+    var keepApp = Path.Combine(kitHome, "computer-use", "Codex Computer Use.app", "bin");
+    File.WriteAllText(keepApp, "app");
+
+    Assert("Cleaner blocks auth.json & .app bundle",
+        !CodexCleanerService.IsSafeToClean(keepAuth, kitHome) && !CodexCleanerService.IsSafeToClean(keepApp, kitHome) && CodexCleanerService.IsSafeToClean(oldViz, kitHome));
+    var scanRes = CodexCleanerService.Scan(14, DateTimeOffset.Now, kitHome);
+    Assert("Cleaner detects reclaimable visualizations & refresh dirs", scanRes.TotalReclaimableBytes >= 6144);
+    var cleanOut = CodexCleanerService.Clean(scanRes.Categories.Where(c => c.Category is CodexCleanCategoryId.Visualizations or CodexCleanCategoryId.ComputerUseRefresh), kitHome);
+    Assert("Cleaner removes only safe items & preserves auth/.app", cleanOut.RemovedItems >= 2 && File.Exists(keepAuth) && File.Exists(keepApp));
+
+    var sampleToml = "model = \"gpt-5.3-codex\"\nmodel_reasoning_effort = \"medium\"\n\n[mcp_servers.node_repl]\ncommand = \"/bin/node_repl\"\n\n[mcp_servers.node_repl.env]\nFOO = \"bar\"\n\n[mcp_servers.pachat]\nurl = \"https://pachat.ai/mcp\"\nenabled = false\n";
+    File.WriteAllText(Path.Combine(kitHome, "config.toml"), sampleToml);
+    var cSnap1 = CodexConfigService.LoadSnapshot(kitHome);
+    Assert("ConfigCenter parses model + 2 MCP servers (ignoring .env)",
+        cSnap1.Model == "gpt-5.3-codex" && cSnap1.McpServers.Count == 2 && cSnap1.McpServers[0].Enabled && !cSnap1.McpServers[1].Enabled);
+    CodexConfigService.SetMcpEnabled("node_repl", false, kitHome);
+    CodexConfigService.SetMcpEnabled("pachat", true, kitHome);
+    CodexConfigService.UpdateCoreModelSettings("gpt-6.3-astra", "xhigh", kitHome);
+    var cSnap2 = CodexConfigService.LoadSnapshot(kitHome);
+    Assert("ConfigCenter surgical TOML edit updates keys & preserves .env",
+        cSnap2.Model == "gpt-6.3-astra" && cSnap2.ReasoningEffort == "xhigh"
+        && !cSnap2.McpServers.First(m => m.Name == "node_repl").Enabled
+        && cSnap2.McpServers.First(m => m.Name == "pachat").Enabled
+        && File.ReadAllText(Path.Combine(kitHome, "config.toml")).Contains("FOO = \"bar\"")
+        && File.Exists(Path.Combine(kitHome, "config.toml.codexdeck.bak")));
+
+    var staleLock = Path.Combine(kitHome, "thread-writer-locks", "dead.lock");
+    File.WriteAllText(staleLock, "1");
+    File.SetLastWriteTimeUtc(staleLock, DateTime.UtcNow.AddHours(-5));
+    var hRep = CodexHealthService.RunDiagnostics(true, "账号 2", "账号 1", null, 0, true, kitHome);
+    Assert("HealthService detects auth desync & stale locks",
+        hRep.IssueCount >= 1 && hRep.Items.Any(i => i.Id == "stale_locks" && i.Severity == HealthSeverity.Warning));
+
+    var sessFile = Path.Combine(kitHome, "sessions", "rollout-metrics.jsonl");
+    var sessCache = Path.Combine(kitHome, "sess-cache.json");
+    var sessLines = string.Join("\n", new[]
+    {
+        "{\"timestamp\":\"2026-12-30T10:00:00.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"sess-001\",\"cwd\":\"C:\\\\dev\\\\demo-proj\",\"creator_user_id\":\"u1\",\"creator_account_id\":\"a1\",\"originator\":\"Codex Desktop\"}}",
+        "{\"timestamp\":\"2026-12-30T10:00:00.500Z\",\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.4\"}}",
+        "{\"timestamp\":\"2026-12-30T10:00:01.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}",
+        "{\"timestamp\":\"2026-12-30T10:00:01.100Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"帮我部署服务并检查浏览器\"}]}}",
+        "{\"timestamp\":\"2026-12-30T10:00:03.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"js\",\"namespace\":\"mcp__cua_repl\",\"arguments\":\"/skills/docker-remote-deploy/SKILL.md\"}}",
+        "{\"timestamp\":\"2026-12-30T10:00:11.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":100000,\"cached_input_tokens\":80000,\"output_tokens\":2000,\"total_tokens\":102000}}}}",
+        "{\"timestamp\":\"2026-12-30T10:00:12.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"已完成部署与检查。\"}]}}",
+        "{\"timestamp\":\"2026-12-30T10:00:13.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"已完成部署与检查。\"}}"
+    }) + "\n";
+    File.WriteAllText(sessFile, sessLines);
+    var sessionsOut = SessionHistoryService.LoadSessions(90, 50, DateTimeOffset.Now, codexHome: kitHome, cachePath: sessCache);
+    Assert("SessionHistory parses response time, speed, duration, skill & MCP",
+        sessionsOut.Count == 1
+        && sessionsOut[0].Title.Contains("帮我部署服务")
+        && sessionsOut[0].ProjectName == "demo-proj"
+        && Math.Abs((sessionsOut[0].AvgFirstResponseSeconds ?? 0) - 2.0) < 0.2
+        && Math.Abs(sessionsOut[0].ActiveDurationSeconds - 12.0) < 0.2
+        && (sessionsOut[0].OutputTokensPerSecond ?? 0) > 100
+        && sessionsOut[0].Skills.GetValueOrDefault("docker-remote-deploy") == 1
+        && sessionsOut[0].McpServers.GetValueOrDefault("cua_repl") == 1);
+    var trMsgs = SessionHistoryService.LoadTranscript(sessFile);
+    var mdOut = SessionHistoryService.BuildMarkdownReport(sessionsOut[0], "账号 1", trMsgs);
+    Assert("SessionHistory exports Markdown with skills, MCP & speed",
+        trMsgs.Count == 2 && mdOut.Contains("docker-remote-deploy") && mdOut.Contains("cua_repl") && mdOut.Contains("tok/s"));
 }
 finally
 {

@@ -5,6 +5,10 @@ enum DashboardViewMode: String, CaseIterable, Identifiable {
     case workbench = "工作台"
     case poolGrid = "号池管理"
     case analytics = "账单分析"
+    case sessions = "会话记录"
+    case cleaner = "空间清理"
+    case config = "配置中心"
+    case health = "系统体检"
     case settings = "偏好设置"
 
     var id: String { rawValue }
@@ -14,6 +18,10 @@ enum DashboardViewMode: String, CaseIterable, Identifiable {
         case .workbench: return "rectangle.split.2x1"
         case .poolGrid: return "square.grid.3x2"
         case .analytics: return "chart.pie.fill"
+        case .sessions: return "text.bubble.fill"
+        case .cleaner: return "internaldrive.fill"
+        case .config: return "wrench.and.screwdriver.fill"
+        case .health: return "stethoscope"
         case .settings: return "gearshape"
         }
     }
@@ -160,17 +168,29 @@ struct DashboardWindowView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
 
-            // 导航菜单项
-            VStack(alignment: .leading, spacing: 4) {
-                Text("导航")
-                    .font(.system(size: 10, weight: .semibold))
+            // 导航菜单项（核心运营 + 实用工具分组）
+            VStack(alignment: .leading, spacing: 3) {
+                Text("核心运营")
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 1)
 
                 sidebarNavItem(.workbench, badge: nil)
                 sidebarNavItem(.poolGrid, badge: "\(model.accounts.count)")
                 sidebarNavItem(.analytics, badge: nil)
+                sidebarNavItem(.sessions, badge: model.sessionRecords.isEmpty ? nil : "\(model.sessionRecords.count)")
+
+                Text("实用工具")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 1)
+
+                sidebarNavItem(.cleaner, badge: nil)
+                sidebarNavItem(.config, badge: nil)
+                sidebarNavItem(.health, badge: (model.healthReport?.issueCount ?? 0) > 0 ? "\(model.healthReport?.issueCount ?? 0)" : nil)
                 sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
             }
             .padding(.horizontal, 10)
@@ -326,7 +346,7 @@ struct DashboardWindowView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7.5)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -349,7 +369,7 @@ struct DashboardWindowView: View {
             topToolbar
             Divider().overlay(Color.primary.opacity(0.08))
 
-            if viewMode != .settings && viewMode != .analytics {
+            if viewMode == .workbench || viewMode == .poolGrid {
                 poolControlStrip
                 Divider().overlay(Color.primary.opacity(0.06))
             }
@@ -360,6 +380,16 @@ struct DashboardWindowView: View {
                 settingsPaneBody
             case .analytics:
                 analyticsPaneBody
+            case .sessions:
+                SessionExplorerPaneView(model: model)
+            case .cleaner:
+                DiskCleanerPaneView(model: model)
+            case .config:
+                ConfigCenterPaneView(model: model)
+            case .health:
+                HealthCheckPaneView(model: model) { dest in
+                    withAnimation(.easeOut(duration: 0.14)) { viewMode = dest }
+                }
             case .poolGrid:
                 if model.loginKind != nil {
                     workbenchBody
