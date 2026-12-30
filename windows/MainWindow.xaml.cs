@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private string? _liveDesktopAccountKey;
     private bool _isWakingUp;
     private bool _isWideMode;
+    private string _wideNavTab = "workbench"; // workbench | pool | settings
     private string _accountSearch = "";
     private string _accountFilter = "all"; // all | avail | exhausted
     private string _accountSort = "reset"; // reset | number | quota
@@ -146,22 +147,74 @@ public sealed partial class MainWindow : Window
         RenderAccounts(_accounts);
     }
 
+    private void OnNavWorkbenchClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "workbench";
+        MainView.Visibility = Visibility.Visible;
+        SettingsView.Visibility = Visibility.Collapsed;
+        ApplyWindowLayoutMode(resizeWindow: false);
+    }
+
+    private void OnNavPoolClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "pool";
+        MainView.Visibility = Visibility.Visible;
+        SettingsView.Visibility = Visibility.Collapsed;
+        ApplyWindowLayoutMode(resizeWindow: false);
+    }
+
+    private void OnNavSettingsClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "settings";
+        OnOpenSettingsClicked(sender, e);
+        RefreshWideSidebarSelection();
+    }
+
+    private void RefreshWideSidebarSelection()
+    {
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        NavWorkbenchBtn.Style = _wideNavTab == "workbench" ? accentStyle : null;
+        NavPoolBtn.Style = _wideNavTab == "pool" ? accentStyle : null;
+        NavSettingsBtn.Style = _wideNavTab == "settings" ? accentStyle : null;
+        NavPoolBtn.Content = $"号池管理 ({_accounts.Count})";
+        var summary = FormatPoolSummarySuffix(_accounts).TrimStart(' ', '·');
+        SidebarPoolSummaryText.Text = string.IsNullOrEmpty(summary) ? $"{_accounts.Count} 个账号" : summary;
+    }
+
     private void ApplyWindowLayoutMode(bool resizeWindow)
     {
         if (_isWideMode)
         {
-            if (LeftContentStack.Children.Contains(SecondaryCardsHost))
-                LeftContentStack.Children.Remove(SecondaryCardsHost);
-            if (RightScrollViewer.Content != SecondaryCardsHost)
-                RightScrollViewer.Content = SecondaryCardsHost;
-            LeftColumnDef.Width = new GridLength(390, GridUnitType.Pixel);
-            RightColumnDef.Width = new GridLength(1, GridUnitType.Star);
-            RightScrollViewer.Visibility = Visibility.Visible;
+            WinSidebarColDef.Width = new GridLength(168, GridUnitType.Pixel);
+            WinSidebarBorder.Visibility = Visibility.Visible;
+            if (_wideNavTab == "pool")
+            {
+                if (RightScrollViewer.Content == SecondaryCardsHost)
+                    RightScrollViewer.Content = null;
+                if (LeftContentStack.Children.Contains(SecondaryCardsHost))
+                    LeftContentStack.Children.Remove(SecondaryCardsHost);
+                LeftColumnDef.Width = new GridLength(1, GridUnitType.Star);
+                RightColumnDef.Width = new GridLength(0, GridUnitType.Pixel);
+                RightScrollViewer.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                if (LeftContentStack.Children.Contains(SecondaryCardsHost))
+                    LeftContentStack.Children.Remove(SecondaryCardsHost);
+                if (RightScrollViewer.Content != SecondaryCardsHost)
+                    RightScrollViewer.Content = SecondaryCardsHost;
+                LeftColumnDef.Width = new GridLength(370, GridUnitType.Pixel);
+                RightColumnDef.Width = new GridLength(1, GridUnitType.Star);
+                RightScrollViewer.Visibility = Visibility.Visible;
+            }
             WideModeIcon.Glyph = "\uE73F";
-            if (resizeWindow) AppWindow.Resize(new SizeInt32(920, 680));
+            RefreshWideSidebarSelection();
+            if (resizeWindow) AppWindow.Resize(new SizeInt32(1040, 680));
         }
         else
         {
+            WinSidebarColDef.Width = new GridLength(0, GridUnitType.Pixel);
+            WinSidebarBorder.Visibility = Visibility.Collapsed;
             if (RightScrollViewer.Content == SecondaryCardsHost)
                 RightScrollViewer.Content = null;
             if (!LeftContentStack.Children.Contains(SecondaryCardsHost))
@@ -476,6 +529,7 @@ public sealed partial class MainWindow : Window
     private void RenderAccountCardsOnly()
     {
         var accounts = _accounts;
+        if (_isWideMode) RefreshWideSidebarSelection();
         bool showFilter = accounts.Count > 3 || _isWideMode;
         AccountFilterBar.Visibility = showFilter && accounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (showFilter && accounts.Count > 0)

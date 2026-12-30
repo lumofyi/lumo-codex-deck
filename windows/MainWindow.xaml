@@ -10,7 +10,12 @@
         <MicaBackdrop Kind="BaseAlt" />
     </Window.SystemBackdrop>
 
-    <Grid Padding="14,32,14,12">
+    <Grid Padding="14,32,14,12" ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="WinSidebarColDef" Width="0" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
         <!-- 系统托盘图标与右键菜单 -->
         <tb:TaskbarIcon
             x:Name="TrayIcon"
@@ -27,8 +32,41 @@
             </tb:TaskbarIcon.ContextFlyout>
         </tb:TaskbarIcon>
 
+        <!-- 宽屏模式左侧原生 Fluent 导航栏 -->
+        <Border x:Name="WinSidebarBorder" Grid.Column="0" Visibility="Collapsed"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1" CornerRadius="10" Padding="10">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Spacing="4">
+                    <TextBlock Text="导航" FontSize="10.5" FontWeight="SemiBold"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,4" />
+                    <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                    <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                    <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                </StackPanel>
+
+                <Border Grid.Row="2" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        CornerRadius="8" Padding="8,7">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="账号池总余量" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="SidebarPoolSummaryText" Text="--" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
         <!-- 主面板 -->
-        <Grid x:Name="MainView" RowSpacing="10">
+        <Grid x:Name="MainView" Grid.Column="1" RowSpacing="10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -411,7 +449,7 @@
         </Grid>
 
         <!-- 设置视图 -->
-        <Grid x:Name="SettingsView" Visibility="Collapsed" RowSpacing="12">
+        <Grid x:Name="SettingsView" Grid.Column="1" Visibility="Collapsed" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />

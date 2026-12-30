@@ -1,9 +1,20 @@
 import SwiftUI
 import AppKit
 
-enum DashboardViewMode: String, CaseIterable {
+enum DashboardViewMode: String, CaseIterable, Identifiable {
     case workbench = "工作台"
-    case poolGrid = "号池网格"
+    case poolGrid = "号池管理"
+    case settings = "偏好设置"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .workbench: return "rectangle.split.2x1"
+        case .poolGrid: return "square.grid.3x2"
+        case .settings: return "gearshape"
+        }
+    }
 }
 
 enum AccountFilterTab: String, CaseIterable {
@@ -19,10 +30,10 @@ enum AccountSortOption: String, CaseIterable {
     case highestQuota = "余量最多"
 }
 
-/// macOS 独立主窗口仪表盘（原生 Apple Liquid Glass 双栏工作台 + 超多账号多列号池网格）：
-/// - 支持「工作台」（左账号 + 右用量/趋势/Tibo）与「号池网格」（3 列高密度卡片，轻松驾驭 10–50+ 快过期账号）一键切换；
-/// - 内置搜索、状态筛选（全部/可用/已耗尽/需重登）与排序（最快重置/默认顺位/余量最多）；
-/// - 顶部常驻账号池总余量胶囊、桌面端/CLI 模式切换与智能号池调度策略（零阈值，用完即切）；
+/// macOS 独立主窗口仪表盘（原生 Apple Liquid Glass 左侧导航栏 + 工作台/号池/设置三视图）：
+/// - 左侧导航栏：工作台、号池管理（带账号数量角标）、偏好设置，底部常驻账号池总余量与简光署名；
+/// - 工作台：左账号列表 + 右用量/电量趋势/Tibo 双栏同屏；
+/// - 号池管理：3 列自适应高密度卡片，配备搜索、状态筛选与最快重置排序，流畅承载 10–50+ 账号；
 /// - 关闭窗口后自动退回顶部菜单栏常驻，绝不退出后台监控与自动调度。
 struct DashboardWindowView: View {
     @ObservedObject var model: AppModel
@@ -31,11 +42,6 @@ struct DashboardWindowView: View {
 
     @State private var viewMode: DashboardViewMode
     @State private var searchText: String = ""
-
-    init(model: AppModel, initialViewMode: DashboardViewMode = .workbench) {
-        self.model = model
-        _viewMode = State(initialValue: initialViewMode)
-    }
     @State private var filterTab: AccountFilterTab = .all
     @State private var sortOption: AccountSortOption = .resetSoonest
     @State private var tokenRange: TokenStatsRange = .today
@@ -44,10 +50,14 @@ struct DashboardWindowView: View {
     @State private var quotaMetric: QuotaWindowMetric = .weekly
     @State private var hoveredQuotaPoint: QuotaChartPoint?
     @State private var showOriginalTiboQuote = false
-    @State private var showingSettingsSheet = false
 
     private let brandBlue = Color.accentColor
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
+
+    init(model: AppModel, initialViewMode: DashboardViewMode = .workbench) {
+        self.model = model
+        _viewMode = State(initialValue: initialViewMode)
+    }
 
     private var filteredAccounts: [AccountInfo] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -106,86 +116,230 @@ struct DashboardWindowView: View {
             VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
-            if showingSettingsSheet {
-                settingsOverlayView
-            } else {
-                mainDashboardView
+            HStack(spacing: 0) {
+                leftSidebar
+                Divider().overlay(Color.primary.opacity(0.08))
+                mainContentPane
             }
         }
-        .frame(minWidth: 780, minHeight: 560)
+        .frame(minWidth: 840, minHeight: 580)
     }
 
-    // MARK: - Main Dual-Column Dashboard
+    // MARK: - Native Left Sidebar Navigation
 
-    private var mainDashboardView: some View {
+    private var leftSidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // 顶部留出 macOS 红黄绿窗口按钮安全区
+            Color.clear.frame(height: 36)
+
+            // 品牌标识
+            HStack(spacing: 9) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 28, height: 28)
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 2.5, y: 1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Lumo CodexDeck")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text("v\(UpdateService.currentVersion)")
+                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
+
+            // 导航菜单项
+            VStack(alignment: .leading, spacing: 4) {
+                Text("导航")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 2)
+
+                sidebarNavItem(.workbench, badge: nil)
+                sidebarNavItem(.poolGrid, badge: "\(model.accounts.count)")
+                sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
+            }
+            .padding(.horizontal, 10)
+
+            Spacer(minLength: 12)
+
+            // 左侧底部实时状态摘要卡片
+            VStack(alignment: .leading, spacing: 8) {
+                if let poolText = model.poolSummaryCompactText {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4.5) {
+                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                            Text("账号池总余量")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(poolText.replacingOccurrences(of: "池 ", with: ""))
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(colorScheme == .dark ? 0.13 : 0.085)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.22), lineWidth: 0.6))
+                }
+
+                // 无感通道状态指示
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(model.isSeamlessHotSwitchActive ? Color.green : (model.seamlessModeEnabled ? tiboAmber : Color.secondary.opacity(0.35)))
+                        .frame(width: 6, height: 6)
+                    Text(model.isSeamlessHotSwitchActive ? "无感通道运行中" : (model.seamlessModeEnabled ? "无感待接入" : "无感通道未开"))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 4)
+
+                Divider().overlay(Color.primary.opacity(0.06))
+
+                HStack(spacing: 4) {
+                    Button(action: { model.openExternalURL("https://lumofyi.com") }) {
+                        HStack(spacing: 2) {
+                            Text("简光").foregroundStyle(.secondary)
+                            Text("lumofyi.com").foregroundStyle(brandBlue)
+                        }
+                        .font(.system(size: 10, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button("GitHub") {
+                        model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+        }
+        .frame(width: 186)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.028))
+    }
+
+    private func sidebarNavItem(_ item: DashboardViewMode, badge: String?) -> some View {
+        let selected = viewMode == item
+        return Button(action: {
+            withAnimation(.easeOut(duration: 0.14)) {
+                viewMode = item
+            }
+        }) {
+            HStack(spacing: 8) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? brandBlue : .secondary)
+                    .frame(width: 18)
+                Text(item.rawValue)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.82))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? brandBlue : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(selected ? brandBlue.opacity(0.14) : Color.primary.opacity(0.065)))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(selected
+                        ? (colorScheme == .dark ? Color.white.opacity(0.11) : Color.white.opacity(0.88))
+                        : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(selected ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07) : Color.clear, lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Main Right Pane
+
+    private var mainContentPane: some View {
         VStack(spacing: 0) {
             topToolbar
             Divider().overlay(Color.primary.opacity(0.08))
-            poolControlStrip
-            Divider().overlay(Color.primary.opacity(0.06))
 
-            // 主体区域：工作台双栏 OR 超多账号 3 列号池网格
-            if viewMode == .poolGrid && model.loginKind == nil {
-                poolGridBody
-            } else {
-                HStack(alignment: .top, spacing: 14) {
-                    if snapshotMode {
-                        leftColumn
-                            .frame(width: 356, alignment: .top)
-                        rightColumn
-                            .frame(maxWidth: .infinity, alignment: .top)
-                    } else {
-                        ScrollView(.vertical, showsIndicators: false) {
-                            leftColumn
-                        }
-                        .frame(width: 368)
+            if viewMode != .settings {
+                poolControlStrip
+                Divider().overlay(Color.primary.opacity(0.06))
+            }
 
-                        ScrollView(.vertical, showsIndicators: false) {
-                            rightColumn
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
+            // 内容区
+            switch viewMode {
+            case .settings:
+                settingsPaneBody
+            case .poolGrid:
+                if model.loginKind != nil {
+                    workbenchBody
+                } else {
+                    poolGridBody
                 }
-                .padding(16)
-                .frame(maxHeight: .infinity, alignment: .top)
+            case .workbench:
+                workbenchBody
             }
 
             Divider().overlay(Color.primary.opacity(0.06))
             bottomBar
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Top Toolbar (below traffic lights, guaranteed single-line >= 820pt)
+    private var workbenchBody: some View {
+        HStack(alignment: .top, spacing: 14) {
+            if snapshotMode {
+                leftColumn
+                    .frame(width: 330, alignment: .top)
+                rightColumn
+                    .frame(maxWidth: .infinity, alignment: .top)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    leftColumn
+                }
+                .frame(width: 344)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    rightColumn
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(16)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: - Top Toolbar (clean & uncluttered with navigation moved to sidebar)
 
     private var topToolbar: some View {
         HStack(spacing: 10) {
-            // 留出 macOS 左上角红黄绿窗口按钮安全区
-            Color.clear.frame(width: 64, height: 1)
-
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 26, height: 26)
-
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text("Lumo CodexDeck")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("v\(UpdateService.currentVersion)")
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.065)))
-                }
+                Text(viewMode.rawValue)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
                 if let date = model.lastRefreshDate {
-                    Text("更新于 \(AppFormat.time(date)) · 共 \(model.accounts.count) 个账号")
-                        .font(.system(size: 10))
+                    Text("更新于 \(AppFormat.time(date)) · 共 \(model.accounts.count) 个账号（\(availableAccountCount) 个可用）")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -193,36 +347,6 @@ struct DashboardWindowView: View {
             }
 
             Spacer(minLength: 8)
-
-            // 工作台 / 号池网格视图切换（兼容 2–50+ 账号）
-            HStack(spacing: 2) {
-                ForEach(DashboardViewMode.allCases, id: \.self) { vm in
-                    let selected = viewMode == vm
-                    let label = vm == .poolGrid ? "号池 (\(model.accounts.count))" : vm.rawValue
-                    Button(action: { viewMode = vm }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: vm == .workbench ? "rectangle.split.2x1" : "square.grid.3x2")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(label)
-                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .foregroundStyle(selected ? .primary : .secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule().fill(selected
-                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
-                                : Color.clear)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2.5)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .fixedSize()
 
             // 桌面端 / CLI 模式分段器
             HStack(spacing: 2) {
@@ -238,7 +362,7 @@ struct DashboardWindowView: View {
                                 .fixedSize()
                         }
                         .foregroundStyle(selected ? .primary : .secondary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
                             Capsule().fill(selected
@@ -253,7 +377,7 @@ struct DashboardWindowView: View {
             .background(Capsule().fill(Color.primary.opacity(0.06)))
             .fixedSize()
 
-            // 刷新 / 绑定 / 设置按钮
+            // 刷新 / 绑定按钮
             HStack(spacing: 6) {
                 Button(action: { model.refreshAction() }) {
                     HStack(spacing: 4) {
@@ -268,74 +392,44 @@ struct DashboardWindowView: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 27)
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
                     .appleGlassCapsule(tint: brandBlue, interactive: true)
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isRefreshing || model.isSwitching)
                 .fixedSize()
 
-                Button(action: { model.beginAddAccount() }) {
+                Button(action: {
+                    viewMode = .workbench
+                    model.beginAddAccount()
+                }) {
                     HStack(spacing: 3.5) {
                         Image(systemName: "plus")
                             .font(.system(size: 10, weight: .semibold))
-                        Text("绑定")
+                        Text("绑定账号")
                             .font(.system(size: 11, weight: .medium))
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 27)
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
                     .background(Capsule().fill(Color.primary.opacity(0.065)))
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isSwitching)
                 .fixedSize()
-
-                Button(action: {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showingSettingsSheet = true
-                    }
-                }) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(width: 27, height: 27)
-                        .appleGlassCircle()
-                }
-                .buttonStyle(.plain)
-                .help("设置与自动更新")
             }
             .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
-    // MARK: - Pool Control Strip (Pool Summary + Seamless + Smart Strategy + WakeUp)
+    // MARK: - Pool Control Strip (Seamless + Smart Strategy + WakeUp)
 
     private var poolControlStrip: some View {
         HStack(spacing: 10) {
-            if let poolText = model.poolSummaryCompactText {
-                HStack(spacing: 4.5) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 6, height: 6)
-                    Text(poolText)
-                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .foregroundStyle(.primary.opacity(0.9))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.green.opacity(colorScheme == .dark ? 0.16 : 0.10)))
-                .overlay(Capsule().strokeBorder(Color.green.opacity(0.28), lineWidth: 0.6))
-                .help("账号池所有健康账号剩余额度总和")
-                .fixedSize()
-            }
-
             // 免重启无感通道开关与状态
             HStack(spacing: 5) {
                 Circle()
@@ -438,7 +532,6 @@ struct DashboardWindowView: View {
                 LoginFlowView(model: model, kind: kind)
                     .surfaceCard(cornerRadius: 14)
             } else {
-                // 状态提示条 / 智能推荐
                 if let message = model.lastMessage {
                     HStack(spacing: 6) {
                         Image(systemName: model.lastMessageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
@@ -459,7 +552,7 @@ struct DashboardWindowView: View {
                         Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(tiboAmber)
-                        Text("桌面实际运行 \(live.displayName)，本地凭据停在 \(authAcc.displayName)")
+                        Text("桌面实际用 \(live.displayName)，凭据在 \(authAcc.displayName)")
                             .font(.system(size: 11, weight: .medium))
                             .lineLimit(1)
                         Spacer(minLength: 4)
@@ -498,7 +591,7 @@ struct DashboardWindowView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     if model.accounts.count > 3 {
-                        Button("网格全览 ↗") { viewMode = .poolGrid }
+                        Button("号池全览 ↗") { viewMode = .poolGrid }
                             .buttonStyle(.plain)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(brandBlue)
@@ -548,10 +641,10 @@ struct DashboardWindowView: View {
         }
     }
 
-    /// 超多账号多列号池网格视图（支持搜索、状态筛选、按最快重置/余量排序，适配 10–50+ 账号猛蹬场景）
+    // MARK: - Pool Grid View (10–50+ accounts)
+
     private var poolGridBody: some View {
         VStack(spacing: 12) {
-            // 搜索 + 状态筛选 + 排序工具条
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -578,7 +671,7 @@ struct DashboardWindowView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .frame(width: 210)
+                .frame(width: 200)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.055)))
 
                 HStack(spacing: 3) {
@@ -604,6 +697,8 @@ struct DashboardWindowView: View {
                             Button(action: { sortOption = opt }) {
                                 Text(opt.rawValue)
                                     .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .foregroundStyle(sel ? .primary : .secondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
@@ -619,7 +714,24 @@ struct DashboardWindowView: View {
                 }
             }
 
-            if let message = model.lastMessage {
+            if model.isDesktopAuthDesynced, let live = model.liveDesktopAccount, let authAcc = model.activeAccount {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(tiboAmber)
+                    Text("桌面端实际运行 \(live.displayName)，本地凭据停在 \(authAcc.displayName)")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("同步凭据") { model.syncAuthToLiveDesktopAccount() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(tiboAmber)
+                        .controlSize(.mini)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .surfaceCard(cornerRadius: 11, highlighted: true, tint: tiboAmber)
+            } else if let message = model.lastMessage {
                 HStack(spacing: 6) {
                     Image(systemName: model.lastMessageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
@@ -637,7 +749,7 @@ struct DashboardWindowView: View {
             let items = filteredAccounts
             if snapshotMode {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 278, maximum: 360), spacing: 11, alignment: .top)],
+                    columns: [GridItem(.adaptive(minimum: 268, maximum: 360), spacing: 11, alignment: .top)],
                     spacing: 11
                 ) {
                     ForEach(items, id: \.uniqueID) { account in
@@ -663,7 +775,7 @@ struct DashboardWindowView: View {
                         .padding(.vertical, 44)
                     } else {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 278, maximum: 360), spacing: 11, alignment: .top)],
+                            columns: [GridItem(.adaptive(minimum: 268, maximum: 360), spacing: 11, alignment: .top)],
                             spacing: 11
                         ) {
                             ForEach(items, id: \.uniqueID) { account in
@@ -676,6 +788,7 @@ struct DashboardWindowView: View {
             }
         }
         .padding(16)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func filterPill(_ tab: AccountFilterTab, count: Int) -> some View {
@@ -684,6 +797,8 @@ struct DashboardWindowView: View {
             Text("\(tab.rawValue) \(count)")
                 .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(sel ? .primary : .secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -823,7 +938,6 @@ struct DashboardWindowView: View {
                     }
                 }
 
-                // 7 天交互柱状图
                 let chronoDays = Array(summary.days7.reversed())
                 let maxTok = max(Int64(1), summary.maxDailyTokens7d)
                 HStack(alignment: .bottom, spacing: 6) {
@@ -1082,7 +1196,7 @@ struct DashboardWindowView: View {
         .surfaceCard(cornerRadius: 14, highlighted: model.tibo?.isPromised == true, tint: model.tibo?.isPromised == true ? tiboAmber : nil)
     }
 
-    // MARK: - Bottom Bar & Embedded Settings
+    // MARK: - Bottom Bar & Embedded Settings Pane
 
     private var bottomBar: some View {
         HStack(spacing: 8) {
@@ -1100,67 +1214,18 @@ struct DashboardWindowView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.mini)
             }
-            Button(action: { model.openExternalURL("https://lumofyi.com") }) {
-                HStack(spacing: 2.5) {
-                    Text("简光")
-                        .foregroundStyle(.secondary)
-                    Text("lumofyi.com")
-                        .foregroundStyle(brandBlue)
-                    Text("出品")
-                        .foregroundStyle(.secondary)
-                }
-                .font(.system(size: 10.5, weight: .medium))
-            }
-            .buttonStyle(.plain)
-            Text("·").foregroundStyle(.tertiary)
-            Button("GitHub 开源") {
-                model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck")
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(brandBlue)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 
-    private var settingsOverlayView: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Color.clear.frame(width: 64, height: 1)
-                Button(action: {
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        showingSettingsSheet = false
-                    }
-                }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("返回仪表盘")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.primary.opacity(0.065)))
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("设置与自动更新")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Spacer()
-                Color.clear.frame(width: 90, height: 1)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider().overlay(Color.primary.opacity(0.08))
-
-            ScrollView(.vertical, showsIndicators: false) {
-                PopoverView(model: model, forceSettingsOnly: true)
-                    .frame(width: 440)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity)
-            }
+    private var settingsPaneBody: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            PopoverView(model: model, forceSettingsOnly: true)
+                .frame(width: 460)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
         }
+        .frame(maxHeight: .infinity)
     }
 }
