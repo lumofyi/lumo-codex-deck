@@ -522,8 +522,8 @@ public static class SessionHistoryService
                     if (pay.TryGetProperty("last_agent_message", out var lam) && lam.ValueKind == JsonValueKind.String
                         && entry.SearchSnippets.Count < 10)
                     {
-                        var s = lam.GetString() ?? "";
-                        if (!string.IsNullOrEmpty(s)) entry.SearchSnippets.Add(s.Length > 160 ? s[..160] : s);
+                        var lastMsgStr = lam.GetString() ?? "";
+                        if (!string.IsNullOrEmpty(lastMsgStr)) entry.SearchSnippets.Add(lastMsgStr.Length > 160 ? lastMsgStr[..160] : lastMsgStr);
                     }
                 }
                 else if (pt == "token_count"

@@ -146,7 +146,7 @@ struct DashboardWindowView: View {
     private var leftSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 顶部留出 macOS 红黄绿窗口按钮安全区
-            Color.clear.frame(height: 36)
+            Color.clear.frame(height: 30)
 
             // 品牌标识
             HStack(spacing: 9) {
@@ -154,7 +154,7 @@ struct DashboardWindowView: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 2.5, y: 1)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Lumo CodexDeck")
@@ -166,10 +166,10 @@ struct DashboardWindowView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .padding(.bottom, 10)
 
             // 导航菜单项（核心运营 + 实用工具分组）
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text("核心运营")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
@@ -185,7 +185,7 @@ struct DashboardWindowView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 10)
-                    .padding(.top, 8)
+                    .padding(.top, 6)
                     .padding(.bottom, 1)
 
                 sidebarNavItem(.cleaner, badge: nil)
@@ -195,10 +195,10 @@ struct DashboardWindowView: View {
             }
             .padding(.horizontal, 10)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 6)
 
             // 左侧底部快捷换肤色板 + 实时状态摘要卡片
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 sidebarSkinBar
 
                 if let poolText = model.poolSummaryCompactText {
@@ -346,7 +346,7 @@ struct DashboardWindowView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
