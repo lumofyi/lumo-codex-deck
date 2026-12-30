@@ -145,8 +145,32 @@ public sealed partial class MainWindow : Window
 
     private void OnAddAccountClicked(object sender, RoutedEventArgs e)
     {
-        CodexService.OpenDeviceLoginInTerminal();
-        ShowBanner("已在终端打开官方设备码登录，完成后点击「刷新额度」即可看到新账号。");
+        var currentActive = _accounts.FirstOrDefault(a => a.Active);
+        if (currentActive is not null)
+        {
+            CodexService.OpenDeviceLoginInTerminal(currentActive.SwitchKey, currentActive.DisplayName);
+            ShowBanner($"已在终端打开官方设备码登录，完成后自动保持使用 {currentActive.DisplayName}，点「刷新额度」即可看到新账号。");
+        }
+        else
+        {
+            CodexService.OpenDeviceLoginInTerminal();
+            ShowBanner("已在终端打开官方设备码登录，完成后点击「刷新额度」即可看到新账号。");
+        }
+    }
+
+    private void OpenDeviceLoginForRelogin(AccountInfo target)
+    {
+        var currentActive = _accounts.FirstOrDefault(a => a.Active);
+        if (!target.Active && currentActive is not null)
+        {
+            CodexService.OpenDeviceLoginInTerminal(currentActive.SwitchKey, currentActive.DisplayName);
+            ShowBanner($"正在重新登录 {target.DisplayName}，完成后将继续保持使用 {currentActive.DisplayName}。");
+        }
+        else
+        {
+            CodexService.OpenDeviceLoginInTerminal();
+            ShowBanner($"已在终端打开 {target.DisplayName} 的设备码重新登录，完成后点「刷新额度」。");
+        }
     }
 
     private void OnDesktopModeClicked(object sender, RoutedEventArgs e) => SetMode(UsageMode.Desktop);
@@ -273,8 +297,10 @@ public sealed partial class MainWindow : Window
 
             var accounts = await CodexService.FetchAccountsAsync(refreshApi);
             _hasLoadedAccountsOnce = true;
-            _ = Task.Run(() => QuotaHistoryService.RecordAppSnapshot(accounts));
+            if (refreshApi)
+                _ = Task.Run(() => QuotaHistoryService.RecordAppSnapshot(accounts));
             RenderAccounts(accounts);
+            if (_quotaSamples.Count > 0) RenderQuotaTrend();
 
             if (target is null)
             {
@@ -449,7 +475,7 @@ public sealed partial class MainWindow : Window
         if (acc.NeedsRelogin)
         {
             var reloginBtn = new Button { Content = "重新登录", Padding = new Thickness(10, 4, 10, 4) };
-            reloginBtn.Click += OnAddAccountClicked;
+            reloginBtn.Click += (_, _) => OpenDeviceLoginForRelogin(acc);
             rightActions.Children.Add(reloginBtn);
         }
         else if (acc.Active)
@@ -489,7 +515,7 @@ public sealed partial class MainWindow : Window
             menuFlyout.Items.Add(creditItem);
         }
         var reloginItem = new MenuFlyoutItem { Text = "重新登录此账号" };
-        reloginItem.Click += OnAddAccountClicked;
+        reloginItem.Click += (_, _) => OpenDeviceLoginForRelogin(acc);
         menuFlyout.Items.Add(reloginItem);
         menuFlyout.Items.Add(new MenuFlyoutSeparator());
         var removeItem = new MenuFlyoutItem { Text = "移除账号" };
@@ -969,7 +995,8 @@ public sealed partial class MainWindow : Window
 
     private void RenderQuotaTrend()
     {
-        var available = QuotaHistoryService.AvailableMetrics(_quotaSamples, _quotaRange);
+        var activeKey = _accounts.FirstOrDefault(a => a.Active)?.UniqueId;
+        var available = QuotaHistoryService.AvailableMetrics(_quotaSamples, _quotaRange, accountKey: activeKey);
         var effectiveMetric = available.Contains(_quotaMetric)
             ? _quotaMetric
             : (available.Count > 0 ? available[0] : QuotaWindowMetric.Weekly);
@@ -988,7 +1015,8 @@ public sealed partial class MainWindow : Window
             _quotaSamples,
             _quotaRange,
             effectiveMetric,
-            knownResetTimestamps: GetKnownGlobalResetTimestamps());
+            knownResetTimestamps: GetKnownGlobalResetTimestamps(),
+            accountKey: activeKey);
         if (_currentQuotaSeries.IsEmpty)
         {
             QuotaEmptyText.Text = "正在持续记录额度变化，稍后将生成趋势曲线";
@@ -1075,8 +1103,10 @@ public sealed partial class MainWindow : Window
         else
         {
             var rangeLabel = _quotaRange == QuotaTrendRange.Hours24 ? "过去 24 小时" : "过去 7 天";
-            var metricLabel = _quotaMetric == QuotaWindowMetric.FiveHour ? "5h 窗口" : "周额度";
-            QuotaTrendTitleText.Text = $"{rangeLabel} · {metricLabel}";
+            var metricLabel = _quotaMetric == QuotaWindowMetric.FiveHour ? "5h" : "周额度";
+            var activeAcc = _accounts.FirstOrDefault(a => a.Active);
+            var accPrefix = (_accounts.Count > 1 && activeAcc is not null) ? $"{activeAcc.DisplayName} · " : "";
+            QuotaTrendTitleText.Text = $"{rangeLabel} · {accPrefix}{metricLabel}";
         }
         DrawQuotaCanvas();
     }

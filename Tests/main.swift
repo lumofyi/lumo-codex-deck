@@ -451,4 +451,48 @@ let liveSamples: [QuotaSamplePoint] = [
 let liveSer = QuotaHistoryService.buildSeries(from: liveSamples, range: .hours24, metric: .weekly, now: sleepNow, knownResetTimestamps: [tLiveObs + 180])
 precondition(liveSer.resets.count == 1 && liveSer.resets[0].source == .observed && abs(liveSer.resets[0].timestamp - tLiveObs) < 2)
 
+// 13) 电量曲线严格按账号隔离：切换账号（账号2 71% -> 账号1 100%）绝不能混入同一曲线或误判为“重置”！
+let mixedAccountSamples: [QuotaSamplePoint] = [
+    QuotaSamplePoint(timestamp: sleepEnd - 3600, fiveHourRemaining: nil, weeklyRemaining: 76, accountKey: "acct-2"),
+    QuotaSamplePoint(timestamp: sleepEnd - 1800, fiveHourRemaining: nil, weeklyRemaining: 71, accountKey: "acct-2"),
+    QuotaSamplePoint(timestamp: sleepEnd - 600, fiveHourRemaining: 100, weeklyRemaining: 100, accountKey: "acct-1")
+]
+let acct2Series = QuotaHistoryService.buildSeries(from: mixedAccountSamples, range: .hours24, metric: .weekly, now: sleepNow, accountKey: "acct-2")
+precondition(acct2Series.resets.isEmpty && acct2Series.latestPoint?.remaining == 71, "Account 2 must NOT see Account 1's 100% as a reset!")
+let acct1Series = QuotaHistoryService.buildSeries(from: mixedAccountSamples, range: .hours24, metric: .weekly, now: sleepNow, accountKey: "acct-1")
+precondition(acct1Series.resets.isEmpty && acct1Series.latestPoint?.remaining == 100, "Account 1 must only see its own samples!")
+// 即使未传 accountKey 兜底模式下，跨账号跳变也不得计为重置
+let unfiltSeries = QuotaHistoryService.buildSeries(from: mixedAccountSamples, range: .hours24, metric: .weekly, now: sleepNow)
+precondition(unfiltSeries.resets.isEmpty, "Cross-account jump must NEVER be counted as a quota reset!")
+
+// 14) 绑定新账号 / 重登非当前账号时，必须自动恢复原活跃账号，绝不默默切走正在使用的账号！
+let loginPreserveModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+let origActive2 = AccountInfo(number: 2, accountKey: "acct-2", alias: "account2", email: "b@x.invalid", plan: "prolite", active: true,
+                              primaryUsedPercent: 29, primaryResetsAt: nil, primaryWindowMinutes: 10080, secondaryUsedPercent: nil, secondaryResetsAt: nil, usageUpdatedAt: sleepEnd)
+let relogged1Active = AccountInfo(number: 1, accountKey: "acct-1", alias: "account1", email: "a@x.invalid", plan: "plus", active: true,
+                                  primaryUsedPercent: 0, primaryResetsAt: nil, primaryWindowMinutes: 300, secondaryUsedPercent: 0, secondaryResetsAt: nil, secondaryWindowMinutes: 10080, usageUpdatedAt: sleepEnd)
+let origInactive2 = AccountInfo(number: 2, accountKey: "acct-2", alias: "account2", email: "b@x.invalid", plan: "prolite", active: false,
+                                primaryUsedPercent: 29, primaryResetsAt: nil, primaryWindowMinutes: 10080, secondaryUsedPercent: nil, secondaryResetsAt: nil, usageUpdatedAt: sleepEnd)
+let relogged1Inactive = AccountInfo(number: 1, accountKey: "acct-1", alias: "account1", email: "a@x.invalid", plan: "plus", active: false,
+                                    primaryUsedPercent: 0, primaryResetsAt: nil, primaryWindowMinutes: 300, secondaryUsedPercent: 0, secondaryResetsAt: nil, secondaryWindowMinutes: 10080, usageUpdatedAt: sleepEnd)
+loginPreserveModel.accounts = [relogged1Inactive, origActive2]
+var restoredSwitchKeys: [String] = []
+var loginFetchStep = 0
+loginPreserveModel.performSwitch = { key, _ in
+    restoredSwitchKeys.append(key)
+    return ""
+}
+loginPreserveModel.fetchAccounts = { _, _ in
+    loginFetchStep += 1
+    // 第 1 次读取是刚登完 acct-1（CLI 把 active 切到了 acct-1），第 2 次读取是自动切回 acct-2 后
+    return loginFetchStep == 1 ? [relogged1Active, origInactive2] : [relogged1Inactive, origActive2]
+}
+loginPreserveModel.restartChatGPT = { _ in fatalError("Restoring previous active account must NOT restart ChatGPT!") }
+loginPreserveModel.prepareLoginContext(for: .add)
+loginPreserveModel.finishLoginSuccess(kind: .add)
+waitUntil { loginPreserveModel.loginKind == nil && !loginPreserveModel.isRefreshing && !restoredSwitchKeys.isEmpty }
+precondition(restoredSwitchKeys == ["account2"], "Expected automatic switch-back to account2, got \(restoredSwitchKeys)")
+precondition(loginPreserveModel.activeAccount?.accountKey == "acct-2", "Expected account2 to remain active!")
+precondition(loginPreserveModel.lastMessage?.contains("继续保持使用") == true)
+
 print("Account regression tests passed")

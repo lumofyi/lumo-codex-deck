@@ -346,6 +346,20 @@ try
         natCalSeries.Resets.Count == 1
         && Math.Abs(natCalSeries.Resets[0].Timestamp - tNatSched) < 2
         && natCalSeries.Resets[0].Source == QuotaResetSource.ScheduledWindow);
+
+    // 10. Per-account isolation: switching from acct-2 (71%) to acct-1 (100%) must NEVER fabricate a reset
+    var mixedAccountSamples = new List<QuotaSamplePoint>
+    {
+        new(calEnd - 3600, null, 76, "acct-2"),
+        new(calEnd - 1800, null, 71, "acct-2"),
+        new(calEnd - 600, 100, 100, "acct-1")
+    };
+    var acct2Ser = QuotaHistoryService.BuildSeries(mixedAccountSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, calNow, accountKey: "acct-2");
+    Assert("QuotaHistory isolates acct-2 without acct-1 100% spike", acct2Ser.Resets.Count == 0 && acct2Ser.LatestPoint?.Remaining == 71);
+    var acct1Ser = QuotaHistoryService.BuildSeries(mixedAccountSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, calNow, accountKey: "acct-1");
+    Assert("QuotaHistory isolates acct-1 to its own samples", acct1Ser.Resets.Count == 0 && acct1Ser.LatestPoint?.Remaining == 100);
+    var unfiltSer = QuotaHistoryService.BuildSeries(mixedAccountSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, calNow);
+    Assert("QuotaHistory never counts cross-account jump as reset even unfiltered", unfiltSer.Resets.Count == 0);
 }
 finally
 {

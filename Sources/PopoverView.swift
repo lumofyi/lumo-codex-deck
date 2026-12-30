@@ -463,7 +463,13 @@ struct PopoverView: View {
     // MARK: - Unified Insights Card (Tab: 用量费用 | 电量趋势)
 
     private var insightsCard: some View {
-        let availableMetrics = QuotaHistoryService.availableMetrics(in: model.quotaSamples, range: quotaRange, now: model.now)
+        let activeAccountKey = model.activeAccount?.uniqueID
+        let availableMetrics = QuotaHistoryService.availableMetrics(
+            in: model.quotaSamples,
+            range: quotaRange,
+            now: model.now,
+            accountKey: activeAccountKey
+        )
         let effectiveMetric: QuotaWindowMetric = {
             if availableMetrics.contains(quotaMetric) { return quotaMetric }
             if let active = model.activeAccount {
@@ -477,7 +483,8 @@ struct PopoverView: View {
             range: quotaRange,
             metric: effectiveMetric,
             now: model.now,
-            knownResetTimestamps: model.knownGlobalResetTimestamps
+            knownResetTimestamps: model.knownGlobalResetTimestamps,
+            accountKey: activeAccountKey
         )
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -915,7 +922,15 @@ struct PopoverView: View {
                         .foregroundStyle(pt.isResetPeak ? Color.green : (pt.remaining <= 15 ? Color.red : Color.primary))
                         .lineLimit(1)
                 } else {
-                    Text("\(quotaRange == .hours24 ? "过去 24 小时" : "过去 7 天") · \(effectiveMetric == .fiveHour ? "5h 窗口" : "周额度")")
+                    let rangeLabel = quotaRange == .hours24 ? "过去 24 小时" : "过去 7 天"
+                    let metricLabel = effectiveMetric == .fiveHour ? "5h" : "周额度"
+                    let accountPrefix: String = {
+                        if model.accounts.count > 1, let active = model.activeAccount {
+                            return "\(active.displayName) · "
+                        }
+                        return ""
+                    }()
+                    Text("\(rangeLabel) · \(accountPrefix)\(metricLabel)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

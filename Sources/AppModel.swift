@@ -258,6 +258,11 @@ final class AppModel: ObservableObject {
     private var loginSession: DeviceLoginSession?
     private var loginWasChatGPTRunning = false
     private var loginGeneration = 0
+    /// 记录登录/重登前的原活跃账号，避免新增备用号或重登非当前号时默默抢占正在使用的账号。
+    private var loginPreviousActiveSwitchKey: String?
+    private var loginPreviousActiveAccountKey: String?
+    private var loginPreviousActiveDisplayName: String?
+    private var loginTargetWasActive = false
     private var notificationAuthorized = false
     private var notifiedTiboKeys: [String] = []
     private var notifiedLowQuotaKeys: [String] = []
@@ -572,7 +577,7 @@ final class AppModel: ObservableObject {
                 switch result {
                 case .success(let fresh):
                     self.lastRefreshDate = Date()
-                    self.applyAccounts(fresh)
+                    self.applyAccounts(fresh, fromLiveAPI: true)
                     self.refreshError = nil
                 case .failure(let error):
                     self.hasLoadedAccountsOnce = true
@@ -585,13 +590,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func applyAccounts(_ fresh: [AccountInfo]) {
+    /// `fromLiveAPI`: 仅当数据来自真实联网 API 刷新（非 `--skip-api` 本地缓存）时才写入电量趋势历史，
+    /// 彻底杜绝切号瞬间 `--skip-api` 把上一账号的本地会话缓存串写到新账号历史中。
+    private func applyAccounts(_ fresh: [AccountInfo], fromLiveAPI: Bool = false) {
         accounts = fresh
         hasLoadedAccountsOnce = true
         resetStore.process(accounts: fresh, now: Date())
         refreshRuntimeState()
         checkLowQuotaNotification()
-        if persistQuotaSnapshots {
+        if persistQuotaSnapshots && fromLiveAPI {
             let snapshotAccounts = fresh
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 QuotaHistoryService.recordAppSnapshot(accounts: snapshotAccounts)
@@ -1226,7 +1233,7 @@ final class AppModel: ObservableObject {
 
     func retryLogin() {
         guard let kind = loginKind, loginStage == .failed, !isSwitching else { return }
-        startLogin(kind)
+        startLogin(kind, preservePrevious: true)
     }
 
     func cancelLogin() {
@@ -1240,6 +1247,10 @@ final class AppModel: ObservableObject {
         loginStage = .starting
         loginCopied = false
         loginWasChatGPTRunning = false
+        loginPreviousActiveSwitchKey = nil
+        loginPreviousActiveAccountKey = nil
+        loginPreviousActiveDisplayName = nil
+        loginTargetWasActive = false
         loginCopiedWork?.cancel()
         finishAccountOperation()
         lastMessage = "已取消登录"
@@ -1264,10 +1275,27 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
     }
 
-    private func startLogin(_ kind: LoginKind) {
+    /// 记录登录前的原活跃账号上下文（不启动外部进程），便于登录后恢复原账号及单元测试。
+    func prepareLoginContext(for kind: LoginKind) {
+        let prev = activeAccount
+        loginPreviousActiveSwitchKey = prev?.switchKey
+        loginPreviousActiveAccountKey = prev?.accountKey
+        loginPreviousActiveDisplayName = prev?.displayName
+        switch kind {
+        case .add:
+            loginTargetWasActive = false
+        case .relogin(let email, _, _, _):
+            loginTargetWasActive = prev.map { $0.email.caseInsensitiveCompare(email) == .orderedSame } ?? false
+        }
+    }
+
+    private func startLogin(_ kind: LoginKind, preservePrevious: Bool = false) {
         invalidateAccountReads()
         loginGeneration += 1
         loginSession?.cancel()
+        if !preservePrevious {
+            prepareLoginContext(for: kind)
+        }
         loginKind = kind
         loginStage = .starting
         loginCode = nil
@@ -1308,6 +1336,10 @@ final class AppModel: ObservableObject {
             loginError = nil
             loginStage = .starting
             loginCopied = false
+            loginPreviousActiveSwitchKey = nil
+            loginPreviousActiveAccountKey = nil
+            loginPreviousActiveDisplayName = nil
+            loginTargetWasActive = false
             finishAccountOperation()
         case .failure(let message):
             loginStage = .failed
@@ -1321,11 +1353,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func finishLoginSuccess(kind: LoginKind) {
+    /// 供登录流程与单元测试调用：绑定/重登完成后，若此前已有其他使用中的活跃账号，自动恢复保持原账号不默默切走。
+    func finishLoginSuccess(kind: LoginKind) {
         let wasRunning = loginWasChatGPTRunning
         let generation = loginGeneration
+        let prevSwitchKey = loginPreviousActiveSwitchKey
+        let prevAccountKey = loginPreviousActiveAccountKey
+        let prevDisplayName = loginPreviousActiveDisplayName
+        let targetWasActive = loginTargetWasActive
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var fetched = (try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10)) ?? []
+            guard let self else { return }
+            var fetched = (try? self.fetchAccounts(false, 10)) ?? []
             if let active = fetched.first(where: { $0.active }),
                active.alias == nil || active.alias?.isEmpty == true {
                 let existingAliases = Set(fetched.compactMap { $0.alias?.lowercased() })
@@ -1336,8 +1375,33 @@ final class AppModel: ObservableObject {
                 let alias = "account\(candidate)"
                 let selector = active.accountKey ?? active.email
                 _ = try? CodexService.setAlias(alias, for: selector)
-                if let refreshed = try? CodexService.fetchAccounts(refreshAPI: false, timeout: 10) {
+                if let refreshed = try? self.fetchAccounts(false, 10) {
                     fetched = refreshed
+                }
+            }
+
+            let loggedInAccount = fetched.first(where: { $0.active })
+            var restoredPrevious = false
+            if let loggedIn = loggedInAccount,
+               !targetWasActive,
+               let restoreKey = prevSwitchKey, !restoreKey.isEmpty {
+                let isSameAccount: Bool = {
+                    if let pk = prevAccountKey, !pk.isEmpty, let lk = loggedIn.accountKey, !lk.isEmpty {
+                        return pk == lk
+                    }
+                    return restoreKey.caseInsensitiveCompare(loggedIn.switchKey) == .orderedSame
+                }()
+                let previousStillExists = fetched.contains { acc in
+                    if let pk = prevAccountKey, !pk.isEmpty { return acc.accountKey == pk }
+                    return acc.switchKey.caseInsensitiveCompare(restoreKey) == .orderedSame
+                }
+                if !isSameAccount && previousStillExists {
+                    if (try? self.performSwitch(restoreKey, 30)) != nil {
+                        if let restored = try? self.fetchAccounts(false, 10), !restored.isEmpty {
+                            fetched = restored
+                        }
+                        restoredPrevious = true
+                    }
                 }
             }
 
@@ -1349,12 +1413,16 @@ final class AppModel: ObservableObject {
                 self.loginError = nil
                 self.loginCopied = false
                 self.loginWasChatGPTRunning = false
+                self.loginPreviousActiveSwitchKey = nil
+                self.loginPreviousActiveAccountKey = nil
+                self.loginPreviousActiveDisplayName = nil
+                self.loginTargetWasActive = false
                 self.loginCopiedWork?.cancel()
                 if !fetched.isEmpty {
                     self.applyAccounts(fetched)
                 }
 
-                guard let active = fetched.first(where: { $0.active }) else {
+                guard let loggedIn = loggedInAccount else {
                     self.lastMessage = "登录成功，但未能读取账号"
                     self.lastMessageIsError = true
                     self.finishAccountOperation()
@@ -1365,18 +1433,28 @@ final class AppModel: ObservableObject {
                 var isError = false
                 switch kind {
                 case .add:
-                    message = "已绑定 \(active.displayName)（\(active.email)）"
-                    self.showTransientTitle("已绑定 \(active.displayName)")
+                    message = "已绑定 \(loggedIn.displayName)（\(loggedIn.email)）"
+                    self.showTransientTitle("已绑定 \(loggedIn.displayName)")
                 case .relogin(let email, let displayName, _, _):
-                    if active.email.caseInsensitiveCompare(email) == .orderedSame {
+                    if loggedIn.email.caseInsensitiveCompare(email) == .orderedSame {
                         message = "\(displayName) 已重新登录"
                         self.showTransientTitle("\(displayName) 已重登")
                     } else {
-                        message = "登录的是 \(active.email)，与 \(email) 不一致，已存为 \(active.displayName)"
+                        message = "登录的是 \(loggedIn.email)，与 \(email) 不一致，已存为 \(loggedIn.displayName)"
                         isError = true
-                        self.showTransientTitle("已绑定 \(active.displayName)")
+                        self.showTransientTitle("已绑定 \(loggedIn.displayName)")
                     }
                 }
+
+                // 若新增/重登的是非当前账号并已自动恢复原活跃账号：绝不打断/重启正在运行的 Codex！
+                if restoredPrevious {
+                    let keptName = prevDisplayName ?? (fetched.first(where: { $0.active })?.displayName ?? "原账号")
+                    self.lastMessage = message + "（继续保持使用 \(keptName)，如需使用请点切换）"
+                    self.lastMessageIsError = isError
+                    self.finishAccountOperation()
+                    return
+                }
+
                 self.lastMessage = message
                 self.lastMessageIsError = isError
 

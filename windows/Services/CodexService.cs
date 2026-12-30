@@ -304,10 +304,20 @@ public static class CodexService
         LaunchInWindowsTerminal($"& '{cmd.Replace("'", "''")}'");
     }
 
-    public static void OpenDeviceLoginInTerminal()
+    public static void OpenDeviceLoginInTerminal(string? restoreSwitchKey = null, string? restoreDisplayName = null)
     {
-        var auth = ResolveAuthExecutable();
-        LaunchInWindowsTerminal($"& '{auth.Replace("'", "''")}' login --device-auth");
+        var auth = ResolveAuthExecutable().Replace("'", "''");
+        if (!string.IsNullOrWhiteSpace(restoreSwitchKey))
+        {
+            var restoreEsc = restoreSwitchKey.Replace("'", "''");
+            var nameEsc = (restoreDisplayName ?? restoreSwitchKey).Replace("'", "''");
+            var cmd = $"& '{auth}' login --device-auth; if ($LASTEXITCODE -eq 0) {{ & '{auth}' switch '{restoreEsc}' | Out-Null; Write-Host '已绑定/重登凭据，并继续保持使用 {nameEsc}（如需使用新账号请在面板点击切换）' -ForegroundColor Green }}";
+            LaunchInWindowsTerminal(cmd);
+        }
+        else
+        {
+            LaunchInWindowsTerminal($"& '{auth}' login --device-auth");
+        }
     }
 
     public static bool OpenDesktopApp()

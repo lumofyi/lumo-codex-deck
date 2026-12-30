@@ -156,12 +156,14 @@ final class QuotaHistoryService {
     private struct SessionRateCacheRecord: Codable {
         let inode: UInt64
         let offset: Int64
+        /// 会话文件 `session_meta` 解析出的归属账号标识（`creator_user_id::creator_account_id`）
+        let accountKey: String?
         /// 压缩后的稀疏采样点（变化时或每 >=5 分钟保留一个点，控制缓存极小）
         let samples: [QuotaSamplePoint]
     }
 
     private struct SessionRateCacheStore: Codable {
-        var schemaVersion: Int = 2
+        var schemaVersion: Int = 3
         var files: [String: SessionRateCacheRecord] = [:]
     }
 
@@ -178,23 +180,15 @@ final class QuotaHistoryService {
             .appendingPathComponent("Library/Application Support/LumoCodexDeck/quota-session-cache.json")
     }
 
-    /// 记录一次 App 主动/定时刷新得到的当前活跃账号额度快照。
+    /// 记录一次 App 主动/定时刷新得到的全部健康账号额度快照（按账号各自独立归档，绝不混线）。
     static func recordAppSnapshot(
         accounts: [AccountInfo],
         now: Date = Date(),
         historyURL: URL? = nil
     ) {
-        guard let active = accounts.first(where: { $0.active }),
-              active.fiveHourRemaining != nil || active.weeklyRemaining != nil else { return }
+        let eligible = accounts.filter { !$0.needsRelogin && ($0.fiveHourRemaining != nil || $0.weeklyRemaining != nil) }
+        guard !eligible.isEmpty else { return }
         let ts = now.timeIntervalSince1970
-        let sample = QuotaSamplePoint(
-            timestamp: ts,
-            fiveHourRemaining: active.fiveHourRemaining,
-            weeklyRemaining: active.weeklyRemaining,
-            accountKey: active.uniqueID,
-            fiveHourResetsAt: active.fiveHourResetsAt,
-            weeklyResetsAt: active.weeklyResetsAt
-        )
         let targetURL = historyURL ?? historyFileURL
 
         storeLock.lock()
@@ -203,19 +197,32 @@ final class QuotaHistoryService {
         let cutoff = ts - retentionSeconds
         persisted.samples.removeAll { $0.timestamp < cutoff }
 
-        // 若与最后一点同账号、值完全一致且间隔 < 4 分钟，跳过冗余写入；若发生数值变化或首次补齐 resetsAt 则立刻记录
-        if let last = persisted.samples.last,
-           last.accountKey == sample.accountKey,
-           last.fiveHourRemaining == sample.fiveHourRemaining,
-           last.weeklyRemaining == sample.weeklyRemaining,
-           (last.fiveHourResetsAt != nil || sample.fiveHourResetsAt == nil),
-           (last.weeklyResetsAt != nil || sample.weeklyResetsAt == nil),
-           abs(sample.timestamp - last.timestamp) < 240 {
-            return
+        var changed = false
+        for acc in eligible {
+            let sample = QuotaSamplePoint(
+                timestamp: ts,
+                fiveHourRemaining: acc.fiveHourRemaining,
+                weeklyRemaining: acc.weeklyRemaining,
+                accountKey: acc.uniqueID,
+                fiveHourResetsAt: acc.fiveHourResetsAt,
+                weeklyResetsAt: acc.weeklyResetsAt
+            )
+            // 按各自账号独立去重：同账号值完全一致且间隔 < 4 分钟跳过；数值变化或首次补齐 resetsAt 立刻记录
+            if let last = persisted.samples.last(where: { $0.accountKey == sample.accountKey }),
+               last.fiveHourRemaining == sample.fiveHourRemaining,
+               last.weeklyRemaining == sample.weeklyRemaining,
+               (last.fiveHourResetsAt != nil || sample.fiveHourResetsAt == nil),
+               (last.weeklyResetsAt != nil || sample.weeklyResetsAt == nil),
+               abs(sample.timestamp - last.timestamp) < 240 {
+                continue
+            }
+            persisted.samples.append(sample)
+            changed = true
         }
-        persisted.samples.append(sample)
-        if persisted.samples.count > 6000 {
-            persisted.samples = Array(persisted.samples.suffix(6000))
+
+        guard changed else { return }
+        if persisted.samples.count > 12_000 {
+            persisted.samples = Array(persisted.samples.suffix(12_000))
         }
         saveJSON(persisted, to: targetURL)
     }
@@ -251,6 +258,7 @@ final class QuotaHistoryService {
         let ts: TimeInterval
         let rem: Int
         let resetsAt: TimeInterval?
+        let accountKey: String?
     }
 
     private struct CalibratedReset {
@@ -332,25 +340,29 @@ final class QuotaHistoryService {
         return CalibratedReset(ts: clamped, peakRem: max(highRem, 100), source: earliest.source, observedAt: observedTs)
     }
 
-    /// 将原始采样点构建为干净的趋势曲线（抗并行抖动、保留最低点与重置跃升点，
+    /// 将原始采样点构建为干净的趋势曲线（按账号严格隔离、抗并行抖动、保留最低点与重置跃升点，
     /// 并在电脑休眠/关机跨过重置时，自动结合官方 `resets_at` 与 Tibo 全员重置时间线还原真实重置时刻）。
     static func buildSeries(
         from samples: [QuotaSamplePoint],
         range: QuotaTrendRange,
         metric: QuotaWindowMetric,
         now: Date = Date(),
-        knownResetTimestamps: [TimeInterval] = []
+        knownResetTimestamps: [TimeInterval] = [],
+        accountKey: String? = nil
     ) -> QuotaTrendSeries {
         let endAt = now.timeIntervalSince1970
         let startAt = endAt - range.duration
 
-        // 1. 提取该时间段内对应指标的有效点（携带官方 resets_at 供休眠空窗校准）
+        // 1. 提取该时间段内对应账号及指标的有效点（携带官方 resets_at 供休眠空窗校准）
         let raw: [RawQuotaPoint] = samples.compactMap { s in
             guard s.timestamp >= startAt && s.timestamp <= endAt + 60 else { return nil }
+            if let filterKey = accountKey, !filterKey.isEmpty {
+                guard s.accountKey == filterKey else { return nil }
+            }
             let val: Int? = (metric == .fiveHour) ? s.fiveHourRemaining : s.weeklyRemaining
             let rAt: TimeInterval? = (metric == .fiveHour) ? s.fiveHourResetsAt : s.weeklyResetsAt
             guard let v = val else { return nil }
-            return RawQuotaPoint(ts: min(s.timestamp, endAt), rem: max(0, min(100, v)), resetsAt: rAt)
+            return RawQuotaPoint(ts: min(s.timestamp, endAt), rem: max(0, min(100, v)), resetsAt: rAt, accountKey: s.accountKey)
         }.sorted { $0.ts < $1.ts }
 
         guard !raw.isEmpty else {
@@ -377,7 +389,7 @@ final class QuotaHistoryService {
         }
 
         let sortedIndices = grouped.keys.sorted()
-        var cleanPoints: [(ts: TimeInterval, rem: Int, isResetPeak: Bool)] = []
+        var cleanPoints: [(ts: TimeInterval, rem: Int, isResetPeak: Bool, accountKey: String?)] = []
         var resets: [QuotaResetJump] = []
         var lastResetObservedTs: TimeInterval = -.infinity
 
@@ -398,7 +410,7 @@ final class QuotaHistoryService {
                minVal < floorVal - 25 {
                 let freshVals = items.filter { $0.rem >= floorVal - 15 }
                 if let pick = freshVals.last {
-                    cleanPoints.append((pick.ts, pick.rem, false))
+                    cleanPoints.append((pick.ts, pick.rem, false, pick.accountKey))
                     continue
                 }
             } else if lastItem.ts - lastResetObservedTs >= 35 * 60 {
@@ -416,10 +428,11 @@ final class QuotaHistoryService {
                 let highItem = items[stableHighPos]
                 let prevVal = cleanPoints.last?.rem ?? lowItem.rem
                 if cleanPoints.last?.rem != lowItem.rem {
-                    cleanPoints.append((lowItem.ts, lowItem.rem, false))
+                    cleanPoints.append((lowItem.ts, lowItem.rem, false, lowItem.accountKey))
                 }
                 let anchorPrevTs = cleanPoints.last?.ts ?? items[lastLowPos].ts
-                let isNewReset = (highItem.ts - lastResetObservedTs) > 45 * 60
+                let isCrossAccount = (lowItem.accountKey != nil && highItem.accountKey != nil && lowItem.accountKey != highItem.accountKey)
+                let isNewReset = !isCrossAccount && (highItem.ts - lastResetObservedTs) > 45 * 60
                 if isNewReset {
                     let cal = calibrateJump(
                         prevPointTs: anchorPrevTs,
@@ -429,9 +442,9 @@ final class QuotaHistoryService {
                         sortedKnownResets: sortedKnownResets,
                         startAt: startAt
                     )
-                    cleanPoints.append((cal.ts, cal.peakRem, true))
+                    cleanPoints.append((cal.ts, cal.peakRem, true, highItem.accountKey))
                     if let obsTs = cal.observedAt, obsTs - cal.ts >= 60 {
-                        cleanPoints.append((obsTs, highItem.rem, false))
+                        cleanPoints.append((obsTs, highItem.rem, false, highItem.accountKey))
                     }
                     resets.append(QuotaResetJump(
                         timestamp: cal.ts,
@@ -443,7 +456,7 @@ final class QuotaHistoryService {
                     lastResetObservedTs = highItem.ts
                     recentResetFloor = cal.peakRem
                 } else {
-                    cleanPoints.append((highItem.ts, highItem.rem, false))
+                    cleanPoints.append((highItem.ts, highItem.rem, false, highItem.accountKey))
                 }
                 continue
             }
@@ -451,7 +464,8 @@ final class QuotaHistoryService {
             // 跨桶检测重置跃升（上一桶 0% / 27%，休眠后这一桶直接到了 100%）
             if let prev = cleanPoints.last, maxVal - prev.rem >= 20 {
                 let highItem = items.first(where: { $0.rem == maxVal }) ?? firstItem
-                let isNewReset = (highItem.ts - lastResetObservedTs) > 45 * 60
+                let isCrossAccount = (prev.accountKey != nil && highItem.accountKey != nil && prev.accountKey != highItem.accountKey)
+                let isNewReset = !isCrossAccount && (highItem.ts - lastResetObservedTs) > 45 * 60
                 if isNewReset {
                     let cal = calibrateJump(
                         prevPointTs: prev.ts,
@@ -461,9 +475,9 @@ final class QuotaHistoryService {
                         sortedKnownResets: sortedKnownResets,
                         startAt: startAt
                     )
-                    cleanPoints.append((cal.ts, cal.peakRem, true))
+                    cleanPoints.append((cal.ts, cal.peakRem, true, highItem.accountKey))
                     if let obsTs = cal.observedAt, obsTs - cal.ts >= 60 {
-                        cleanPoints.append((obsTs, highItem.rem, false))
+                        cleanPoints.append((obsTs, highItem.rem, false, highItem.accountKey))
                     }
                     resets.append(QuotaResetJump(
                         timestamp: cal.ts,
@@ -475,14 +489,14 @@ final class QuotaHistoryService {
                     lastResetObservedTs = highItem.ts
                     recentResetFloor = cal.peakRem
                 } else {
-                    cleanPoints.append((highItem.ts, highItem.rem, false))
+                    cleanPoints.append((highItem.ts, highItem.rem, false, highItem.accountKey))
                 }
                 continue
             }
 
             // 常规消耗桶：如果下降明显取本桶最新（最低）值，准确体现最低消耗
             let chosen = items.last(where: { $0.rem == minVal }) ?? lastItem
-            cleanPoints.append((chosen.ts, chosen.rem, false))
+            cleanPoints.append((chosen.ts, chosen.rem, false, chosen.accountKey))
         }
 
         // 3. 标记全局最低点（取最早触达最低值的点，便于复盘通宵几点触底）
@@ -513,12 +527,18 @@ final class QuotaHistoryService {
         )
     }
 
-    /// 检查给定采样集中是否包含 5h 或周额度数据，帮助 UI 自动选择默认指标。
-    static func availableMetrics(in samples: [QuotaSamplePoint], range: QuotaTrendRange, now: Date = Date()) -> [QuotaWindowMetric] {
+    /// 检查给定采样集中（按账号隔离）是否包含 5h 或周额度数据，帮助 UI 自动选择默认指标。
+    static func availableMetrics(
+        in samples: [QuotaSamplePoint],
+        range: QuotaTrendRange,
+        now: Date = Date(),
+        accountKey: String? = nil
+    ) -> [QuotaWindowMetric] {
         let startAt = now.timeIntervalSince1970 - range.duration
         var has5h = false
         var hasWeek = false
         for s in samples where s.timestamp >= startAt {
+            if let filterKey = accountKey, !filterKey.isEmpty, s.accountKey != filterKey { continue }
             if s.fiveHourRemaining != nil { has5h = true }
             if s.weeklyRemaining != nil { hasWeek = true }
             if has5h && hasWeek { break }
@@ -642,9 +662,10 @@ final class QuotaHistoryService {
     ) -> SessionRateCacheRecord {
         var samples = existing?.samples ?? []
         var safeOffset = existing?.offset ?? 0
+        var sessionAccountKey = existing?.accountKey
 
         guard let fp = fopen(path, "r") else {
-            return existing ?? SessionRateCacheRecord(inode: inode, offset: 0, samples: [])
+            return existing ?? SessionRateCacheRecord(inode: inode, offset: 0, accountKey: sessionAccountKey, samples: [])
         }
         defer { fclose(fp) }
 
@@ -653,17 +674,39 @@ final class QuotaHistoryService {
         defer { ioBuf.deallocate() }
         setvbuf(fp, ioBuf, _IOFBF, ioBufSize)
 
-        if safeOffset > 0 {
+        var linePtr: UnsafeMutablePointer<CChar>? = nil
+        var lineCap: Int = 0
+        defer { if let p = linePtr { free(p) } }
+
+        // 首次解析（或旧缓存缺失 accountKey）时先读取首行 `session_meta` 提取 `creator_user_id::creator_account_id`
+        if safeOffset == 0 || sessionAccountKey == nil {
+            fseeko(fp, 0, SEEK_SET)
+            let firstLen = getline(&linePtr, &lineCap, fp)
+            if firstLen > 0, let ptr = linePtr, ptr[firstLen - 1] == 10 {
+                let firstData = Data(bytesNoCopy: ptr, count: firstLen, deallocator: .none)
+                if let obj = try? JSONSerialization.jsonObject(with: firstData) as? [String: Any],
+                   let payload = obj["payload"] as? [String: Any],
+                   let uid = payload["creator_user_id"] as? String, !uid.isEmpty,
+                   let aid = payload["creator_account_id"] as? String, !aid.isEmpty {
+                    sessionAccountKey = "\(uid)::\(aid)"
+                }
+            }
+            if safeOffset > 0 {
+                if fseeko(fp, off_t(safeOffset), SEEK_SET) != 0 {
+                    fseeko(fp, 0, SEEK_SET)
+                    safeOffset = 0
+                    samples = []
+                }
+            } else {
+                fseeko(fp, 0, SEEK_SET)
+            }
+        } else {
             if fseeko(fp, off_t(safeOffset), SEEK_SET) != 0 {
                 fseeko(fp, 0, SEEK_SET)
                 safeOffset = 0
                 samples = []
             }
         }
-
-        var linePtr: UnsafeMutablePointer<CChar>? = nil
-        var lineCap: Int = 0
-        defer { if let p = linePtr { free(p) } }
 
         let tokenNeedle: [CChar] = Array("\"token_count\"".utf8CString)
         let tokenNeedleLen = tokenNeedle.count - 1
@@ -731,13 +774,13 @@ final class QuotaHistoryService {
                 timestamp: ts,
                 fiveHourRemaining: fiveH,
                 weeklyRemaining: weekly,
-                accountKey: nil,
+                accountKey: sessionAccountKey,
                 fiveHourResetsAt: fiveHResets,
                 weeklyResetsAt: weeklyResets
             ))
         }
 
-        return SessionRateCacheRecord(inode: inode, offset: safeOffset, samples: samples)
+        return SessionRateCacheRecord(inode: inode, offset: safeOffset, accountKey: sessionAccountKey, samples: samples)
     }
 
     // MARK: - Persistence helpers
@@ -754,7 +797,7 @@ final class QuotaHistoryService {
     private static func loadSessionCache(from url: URL) -> SessionRateCacheStore {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(SessionRateCacheStore.self, from: data),
-              decoded.schemaVersion == 2 else {
+              decoded.schemaVersion == 3 else {
             return SessionRateCacheStore()
         }
         return decoded
