@@ -25,6 +25,8 @@ public sealed class UserSettings
     public string AutoRelayStrategy { get; set; } = "resetFirst";
     public string? PreferredAccountKey { get; set; }
     public bool WideDashboardMode { get; set; } = false;
+    public string ThemeSkin { get; set; } = "classic";
+    public string AppearanceMode { get; set; } = "system";
     public List<double> AutoRelayTimestamps { get; set; } = new();
 }
 

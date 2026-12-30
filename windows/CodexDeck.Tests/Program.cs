@@ -392,6 +392,33 @@ try
     File.SetLastWriteTimeUtc(fakeAuth, DateTime.UtcNow.AddSeconds(30));
     Assert("DetectLiveDesktopAccountKey ignores sessions older than auth.json",
         QuotaHistoryService.DetectLiveDesktopAccountKey(DateTimeOffset.UtcNow, fakeAuth, new[] { liveDir }) is null);
+
+    // 12. TokenStatsService v4 analytics breakdown (project/account/model/hourly/forecast) & ThemeSkinCatalog
+    var v4Dir = Path.Combine(tmpDir, "analytics-v4");
+    Directory.CreateDirectory(v4Dir);
+    var v4File = Path.Combine(v4Dir, "rollout-v4.jsonl");
+    var v4Cache = Path.Combine(v4Dir, "cache-v4.json");
+    var v4Iso = DateTimeOffset.Now.ToString("O");
+    var v4Content = string.Join("\n", new[]
+    {
+        $"{{\"timestamp\":\"{v4Iso}\",\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"C:\\\\work\\\\my-awesome-app\",\"creator_user_id\":\"u-bill\",\"creator_account_id\":\"a-bill\"}}}}",
+        $"{{\"timestamp\":\"{v4Iso}\",\"type\":\"turn_context\",\"payload\":{{\"model\":\"gpt-5.4\"}}}}",
+        $"{{\"timestamp\":\"{v4Iso}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"info\":{{\"total_token_usage\":{{\"input_tokens\":1000000,\"cached_input_tokens\":900000,\"output_tokens\":100000,\"total_tokens\":1100000}}}}}}}}"
+    }) + "\n";
+    File.WriteAllText(v4File, v4Content);
+    var v4Sum = TokenStatsService.LoadSummary(31, DateTimeOffset.Now, new[] { v4Dir }, v4Cache);
+    var v4Bd = v4Sum.BreakdownFor("month");
+    Assert("TokenStats v4 extracts project cwd", v4Bd.Projects.Count == 1 && v4Bd.Projects[0].DisplayName == "my-awesome-app");
+    Assert("TokenStats v4 extracts account key", v4Bd.Accounts.Count == 1 && v4Bd.Accounts[0].AccountKey == "u-bill::a-bill");
+    Assert("TokenStats v4 extracts model", v4Bd.Models.Count == 1 && v4Bd.Models[0].Model == "gpt-5.4");
+    Assert("TokenStats v4 extracts 24h hourly buckets", v4Bd.Hourly.Count == 24 && v4Bd.Hourly.Sum(h => h.TotalTokens) == 1_100_000);
+    Assert("TokenStats v4 calculates prompt cache savings", v4Bd.CacheSavedUsd > 1.5);
+    Assert("TokenStats v4 forecast >= actual", v4Sum.Forecast.MonthForecastUsd >= v4Sum.Forecast.MonthActualUsd);
+    Assert("ThemeSkinCatalog exposes 6 skins with obsidianGold ForceDark",
+        ThemeSkinCatalog.All.Length == 6
+        && ThemeSkinCatalog.ParseSkin("lumoCrimson") == AppThemeSkin.LumoCrimson
+        && ThemeSkinCatalog.PaletteFor(AppThemeSkin.ObsidianGold).ForceDark
+        && ThemeSkinCatalog.ParseAppearance("dark") == AppAppearanceMode.Dark);
 }
 finally
 {

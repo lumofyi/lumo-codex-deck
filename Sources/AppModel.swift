@@ -193,6 +193,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoRelayEnabled: Bool
     @Published private(set) var autoRelayStrategy: AutoRelayStrategy
     @Published private(set) var preferredAccountKey: String?
+    @Published private(set) var themeSkin: AppThemeSkin
+    @Published private(set) var appearanceMode: AppAppearanceMode
     @Published private(set) var seamlessEngineState: SeamlessEngineState = .inactive
     @Published private(set) var autoRelayStatusText: String?
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
@@ -250,6 +252,8 @@ final class AppModel: ObservableObject {
     private let autoRelayEnabledKey = "autoRelayEnabled"
     private let autoRelayStrategyKey = "autoRelayStrategy"
     private let preferredAccountKeyDefaultsKey = "preferredAccountKey"
+    private let themeSkinKey = "themeSkin"
+    private let appearanceModeKey = "appearanceMode"
     private let autoRelayTimestampsKey = "autoRelayTimestamps"
     private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
@@ -274,6 +278,7 @@ final class AppModel: ObservableObject {
     private var notifiedLowQuotaKeys: [String] = []
     var onGlobalHotkeyChanged: ((Bool) -> Void)?
     var onOpenDashboardWindow: (() -> Void)?
+    var onAppearanceChanged: (() -> Void)?
     private var lastTiboFetch: Date?
     private var lastTokenStatsFetch: Date?
     private var lastQuotaHistoryFetch: Date?
@@ -387,6 +392,43 @@ final class AppModel: ObservableObject {
         onOpenDashboardWindow?()
     }
 
+    var resolvedNSAppearance: NSAppearance? {
+        themeSkin.forcedAppearance ?? appearanceMode.nsAppearance
+    }
+
+    func setThemeSkin(_ skin: AppThemeSkin) {
+        guard themeSkin != skin else { return }
+        themeSkin = skin
+        defaults.set(skin.rawValue, forKey: themeSkinKey)
+        onAppearanceChanged?()
+    }
+
+    func setAppearanceMode(_ mode: AppAppearanceMode) {
+        guard appearanceMode != mode else { return }
+        appearanceMode = mode
+        defaults.set(mode.rawValue, forKey: appearanceModeKey)
+        onAppearanceChanged?()
+    }
+
+    func cycleAppearanceMode() {
+        let all = AppAppearanceMode.allCases
+        if let idx = all.firstIndex(of: appearanceMode) {
+            setAppearanceMode(all[(idx + 1) % all.count])
+        }
+    }
+
+    /// 将统计中的 `creator_user_id::creator_account_id` 解析为友好的已绑定账号名称与套餐。
+    func accountDisplayInfo(for rawKey: String) -> (name: String, subtitle: String?, plan: String?, number: Int) {
+        if rawKey.isEmpty || rawKey == "unknown" || rawKey == "_unknown" {
+            return ("未归属会话", "旧版或未携带账号标记的会话", nil, 0)
+        }
+        if let matched = accounts.first(where: { $0.uniqueID == rawKey || $0.accountKey == rawKey }) {
+            return (matched.displayName, matched.email, matched.planDisplay, matched.number)
+        }
+        let suffix = String(rawKey.split(separator: ":").last?.prefix(8) ?? rawKey.prefix(8))
+        return ("历史账号 · \(suffix)", "未在当前号池中绑定", nil, 0)
+    }
+
     func setAutoRelayStrategy(_ strategy: AutoRelayStrategy) {
         autoRelayStrategy = strategy
         defaults.set(strategy.rawValue, forKey: autoRelayStrategyKey)
@@ -479,7 +521,9 @@ final class AppModel: ObservableObject {
             dailyWakeUpScopeKey: WakeUpTargetScope.activeOnly.rawValue,
             seamlessModeEnabledKey: false,
             autoRelayEnabledKey: false,
-            autoRelayStrategyKey: AutoRelayStrategy.resetFirst.rawValue
+            autoRelayStrategyKey: AutoRelayStrategy.resetFirst.rawValue,
+            themeSkinKey: AppThemeSkin.classic.rawValue,
+            appearanceModeKey: AppAppearanceMode.system.rawValue
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
@@ -497,6 +541,8 @@ final class AppModel: ObservableObject {
         autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
         autoRelayStrategy = AutoRelayStrategy(rawValue: defaults.string(forKey: autoRelayStrategyKey) ?? "") ?? .resetFirst
         preferredAccountKey = defaults.string(forKey: preferredAccountKeyDefaultsKey)
+        themeSkin = AppThemeSkin(rawValue: defaults.string(forKey: themeSkinKey) ?? "") ?? .classic
+        appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: appearanceModeKey) ?? "") ?? .system
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")

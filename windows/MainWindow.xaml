@@ -10,11 +10,15 @@
         <MicaBackdrop Kind="BaseAlt" />
     </Window.SystemBackdrop>
 
-    <Grid Padding="14,32,14,12" ColumnSpacing="12">
+    <Grid x:Name="RootGrid" Padding="14,32,14,12" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="WinSidebarColDef" Width="0" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
+
+        <!-- 一键换肤氛围光晕叠加层（克制透明渐变，保持 Fluent 2 文字对比度与通透质感） -->
+        <Border x:Name="AmbientWashOverlay" Grid.ColumnSpan="2"
+                Margin="-14,-32,-14,-12" IsHitTestVisible="False" />
 
         <!-- 系统托盘图标与右键菜单 -->
         <tb:TaskbarIcon
@@ -51,17 +55,36 @@
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
                     <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
+                    <Button x:Name="NavAnalyticsBtn" Content="账单分析" Click="OnNavAnalyticsClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
                     <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" CornerRadius="7" />
                 </StackPanel>
 
-                <Border Grid.Row="2" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                        CornerRadius="8" Padding="8,7">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="账号池总余量" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="SidebarPoolSummaryText" Text="--" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
+                <StackPanel Grid.Row="2" Spacing="8">
+                    <!-- 左侧栏快捷一键换肤条 -->
+                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="8" Padding="8,7">
+                        <StackPanel Spacing="6">
+                            <Grid>
+                                <TextBlock x:Name="SidebarSkinLabel" Text="经典蓝" FontSize="10" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <Button x:Name="SidebarAppearanceBtn" Content="◐" Click="OnCycleAppearanceClicked"
+                                        HorizontalAlignment="Right" Padding="6,1" FontSize="10" CornerRadius="8"
+                                        ToolTipService.ToolTip="切换明暗外观（跟随系统 / 浅色 / 深色）" />
+                            </Grid>
+                            <StackPanel x:Name="SidebarSkinSwatches" Orientation="Horizontal" Spacing="5" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            CornerRadius="8" Padding="8,7">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="账号池总余量" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="SidebarPoolSummaryText" Text="--" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -448,6 +471,141 @@
                              Padding="6,1" FontSize="11" />
         </Grid>
 
+        <!-- 多维账单分析视图（时间 / 项目 / 账号 / 模型 / 实际价值预告） -->
+        <Grid x:Name="AnalyticsView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="多维账单分析" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock Text="按官方 API 公开费率估算实际价值（仅供参考）"
+                               Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                    <Button x:Name="AnalyticsTodayBtn" Content="今日" Click="OnAnalyticsRangeTodayClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
+                    <Button x:Name="AnalyticsWeekBtn" Content="7天" Click="OnAnalyticsRangeWeekClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
+                    <Button x:Name="AnalyticsMonthBtn" Content="本月" Click="OnAnalyticsRangeMonthClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
+                </StackPanel>
+            </Grid>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" Padding="0,0,4,8">
+                    <!-- 4 张 KPI 卡片（含月度/周度实际价值预告） -->
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="AnaKpi1Title" Text="本月折算价值" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi1Value" Text="$0.00" FontSize="18" FontWeight="Bold" />
+                                <TextBlock x:Name="AnaKpi1Sub" Text="缓存省下 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="11">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="本月预计价值（实际）" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi2Value" Text="$0.00" FontSize="18" FontWeight="Bold" Foreground="#E08A1E" />
+                                <TextBlock x:Name="AnaKpi2Sub" Text="日均 -- · 周预告 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="累计 Token" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi3Value" Text="--" FontSize="18" FontWeight="Bold" />
+                                <TextBlock x:Name="AnaKpi3Sub" Text="缓存命中 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="活跃项目 / 会话" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi4Value" Text="0 个项目" FontSize="18" FontWeight="Bold" />
+                                <TextBlock x:Name="AnaKpi4Sub" Text="0 个会话" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- 时间分布 + 24 小时活跃时段 -->
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock x:Name="AnaDailyTitle" Text="时间分布 · 每日价值趋势" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
+                                        <Button x:Name="AnaWin7Btn" Content="7天" Click="OnAnalyticsWin7Clicked" Padding="7,1" FontSize="10" CornerRadius="8" />
+                                        <Button x:Name="AnaWin30Btn" Content="30天" Click="OnAnalyticsWin30Clicked" Padding="7,1" FontSize="10" CornerRadius="8" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid x:Name="AnaDailyChartGrid" Height="82" ColumnSpacing="2" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock x:Name="AnaHourlyTitle" Text="时段分布 · 24 小时活跃热力" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="AnaHourlyPeak" Text="" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#E08A1E" />
+                                </Grid>
+                                <Grid x:Name="AnaHourlyChartGrid" Height="82" ColumnSpacing="2" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- 项目分布 + 账号分布 -->
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                            <StackPanel Spacing="7">
+                                <TextBlock x:Name="AnaProjectsTitle" Text="项目分布（按工作区）" FontSize="12" FontWeight="SemiBold" />
+                                <StackPanel x:Name="AnaProjectsList" Spacing="7" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                            <StackPanel Spacing="7">
+                                <TextBlock x:Name="AnaAccountsTitle" Text="账号分布" FontSize="12" FontWeight="SemiBold" />
+                                <StackPanel x:Name="AnaAccountsList" Spacing="7" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- 模型分布 -->
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <StackPanel Spacing="7">
+                            <TextBlock x:Name="AnaModelsTitle" Text="模型分布" FontSize="12" FontWeight="SemiBold" />
+                            <StackPanel x:Name="AnaModelsList" Spacing="7" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
         <!-- 设置视图 -->
         <Grid x:Name="SettingsView" Grid.Column="1" Visibility="Collapsed" RowSpacing="12">
             <Grid.RowDefinitions>
@@ -576,7 +734,31 @@
 
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                        <!-- 3. 开机自启 -->
+                        <!-- 3. 一键换肤与明暗外观 -->
+                        <StackPanel Spacing="8">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="一键换肤" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock x:Name="SettingsSkinSubtitleText" Text="经典蓝 · 原生液态玻璃"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <Button x:Name="AppearSystemBtn" Content="自动" Click="OnAppearanceSystemClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="AppearLightBtn" Content="浅色" Click="OnAppearanceLightClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="AppearDarkBtn" Content="深色" Click="OnAppearanceDarkClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel x:Name="SettingsSkinSwatches" Orientation="Horizontal" Spacing="8" />
+                        </StackPanel>
+
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <!-- 4. 开机自启 -->
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="开机自动启动" Style="{StaticResource BodyStrongTextBlockStyle}" />

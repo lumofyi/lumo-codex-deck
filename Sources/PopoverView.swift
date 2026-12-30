@@ -51,12 +51,6 @@ struct PanelHeightPreferenceKey: PreferenceKey {
     }
 }
 
-enum TokenStatsRange: String, CaseIterable {
-    case today = "今日"
-    case week = "7天"
-    case month = "本月"
-}
-
 enum InsightsTab: String, CaseIterable {
     case usage = "用量费用"
     case quota = "电量趋势"
@@ -104,7 +98,7 @@ struct PopoverView: View {
     }
 
     private let panelWidth: CGFloat = 368
-    private let brandBlue = Color.accentColor
+    private var brandBlue: Color { model.themeSkin.accent }
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     var body: some View {
@@ -145,7 +139,12 @@ struct PopoverView: View {
                 }
             }
         }
-        .background(VisualEffectBlur(material: .popover, blendingMode: .behindWindow))
+        .background(
+            ZStack {
+                VisualEffectBlur(material: .popover, blendingMode: .behindWindow)
+                model.themeSkin.ambientWash(for: colorScheme)
+            }
+        )
     }
 
     private var heightReader: some View {
@@ -1591,7 +1590,10 @@ struct PopoverView: View {
                 // 2. 每日定时自动唤醒
                 dailyWakeUpSection
                 rowDivider
-                // 3. 登录时自动启动
+                // 3. 一键换肤与明暗外观
+                appearanceSkinSection
+                rowDivider
+                // 4. 登录时自动启动
                 nativeSettingRow(
                     icon: "power",
                     title: "登录时自动启动",
@@ -1712,6 +1714,85 @@ struct PopoverView: View {
         .padding(14)
         .frame(width: panelWidth, alignment: .top)
         .background(heightReader)
+    }
+
+    private var appearanceSkinSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(brandBlue.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("一键换肤")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("\(model.themeSkin.title) · \(model.themeSkin.subtitle)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        let sel = model.appearanceMode == mode
+                        Button(action: { model.setAppearanceMode(mode) }) {
+                            Image(systemName: mode.icon)
+                                .font(.system(size: 9.5, weight: sel ? .semibold : .regular))
+                                .foregroundStyle(sel ? Color.primary : Color.secondary)
+                                .frame(width: 22, height: 20)
+                                .background(
+                                    Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                        : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("外观模式：\(mode.title)")
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .padding(.top, 8)
+
+            HStack(spacing: 8) {
+                ForEach(AppThemeSkin.allCases) { skin in
+                    let sel = model.themeSkin == skin
+                    Button(action: {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            model.setThemeSkin(skin)
+                        }
+                    }) {
+                        ZStack {
+                            Circle()
+                                .fill(skin.swatchGradient)
+                                .frame(width: 24, height: 24)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(sel ? 0.9 : 0.25), lineWidth: sel ? 2 : 0.8)
+                                )
+                                .shadow(color: skin.accent.opacity(sel ? 0.45 : 0.12), radius: sel ? 4 : 1.5, y: 1)
+                            if sel {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(sel ? skin.accent : Color.clear, lineWidth: 1.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("\(skin.title) · \(skin.subtitle)")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 34)
+            .padding(.bottom, 8)
+        }
     }
 
     private var seamlessHotSwitchSection: some View {

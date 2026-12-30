@@ -4,6 +4,7 @@ import AppKit
 enum DashboardViewMode: String, CaseIterable, Identifiable {
     case workbench = "工作台"
     case poolGrid = "号池管理"
+    case analytics = "账单分析"
     case settings = "偏好设置"
 
     var id: String { rawValue }
@@ -12,6 +13,7 @@ enum DashboardViewMode: String, CaseIterable, Identifiable {
         switch self {
         case .workbench: return "rectangle.split.2x1"
         case .poolGrid: return "square.grid.3x2"
+        case .analytics: return "chart.pie.fill"
         case .settings: return "gearshape"
         }
     }
@@ -50,8 +52,12 @@ struct DashboardWindowView: View {
     @State private var quotaMetric: QuotaWindowMetric = .weekly
     @State private var hoveredQuotaPoint: QuotaChartPoint?
     @State private var showOriginalTiboQuote = false
+    @State private var analyticsRange: TokenStatsRange = .month
+    @State private var analyticsDailyWindow: Int = 30
+    @State private var hoveredAnalyticsDayKey: String?
+    @State private var hoveredAnalyticsHour: Int?
 
-    private let brandBlue = Color.accentColor
+    private var brandBlue: Color { model.themeSkin.accent }
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     init(model: AppModel, initialViewMode: DashboardViewMode = .workbench) {
@@ -115,6 +121,8 @@ struct DashboardWindowView: View {
         ZStack {
             VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
                 .ignoresSafeArea()
+            model.themeSkin.ambientWash(for: colorScheme)
+                .ignoresSafeArea()
 
             HStack(spacing: 0) {
                 leftSidebar
@@ -162,14 +170,17 @@ struct DashboardWindowView: View {
 
                 sidebarNavItem(.workbench, badge: nil)
                 sidebarNavItem(.poolGrid, badge: "\(model.accounts.count)")
+                sidebarNavItem(.analytics, badge: nil)
                 sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
             }
             .padding(.horizontal, 10)
 
             Spacer(minLength: 12)
 
-            // 左侧底部实时状态摘要卡片
+            // 左侧底部快捷换肤色板 + 实时状态摘要卡片
             VStack(alignment: .leading, spacing: 8) {
+                sidebarSkinBar
+
                 if let poolText = model.poolSummaryCompactText {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 4.5) {
@@ -229,6 +240,64 @@ struct DashboardWindowView: View {
         .background(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.028))
     }
 
+    private var sidebarSkinBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                Text(model.themeSkin.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Button(action: { model.cycleAppearanceMode() }) {
+                    Image(systemName: model.appearanceMode.icon)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 18)
+                        .background(Capsule().fill(Color.primary.opacity(0.065)))
+                }
+                .buttonStyle(.plain)
+                .help("切换外观：\(model.appearanceMode.title)（点击循环）")
+            }
+
+            HStack(spacing: 5) {
+                ForEach(AppThemeSkin.allCases) { skin in
+                    let sel = model.themeSkin == skin
+                    Button(action: {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            model.setThemeSkin(skin)
+                        }
+                    }) {
+                        ZStack {
+                            Circle()
+                                .fill(skin.swatchGradient)
+                                .frame(width: 17, height: 17)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(sel ? 0.92 : 0.25), lineWidth: sel ? 1.5 : 0.6)
+                                )
+                            if sel {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 21, height: 21)
+                        .overlay(Circle().strokeBorder(sel ? skin.accent : Color.clear, lineWidth: 1.2))
+                    }
+                    .buttonStyle(.plain)
+                    .help("一键换肤：\(skin.title)（\(skin.subtitle)）")
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.038)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6))
+    }
+
     private func sidebarNavItem(_ item: DashboardViewMode, badge: String?) -> some View {
         let selected = viewMode == item
         return Button(action: {
@@ -280,7 +349,7 @@ struct DashboardWindowView: View {
             topToolbar
             Divider().overlay(Color.primary.opacity(0.08))
 
-            if viewMode != .settings {
+            if viewMode != .settings && viewMode != .analytics {
                 poolControlStrip
                 Divider().overlay(Color.primary.opacity(0.06))
             }
@@ -289,6 +358,8 @@ struct DashboardWindowView: View {
             switch viewMode {
             case .settings:
                 settingsPaneBody
+            case .analytics:
+                analyticsPaneBody
             case .poolGrid:
                 if model.loginKind != nil {
                     workbenchBody
@@ -1194,6 +1265,487 @@ struct DashboardWindowView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surfaceCard(cornerRadius: 14, highlighted: model.tibo?.isPromised == true, tint: model.tibo?.isPromised == true ? tiboAmber : nil)
+    }
+
+    // MARK: - Billing & Cost Analytics Pane (Time / Project / Account / Model / Forecast)
+
+    private var analyticsPaneBody: some View {
+        Group {
+            if snapshotMode {
+                analyticsContent
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    analyticsContent
+                        .padding(16)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    private var analyticsContent: some View {
+        if let summary = model.tokenStats {
+            let bd = summary.breakdown(for: analyticsRange)
+            let fc = summary.forecast
+            VStack(alignment: .leading, spacing: 12) {
+                analyticsHeaderBar(updatedAt: summary.updatedAt)
+                analyticsKpiRow(bd: bd, forecast: fc)
+                HStack(alignment: .top, spacing: 12) {
+                    analyticsDailyTrendCard(summary: summary)
+                        .frame(maxWidth: .infinity)
+                    analyticsHourlyCard(hourly: bd.hourly)
+                        .frame(maxWidth: .infinity)
+                }
+                HStack(alignment: .top, spacing: 12) {
+                    analyticsProjectCard(projects: bd.projects, totalCost: bd.estimatedCostUSD)
+                        .frame(maxWidth: .infinity)
+                    analyticsAccountCard(accounts: bd.accounts, totalCost: bd.estimatedCostUSD)
+                        .frame(maxWidth: .infinity)
+                }
+                analyticsModelCard(models: bd.models, totalCost: bd.estimatedCostUSD)
+            }
+        } else {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("正在分析本地会话的多维账单与价值预告…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 240)
+        }
+    }
+
+    private func analyticsHeaderBar(updatedAt: Date) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.pie.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                Text("多维账单分析")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("按官方 API 公开费率估算实际价值（仅供参考）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 2) {
+                ForEach(TokenStatsRange.allCases, id: \.self) { r in
+                    let sel = analyticsRange == r
+                    Button(action: {
+                        analyticsRange = r
+                        hoveredAnalyticsHour = nil
+                    }) {
+                        Text(r.rawValue)
+                            .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(sel ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(sel
+                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .fixedSize()
+        }
+    }
+
+    private func analyticsKpiRow(bd: TokenPeriodBreakdown, forecast: TokenCostForecast) -> some View {
+        let peakHour = bd.hourly.max(by: { $0.estimatedCostUSD < $1.estimatedCostUSD })
+        let peakText = (peakHour?.totalTokens ?? 0) > 0
+            ? String(format: "高峰 %02d:00 时段", peakHour?.hour ?? 0)
+            : "暂无活跃时段"
+
+        return HStack(spacing: 10) {
+            analyticsKpiCard(
+                title: "\(analyticsRange.rawValue)折算价值",
+                value: TokenStatsService.formatUSD(bd.estimatedCostUSD),
+                badge: TokenStatsService.formatCNY(bd.estimatedCostUSD),
+                subtitle: "缓存省下 ≈ \(TokenStatsService.formatUSD(bd.cacheSavedUSD))（\(TokenStatsService.formatCNY(bd.cacheSavedUSD))）",
+                accent: brandBlue,
+                highlighted: false
+            )
+            analyticsKpiCard(
+                title: "本月预计价值（实际）",
+                value: TokenStatsService.formatUSD(forecast.monthForecastUSD),
+                badge: TokenStatsService.formatCNY(forecast.monthForecastUSD),
+                subtitle: "日均 \(TokenStatsService.formatUSD(forecast.recentDailyAvgUSD)) · 周预告 \(TokenStatsService.formatUSD(forecast.weekForecastUSD)) · ≈ Plus \(String(format: "%.0f", max(0, forecast.plusValueMultiple)))×",
+                accent: tiboAmber,
+                highlighted: true
+            )
+            analyticsKpiCard(
+                title: "累计 Token",
+                value: TokenStatsService.formatTokens(bd.totalTokens),
+                badge: bd.cacheHitRate.map { "缓存 \($0)%" } ?? "无缓存",
+                subtitle: "输出 \(TokenStatsService.formatTokens(bd.outputTokens)) · 未缓存输入 \(TokenStatsService.formatTokens(max(0, bd.inputTokens - bd.cachedInputTokens)))",
+                accent: Color.green,
+                highlighted: false
+            )
+            analyticsKpiCard(
+                title: "活跃项目 / 会话",
+                value: "\(bd.projects.count) 个项目",
+                badge: "\(bd.sessionCount) 会话",
+                subtitle: "\(peakText) · \(bd.accounts.count) 个账号参与",
+                accent: Color.purple,
+                highlighted: false
+            )
+        }
+    }
+
+    private func analyticsKpiCard(
+        title: String,
+        value: String,
+        badge: String,
+        subtitle: String,
+        accent: Color,
+        highlighted: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Text(badge)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(accent.opacity(0.13)))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(highlighted ? accent : Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subtitle)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 12, highlighted: highlighted, tint: highlighted ? accent : nil)
+    }
+
+    private func analyticsDailyTrendCard(summary: TokenUsageSummary) -> some View {
+        let slice = Array(summary.days.prefix(analyticsDailyWindow).reversed())
+        let maxCost = max(0.01, slice.map(\.estimatedCostUSD).max() ?? 0.01)
+        let inspected = hoveredAnalyticsDayKey.flatMap { k in slice.first(where: { $0.dayKey == k }) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                if let d = inspected {
+                    Text("\(TokenStatsService.shortDayLabel(for: d.dayKey)) · \(TokenStatsService.formatUSD(d.estimatedCostUSD)) (\(TokenStatsService.formatCNY(d.estimatedCostUSD)))")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(brandBlue)
+                } else {
+                    Text("时间分布 · 每日价值趋势")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([7, 30], id: \.self) { w in
+                        let sel = analyticsDailyWindow == w
+                        Button(action: { analyticsDailyWindow = w; hoveredAnalyticsDayKey = nil }) {
+                            Text("\(w)天")
+                                .font(.system(size: 9.5, weight: sel ? .semibold : .regular))
+                                .foregroundStyle(sel ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(sel ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)) : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+            }
+
+            HStack(alignment: .bottom, spacing: analyticsDailyWindow <= 7 ? 7 : 2.5) {
+                ForEach(Array(slice.enumerated()), id: \.element.dayKey) { idx, day in
+                    let sel = inspected?.dayKey == day.dayKey || (inspected == nil && day.dayKey == summary.today.dayKey)
+                    let ratio = day.estimatedCostUSD / maxCost
+                    let barH: CGFloat = day.totalTokens > 0 ? max(5, CGFloat(sqrt(ratio)) * 68.0) : 3
+                    let showTick = analyticsDailyWindow <= 7 || idx == 0 || idx == slice.count - 1 || idx % 6 == 0
+                    VStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: analyticsDailyWindow <= 7 ? 3.5 : 2, style: .continuous)
+                            .fill(sel ? brandBlue : Color.primary.opacity(day.totalTokens > 0 ? 0.24 : 0.08))
+                            .frame(height: barH)
+                        Text(showTick ? (analyticsDailyWindow <= 7 ? TokenStatsService.shortDayLabel(for: day.dayKey) : String(day.dayKey.suffix(5))) : " ")
+                            .font(.system(size: analyticsDailyWindow <= 7 ? 9 : 7.5, weight: sel ? .semibold : .regular))
+                            .foregroundStyle(sel ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hoveredAnalyticsDayKey = day.dayKey }
+                        else if hoveredAnalyticsDayKey == day.dayKey { hoveredAnalyticsDayKey = nil }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .surfaceCard(cornerRadius: 13)
+    }
+
+    private func analyticsHourlyCard(hourly: [HourlyTokenStat]) -> some View {
+        let maxTok = max(Int64(1), hourly.map(\.totalTokens).max() ?? 1)
+        let peakHour = hourly.max(by: { $0.totalTokens < $1.totalTokens })?.hour
+        let inspected = hoveredAnalyticsHour.flatMap { h in hourly.first(where: { $0.hour == h }) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(model.themeSkin.secondaryAccent)
+                if let h = inspected {
+                    Text(String(format: "%02d:00–%02d:59 · %@ · %@", h.hour, h.hour, TokenStatsService.formatTokens(h.totalTokens), TokenStatsService.formatUSD(h.estimatedCostUSD)))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(model.themeSkin.secondaryAccent)
+                } else {
+                    Text("时段分布 · 24 小时活跃热力")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Spacer()
+                if let pk = peakHour, (hourly.first(where: { $0.hour == pk })?.totalTokens ?? 0) > 0 {
+                    Text(String(format: "峰值 %02d时", pk))
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(model.themeSkin.secondaryAccent)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(model.themeSkin.secondaryAccent.opacity(0.14)))
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(hourly) { h in
+                    let isPeak = h.hour == peakHour && h.totalTokens > 0
+                    let sel = inspected?.hour == h.hour
+                    let ratio = Double(h.totalTokens) / Double(maxTok)
+                    let barH: CGFloat = h.totalTokens > 0 ? max(5, CGFloat(sqrt(ratio)) * 68.0) : 3
+                    let showLabel = h.hour == 0 || h.hour == 6 || h.hour == 12 || h.hour == 18 || h.hour == 23
+                    VStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(sel ? brandBlue : (isPeak ? model.themeSkin.secondaryAccent : Color.primary.opacity(h.totalTokens > 0 ? 0.22 : 0.08)))
+                            .frame(height: barH)
+                        Text(showLabel ? String(format: "%02d", h.hour) : " ")
+                            .font(.system(size: 8, weight: sel || isPeak ? .semibold : .regular))
+                            .foregroundStyle(sel || isPeak ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 84, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hoveredAnalyticsHour = h.hour }
+                        else if hoveredAnalyticsHour == h.hour { hoveredAnalyticsHour = nil }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .surfaceCard(cornerRadius: 13)
+    }
+
+    private func analyticsProjectCard(projects: [ProjectTokenStat], totalCost: Double) -> some View {
+        let top = Array(projects.prefix(snapshotMode ? 5 : 8))
+        let denom = max(0.0001, totalCost)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(brandBlue)
+                Text("项目分布（按工作区）")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("共 \(projects.count) 个")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            if top.isEmpty {
+                Text("该周期内暂无项目消耗记录")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(top) { proj in
+                        let share = min(1.0, proj.estimatedCostUSD / denom)
+                        analyticsRankRow(
+                            title: proj.displayName,
+                            tag: "\(proj.sessionCount) 会话",
+                            tokens: proj.totalTokens,
+                            costUSD: proj.estimatedCostUSD,
+                            share: share,
+                            color: brandBlue,
+                            helpText: proj.projectPath.isEmpty ? nil : proj.projectPath
+                        )
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13)
+    }
+
+    private func analyticsAccountCard(accounts: [AccountTokenStat], totalCost: Double) -> some View {
+        let denom = max(0.0001, totalCost)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                Text("账号分布")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("共 \(accounts.count) 个")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            if accounts.isEmpty {
+                Text("该周期内暂无账号消耗记录")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(accounts) { stat in
+                        let info = model.accountDisplayInfo(for: stat.accountKey)
+                        let share = min(1.0, stat.estimatedCostUSD / denom)
+                        let rowColor: Color = info.number == 2 ? Color.green : (info.number == 1 ? brandBlue : Color.purple)
+                        analyticsRankRow(
+                            title: info.name,
+                            tag: info.plan ?? "\(stat.sessionCount) 会话",
+                            tokens: stat.totalTokens,
+                            costUSD: stat.estimatedCostUSD,
+                            share: share,
+                            color: rowColor,
+                            helpText: info.subtitle
+                        )
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13)
+    }
+
+    private func analyticsModelCard(models: [ModelTokenStat], totalCost: Double) -> some View {
+        let denom = max(0.0001, totalCost)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "cpu.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(tiboAmber)
+                Text("模型分布")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("共 \(models.count) 种")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            if models.isEmpty {
+                Text("该周期内暂无模型消耗记录")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(models.prefix(snapshotMode ? 4 : 8)) { m in
+                        let share = min(1.0, m.estimatedCostUSD / denom)
+                        analyticsRankRow(
+                            title: m.displayName,
+                            tag: "\(Int((share * 100).rounded()))%",
+                            tokens: m.totalTokens,
+                            costUSD: m.estimatedCostUSD,
+                            share: share,
+                            color: tiboAmber,
+                            helpText: nil
+                        )
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13)
+    }
+
+    private func analyticsRankRow(
+        title: String,
+        tag: String,
+        tokens: Int64,
+        costUSD: Double,
+        share: Double,
+        color: Color,
+        helpText: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(tag)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 4)
+                Text(TokenStatsService.formatTokens(tokens))
+                    .font(.system(size: 10.5, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Text("\(TokenStatsService.formatUSD(costUSD))")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(color)
+                    .frame(width: 52, alignment: .trailing)
+                Text("(\(TokenStatsService.formatCNY(costUSD)))")
+                    .font(.system(size: 9.5, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 52, alignment: .trailing)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.07))
+                    Capsule()
+                        .fill(color.opacity(0.85))
+                        .frame(width: max(3, geo.size.width * CGFloat(share)))
+                }
+            }
+            .frame(height: 4.5)
+        }
+        .help(helpText ?? title)
     }
 
     // MARK: - Bottom Bar & Embedded Settings Pane

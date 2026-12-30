@@ -1,6 +1,13 @@
 import Foundation
 import Darwin
 
+/// 统计周期范围（今日 / 近 7 天 / 本月）。
+enum TokenStatsRange: String, CaseIterable {
+    case today = "今日"
+    case week = "7天"
+    case month = "本月"
+}
+
 /// 单日 Token 与 API 折算费用统计。
 struct DailyTokenStat: Codable, Identifiable, Equatable {
     /// 本地日历日期字符串，格式 `yyyy-MM-dd`
@@ -10,11 +17,17 @@ struct DailyTokenStat: Codable, Identifiable, Equatable {
     var outputTokens: Int64
     var totalTokens: Int64
     var estimatedCostUSD: Double
+    /// 若无 Prompt Cache 折扣时的原价估值（用于计算缓存实际省下的金额）
+    var uncachedListCostUSD: Double?
 
     var id: String { dayKey }
 
     var uncachedInputTokens: Int64 {
         max(0, inputTokens - cachedInputTokens)
+    }
+
+    var cacheSavedUSD: Double {
+        max(0, (uncachedListCostUSD ?? estimatedCostUSD) - estimatedCostUSD)
     }
 
     var cacheHitRate: Int? {
@@ -23,7 +36,7 @@ struct DailyTokenStat: Codable, Identifiable, Equatable {
     }
 
     static func empty(dayKey: String) -> DailyTokenStat {
-        DailyTokenStat(dayKey: dayKey, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUSD: 0)
+        DailyTokenStat(dayKey: dayKey, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, totalTokens: 0, estimatedCostUSD: 0, uncachedListCostUSD: 0)
     }
 }
 
@@ -40,12 +53,97 @@ struct ModelTokenStat: Codable, Identifiable, Equatable {
     }
 }
 
-/// 近 30 天（含今日、近 7 天、本月累计与模型拆分）的聚合统计快照。
+/// 按项目（工作区 `cwd`）聚合的 Token 与费用统计。
+struct ProjectTokenStat: Codable, Identifiable, Equatable {
+    let projectPath: String
+    var totalTokens: Int64
+    var estimatedCostUSD: Double
+    var sessionCount: Int
+
+    var id: String { projectPath.isEmpty ? "_unknown" : projectPath }
+
+    var displayName: String {
+        guard !projectPath.isEmpty else { return "未归属工作区" }
+        let name = URL(fileURLWithPath: projectPath).lastPathComponent
+        return name.isEmpty ? projectPath : name
+    }
+}
+
+/// 按账号（`creator_user_id::creator_account_id`）聚合的 Token 与费用统计。
+struct AccountTokenStat: Codable, Identifiable, Equatable {
+    let accountKey: String
+    var totalTokens: Int64
+    var estimatedCostUSD: Double
+    var sessionCount: Int
+
+    var id: String { accountKey }
+}
+
+/// 按小时（0–23）聚合的 Token 与费用分布。
+struct HourlyTokenStat: Codable, Identifiable, Equatable {
+    let hour: Int
+    var totalTokens: Int64
+    var estimatedCostUSD: Double
+
+    var id: Int { hour }
+}
+
+/// 某一统计周期（今日 / 近 7 天 / 本月）的完整多维拆解。
+struct TokenPeriodBreakdown: Equatable {
+    let totalTokens: Int64
+    let inputTokens: Int64
+    let cachedInputTokens: Int64
+    let outputTokens: Int64
+    let estimatedCostUSD: Double
+    let cacheSavedUSD: Double
+    let sessionCount: Int
+    let projects: [ProjectTokenStat]
+    let accounts: [AccountTokenStat]
+    let models: [ModelTokenStat]
+    let hourly: [HourlyTokenStat]
+
+    var cacheHitRate: Int? {
+        guard inputTokens > 0 else { return nil }
+        return max(0, min(100, Int((Double(cachedInputTokens) / Double(inputTokens) * 100.0).rounded())))
+    }
+
+    static var empty: TokenPeriodBreakdown {
+        TokenPeriodBreakdown(
+            totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0,
+            estimatedCostUSD: 0, cacheSavedUSD: 0, sessionCount: 0,
+            projects: [], accounts: [], models: [],
+            hourly: (0..<24).map { HourlyTokenStat(hour: $0, totalTokens: 0, estimatedCostUSD: 0) }
+        )
+    }
+}
+
+/// 基于真实消耗速率计算的月度 / 周度实际价值预告。
+struct TokenCostForecast: Equatable {
+    let monthActualUSD: Double
+    let monthForecastUSD: Double
+    let weekForecastUSD: Double
+    let recentDailyAvgUSD: Double
+    let elapsedDaysInMonth: Int
+    let totalDaysInMonth: Int
+    let remainingDaysInMonth: Int
+    let cacheSavedMonthUSD: Double
+
+    /// 相对于标准 Plus 订阅（$20/月）的预估回本倍数
+    var plusValueMultiple: Double {
+        monthForecastUSD / 20.0
+    }
+}
+
+/// 近 30 天（含今日、近 7 天、本月累计、多维拆分与月度价值预告）的聚合统计快照。
 struct TokenUsageSummary: Equatable {
     /// 按日期从新到旧排序（`days.first` 即为今天，默认覆盖最近 30 天）
     let days: [DailyTokenStat]
     let models7d: [ModelTokenStat]
     let modelsMonth: [ModelTokenStat]
+    let breakdownToday: TokenPeriodBreakdown
+    let breakdown7d: TokenPeriodBreakdown
+    let breakdownMonth: TokenPeriodBreakdown
+    let forecast: TokenCostForecast
     let updatedAt: Date
 
     var today: DailyTokenStat {
@@ -91,6 +189,14 @@ struct TokenUsageSummary: Equatable {
 
     /// 兼容旧字段名
     var maxDailyTokens: Int64 { maxDailyTokens7d }
+
+    func breakdown(for range: TokenStatsRange) -> TokenPeriodBreakdown {
+        switch range {
+        case .today: return breakdownToday
+        case .week: return breakdown7d
+        case .month: return breakdownMonth
+        }
+    }
 }
 
 /// 模型每百万 Token 官方 API 公开参考费率（美元 / 1M tokens）。
@@ -130,9 +236,17 @@ struct ModelPricing {
                 + Double(cached) * cachedInputPerMillion
                 + Double(max(0, output)) * outputPerMillion) / 1_000_000.0
     }
+
+    func uncachedListCostUSD(input: Int64, output: Int64, totalFallback: Int64) -> Double {
+        if input == 0 && output == 0 && totalFallback > 0 {
+            return Double(totalFallback) / 1_000_000.0 * inputPerMillion
+        }
+        return (Double(max(0, input)) * inputPerMillion
+                + Double(max(0, output)) * outputPerMillion) / 1_000_000.0
+    }
 }
 
-/// 高性能本地 `~/.codex/sessions` Token 用量扫描器（支持 30 天/本月聚合与按模型拆分）：
+/// 高性能本地 `~/.codex/sessions` Token 用量扫描器（支持 30 天/本月聚合、项目/账号/模型/小时分布与月度价值预告）：
 /// - 仅扫描每行前 256 字节定位 `token_count` / `turn_context`，O(1) 跳过数十 MB 的截图/工具输出行；
 /// - 文件级字节偏移（`fseeko`）+ `inode` 增量续读，活跃中的数百 MB 会话文件每次增量刷新仅耗时数毫秒；
 /// - 首次冷扫描自动 4 线程并行解析。
@@ -148,14 +262,18 @@ final class TokenStatsService {
         let inode: UInt64
         let offset: Int64
         let lastModel: String
+        let projectPath: String
+        let accountKey: String
         let prevTotal: TokenTuple?
         let daily: [String: DailyTokenStat]
         /// key: dayKey -> (model -> ModelTokenStat)
         let modelsByDay: [String: [String: ModelTokenStat]]
+        /// key: dayKey -> (hour 0..23 -> HourlyTokenStat)
+        let hourlyByDay: [String: [Int: HourlyTokenStat]]
     }
 
     private struct CacheStore: Codable {
-        var schemaVersion: Int = 3
+        var schemaVersion: Int = 4
         var files: [String: CachedFileRecord] = [:]
     }
 
@@ -373,11 +491,100 @@ final class TokenStatsService {
         for key in targetKeys {
             mergedByDay[key] = DailyTokenStat.empty(dayKey: key)
         }
-        var models7dMap: [String: ModelTokenStat] = [:]
-        var modelsMonthMap: [String: ModelTokenStat] = [:]
+        let todayKey = targetKeys.first ?? dayKey(for: now)
+
+        struct PeriodAccum {
+            var totalTokens: Int64 = 0
+            var inputTokens: Int64 = 0
+            var cachedInputTokens: Int64 = 0
+            var outputTokens: Int64 = 0
+            var costUSD: Double = 0
+            var listCostUSD: Double = 0
+            var sessionCount: Int = 0
+            var projects: [String: ProjectTokenStat] = [:]
+            var accounts: [String: AccountTokenStat] = [:]
+            var models: [String: ModelTokenStat] = [:]
+            var hourly: [Int: HourlyTokenStat] = [:]
+
+            func build() -> TokenPeriodBreakdown {
+                let hrs = (0..<24).map { h in
+                    hourly[h] ?? HourlyTokenStat(hour: h, totalTokens: 0, estimatedCostUSD: 0)
+                }
+                return TokenPeriodBreakdown(
+                    totalTokens: totalTokens,
+                    inputTokens: inputTokens,
+                    cachedInputTokens: cachedInputTokens,
+                    outputTokens: outputTokens,
+                    estimatedCostUSD: costUSD,
+                    cacheSavedUSD: max(0, listCostUSD - costUSD),
+                    sessionCount: sessionCount,
+                    projects: projects.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD },
+                    accounts: accounts.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD },
+                    models: models.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD },
+                    hourly: hrs
+                )
+            }
+        }
+
+        var accToday = PeriodAccum()
+        var acc7d = PeriodAccum()
+        var accMonth = PeriodAccum()
+
+        func accumulatePeriod(_ acc: inout PeriodAccum, record: CachedFileRecord, matchingDays: [String]) {
+            guard !matchingDays.isEmpty else { return }
+            var fileTok: Int64 = 0
+            var fileCost: Double = 0
+            for day in matchingDays {
+                if let stat = record.daily[day] {
+                    acc.inputTokens += stat.inputTokens
+                    acc.cachedInputTokens += stat.cachedInputTokens
+                    acc.outputTokens += stat.outputTokens
+                    acc.totalTokens += stat.totalTokens
+                    acc.costUSD += stat.estimatedCostUSD
+                    acc.listCostUSD += (stat.uncachedListCostUSD ?? stat.estimatedCostUSD)
+                    fileTok += stat.totalTokens
+                    fileCost += stat.estimatedCostUSD
+                }
+                if let dayModels = record.modelsByDay[day] {
+                    for (mName, mStat) in dayModels {
+                        var cur = acc.models[mName] ?? ModelTokenStat(model: mName, totalTokens: 0, estimatedCostUSD: 0)
+                        cur.totalTokens += mStat.totalTokens
+                        cur.estimatedCostUSD += mStat.estimatedCostUSD
+                        acc.models[mName] = cur
+                    }
+                }
+                if let dayHours = record.hourlyByDay[day] {
+                    for (h, hStat) in dayHours where h >= 0 && h < 24 {
+                        var cur = acc.hourly[h] ?? HourlyTokenStat(hour: h, totalTokens: 0, estimatedCostUSD: 0)
+                        cur.totalTokens += hStat.totalTokens
+                        cur.estimatedCostUSD += hStat.estimatedCostUSD
+                        acc.hourly[h] = cur
+                    }
+                }
+            }
+            if fileTok > 0 {
+                acc.sessionCount += 1
+                let pKey = record.projectPath
+                var proj = acc.projects[pKey] ?? ProjectTokenStat(projectPath: pKey, totalTokens: 0, estimatedCostUSD: 0, sessionCount: 0)
+                proj.totalTokens += fileTok
+                proj.estimatedCostUSD += fileCost
+                proj.sessionCount += 1
+                acc.projects[pKey] = proj
+
+                let aKey = record.accountKey.isEmpty ? "unknown" : record.accountKey
+                var acct = acc.accounts[aKey] ?? AccountTokenStat(accountKey: aKey, totalTokens: 0, estimatedCostUSD: 0, sessionCount: 0)
+                acct.totalTokens += fileTok
+                acct.estimatedCostUSD += fileCost
+                acct.sessionCount += 1
+                acc.accounts[aKey] = acct
+            }
+        }
 
         for path in activePaths {
             guard let record = store.files[path] else { continue }
+            var todayMatch: [String] = []
+            var d7Match: [String] = []
+            var monthMatch: [String] = []
             for (day, stat) in record.daily where targetKeySet.contains(day) {
                 var bucket = mergedByDay[day] ?? DailyTokenStat.empty(dayKey: day)
                 bucket.inputTokens += stat.inputTokens
@@ -385,33 +592,68 @@ final class TokenStatsService {
                 bucket.outputTokens += stat.outputTokens
                 bucket.totalTokens += stat.totalTokens
                 bucket.estimatedCostUSD += stat.estimatedCostUSD
+                bucket.uncachedListCostUSD = (bucket.uncachedListCostUSD ?? 0) + (stat.uncachedListCostUSD ?? stat.estimatedCostUSD)
                 mergedByDay[day] = bucket
+
+                if day == todayKey { todayMatch.append(day) }
+                if keys7Set.contains(day) { d7Match.append(day) }
+                if day.hasPrefix(monthPrefix) { monthMatch.append(day) }
             }
-            for (day, dayModels) in record.modelsByDay where targetKeySet.contains(day) {
-                let in7d = keys7Set.contains(day)
-                let inMonth = day.hasPrefix(monthPrefix)
-                guard in7d || inMonth else { continue }
-                for (modelName, mStat) in dayModels {
-                    if in7d {
-                        var cur = models7dMap[modelName] ?? ModelTokenStat(model: modelName, totalTokens: 0, estimatedCostUSD: 0)
-                        cur.totalTokens += mStat.totalTokens
-                        cur.estimatedCostUSD += mStat.estimatedCostUSD
-                        models7dMap[modelName] = cur
-                    }
-                    if inMonth {
-                        var cur = modelsMonthMap[modelName] ?? ModelTokenStat(model: modelName, totalTokens: 0, estimatedCostUSD: 0)
-                        cur.totalTokens += mStat.totalTokens
-                        cur.estimatedCostUSD += mStat.estimatedCostUSD
-                        modelsMonthMap[modelName] = cur
-                    }
-                }
-            }
+            accumulatePeriod(&accToday, record: record, matchingDays: todayMatch)
+            accumulatePeriod(&acc7d, record: record, matchingDays: d7Match)
+            accumulatePeriod(&accMonth, record: record, matchingDays: monthMatch)
         }
 
         let orderedDays = targetKeys.map { mergedByDay[$0] ?? DailyTokenStat.empty(dayKey: $0) }
-        let sortedModels7d = models7dMap.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD }
-        let sortedModelsMonth = modelsMonthMap.values.sorted { $0.estimatedCostUSD > $1.estimatedCostUSD }
-        return TokenUsageSummary(days: orderedDays, models7d: sortedModels7d, modelsMonth: sortedModelsMonth, updatedAt: now)
+        let bdToday = accToday.build()
+        let bd7d = acc7d.build()
+        let bdMonth = accMonth.build()
+        let forecast = computeForecast(days: orderedDays, breakdown7d: bd7d, breakdownMonth: bdMonth, now: now)
+
+        return TokenUsageSummary(
+            days: orderedDays,
+            models7d: bd7d.models,
+            modelsMonth: bdMonth.models,
+            breakdownToday: bdToday,
+            breakdown7d: bd7d,
+            breakdownMonth: bdMonth,
+            forecast: forecast,
+            updatedAt: now
+        )
+    }
+
+    /// 计算基于近期实际消耗速率的月度 & 周度实际折算价值预告。
+    static func computeForecast(
+        days: [DailyTokenStat],
+        breakdown7d: TokenPeriodBreakdown,
+        breakdownMonth: TokenPeriodBreakdown,
+        now: Date = Date()
+    ) -> TokenCostForecast {
+        let cal = Calendar.current
+        let totalDaysInMonth = cal.range(of: .day, in: .month, for: now)?.count ?? 30
+        let elapsedDays = max(1, min(totalDaysInMonth, cal.component(.day, from: now)))
+        let remainingDays = max(0, totalDaysInMonth - elapsedDays)
+
+        // 使用近 7 天真实活跃日与满 7 天的保守日均速率预测剩余天数，避免单日脉冲拉爆预告
+        let days7 = Array(days.prefix(7))
+        let activeDays7 = max(1, days7.filter { $0.totalTokens > 0 }.count)
+        let denom = Double(max(min(7, elapsedDays), activeDays7))
+        let recentDailyAvg = breakdown7d.estimatedCostUSD / max(1.0, denom)
+
+        let monthActual = breakdownMonth.estimatedCostUSD
+        let monthForecast = monthActual + recentDailyAvg * Double(remainingDays)
+        let weekForecast = max(breakdown7d.estimatedCostUSD, recentDailyAvg * 7.0)
+
+        return TokenCostForecast(
+            monthActualUSD: monthActual,
+            monthForecastUSD: monthForecast,
+            weekForecastUSD: weekForecast,
+            recentDailyAvgUSD: recentDailyAvg,
+            elapsedDaysInMonth: elapsedDays,
+            totalDaysInMonth: totalDaysInMonth,
+            remainingDaysInMonth: remainingDays,
+            cacheSavedMonthUSD: breakdownMonth.cacheSavedUSD
+        )
     }
 
     private static func parseSessionFileIncremental(
@@ -420,13 +662,16 @@ final class TokenStatsService {
         existing: CachedFileRecord?
     ) -> CachedFileRecord {
         var currentModel = existing?.lastModel ?? "default"
+        var projectPath = existing?.projectPath ?? ""
+        var accountKey = existing?.accountKey ?? ""
         var prevTotal = existing?.prevTotal
         var buckets = existing?.daily ?? [:]
         var modelsByDay = existing?.modelsByDay ?? [:]
+        var hourlyByDay = existing?.hourlyByDay ?? [:]
         var safeOffset = existing?.offset ?? 0
 
         guard let fp = fopen(path, "r") else {
-            return existing ?? CachedFileRecord(inode: inode, offset: 0, lastModel: currentModel, prevTotal: prevTotal, daily: buckets, modelsByDay: modelsByDay)
+            return existing ?? CachedFileRecord(inode: inode, offset: 0, lastModel: currentModel, projectPath: projectPath, accountKey: accountKey, prevTotal: prevTotal, daily: buckets, modelsByDay: modelsByDay, hourlyByDay: hourlyByDay)
         }
         defer { fclose(fp) }
 
@@ -435,7 +680,41 @@ final class TokenStatsService {
         defer { ioBuf.deallocate() }
         setvbuf(fp, ioBuf, _IOFBF, ioBufSize)
 
-        if safeOffset > 0 {
+        var linePtr: UnsafeMutablePointer<CChar>? = nil
+        var lineCap: Int = 0
+        defer { if let p = linePtr { free(p) } }
+
+        // 首次解析或元数据缺失时先读首行 `session_meta` 提取 `cwd` 与 `creator_user_id::creator_account_id`
+        if safeOffset == 0 || (projectPath.isEmpty && accountKey.isEmpty) {
+            fseeko(fp, 0, SEEK_SET)
+            let firstLen = getline(&linePtr, &lineCap, fp)
+            if firstLen > 0, let ptr = linePtr, ptr[firstLen - 1] == 10 {
+                let firstData = Data(bytesNoCopy: ptr, count: firstLen, deallocator: .none)
+                if let obj = try? JSONSerialization.jsonObject(with: firstData) as? [String: Any],
+                   let payload = obj["payload"] as? [String: Any] {
+                    if let cwd = payload["cwd"] as? String, !cwd.isEmpty {
+                        projectPath = cwd
+                    }
+                    if let uid = payload["creator_user_id"] as? String, !uid.isEmpty,
+                       let aid = payload["creator_account_id"] as? String, !aid.isEmpty {
+                        accountKey = "\(uid)::\(aid)"
+                    }
+                }
+            }
+            if safeOffset > 0 {
+                if fseeko(fp, off_t(safeOffset), SEEK_SET) != 0 {
+                    fseeko(fp, 0, SEEK_SET)
+                    safeOffset = 0
+                    currentModel = "default"
+                    prevTotal = nil
+                    buckets = [:]
+                    modelsByDay = [:]
+                    hourlyByDay = [:]
+                }
+            } else {
+                fseeko(fp, 0, SEEK_SET)
+            }
+        } else {
             if fseeko(fp, off_t(safeOffset), SEEK_SET) != 0 {
                 fseeko(fp, 0, SEEK_SET)
                 safeOffset = 0
@@ -443,17 +722,15 @@ final class TokenStatsService {
                 prevTotal = nil
                 buckets = [:]
                 modelsByDay = [:]
+                hourlyByDay = [:]
             }
         }
-
-        var linePtr: UnsafeMutablePointer<CChar>? = nil
-        var lineCap: Int = 0
-        defer { if let p = linePtr { free(p) } }
 
         let tokenNeedle: [CChar] = Array("\"token_count\"".utf8CString)
         let tokenNeedleLen = tokenNeedle.count - 1
         let contextNeedle: [CChar] = Array("\"turn_context\"".utf8CString)
         let contextNeedleLen = contextNeedle.count - 1
+        let cal = Calendar.current
 
         while true {
             let len = getline(&linePtr, &lineCap, fp)
@@ -473,10 +750,13 @@ final class TokenStatsService {
                   let type = obj["type"] as? String else { continue }
 
             if type == "turn_context" {
-                if let payload = obj["payload"] as? [String: Any],
-                   let model = payload["model"] as? String,
-                   !model.isEmpty {
-                    currentModel = model
+                if let payload = obj["payload"] as? [String: Any] {
+                    if let model = payload["model"] as? String, !model.isEmpty {
+                        currentModel = model
+                    }
+                    if projectPath.isEmpty, let cwd = payload["cwd"] as? String, !cwd.isEmpty {
+                        projectPath = cwd
+                    }
                 }
                 continue
             }
@@ -520,9 +800,11 @@ final class TokenStatsService {
 
             guard let tsDate = TiboService.parseDate(obj["timestamp"]) else { continue }
             let day = dayKey(for: tsDate)
+            let hour = cal.component(.hour, from: tsDate)
 
             let pricing = ModelPricing.forModel(currentModel)
             let cost = pricing.costUSD(input: dInput, cachedInput: dCached, output: dOutput, totalFallback: effectiveTotal)
+            let listCost = pricing.uncachedListCostUSD(input: dInput, output: dOutput, totalFallback: effectiveTotal)
 
             var bucket = buckets[day] ?? DailyTokenStat.empty(dayKey: day)
             bucket.inputTokens += dInput
@@ -530,6 +812,7 @@ final class TokenStatsService {
             bucket.outputTokens += dOutput
             bucket.totalTokens += effectiveTotal
             bucket.estimatedCostUSD += cost
+            bucket.uncachedListCostUSD = (bucket.uncachedListCostUSD ?? 0) + listCost
             buckets[day] = bucket
 
             var dayModels = modelsByDay[day] ?? [:]
@@ -538,15 +821,25 @@ final class TokenStatsService {
             mBucket.estimatedCostUSD += cost
             dayModels[currentModel] = mBucket
             modelsByDay[day] = dayModels
+
+            var dayHours = hourlyByDay[day] ?? [:]
+            var hBucket = dayHours[hour] ?? HourlyTokenStat(hour: hour, totalTokens: 0, estimatedCostUSD: 0)
+            hBucket.totalTokens += effectiveTotal
+            hBucket.estimatedCostUSD += cost
+            dayHours[hour] = hBucket
+            hourlyByDay[day] = dayHours
         }
 
         return CachedFileRecord(
             inode: inode,
             offset: safeOffset,
             lastModel: currentModel,
+            projectPath: projectPath,
+            accountKey: accountKey,
             prevTotal: prevTotal,
             daily: buckets,
-            modelsByDay: modelsByDay
+            modelsByDay: modelsByDay,
+            hourlyByDay: hourlyByDay
         )
     }
 
@@ -559,7 +852,7 @@ final class TokenStatsService {
     private static func loadCache(from url: URL) -> CacheStore {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(CacheStore.self, from: data),
-              decoded.schemaVersion == 3 else {
+              decoded.schemaVersion == 4 else {
             return CacheStore()
         }
         return decoded

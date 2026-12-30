@@ -42,7 +42,11 @@ public sealed partial class MainWindow : Window
     private string? _liveDesktopAccountKey;
     private bool _isWakingUp;
     private bool _isWideMode;
-    private string _wideNavTab = "workbench"; // workbench | pool | settings
+    private string _wideNavTab = "workbench"; // workbench | pool | analytics | settings
+    private string _analyticsRange = "month"; // today | week | month
+    private int _analyticsDailyWindow = 30;
+    private AppThemeSkin _themeSkin = AppThemeSkin.Classic;
+    private AppAppearanceMode _appearanceMode = AppAppearanceMode.System;
     private string _accountSearch = "";
     private string _accountFilter = "all"; // all | avail | exhausted
     private string _accountSort = "reset"; // reset | number | quota
@@ -77,8 +81,11 @@ public sealed partial class MainWindow : Window
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);
         _insightsTab = string.Equals(_settings.InsightsTab, "quota", StringComparison.OrdinalIgnoreCase) ? "quota" : "usage";
         _isWideMode = _settings.WideDashboardMode;
+        _themeSkin = ThemeSkinCatalog.ParseSkin(_settings.ThemeSkin);
+        _appearanceMode = ThemeSkinCatalog.ParseAppearance(_settings.AppearanceMode);
         _cliInfo = CodexService.DetectCodexCli();
 
+        ApplyThemeAndSkin();
         ApplyWindowLayoutMode(resizeWindow: true);
 
         SettingsVersionText.Text = $"v{UpdateService.CurrentVersion}";
@@ -151,6 +158,7 @@ public sealed partial class MainWindow : Window
     {
         _wideNavTab = "workbench";
         MainView.Visibility = Visibility.Visible;
+        AnalyticsView.Visibility = Visibility.Collapsed;
         SettingsView.Visibility = Visibility.Collapsed;
         ApplyWindowLayoutMode(resizeWindow: false);
     }
@@ -159,13 +167,25 @@ public sealed partial class MainWindow : Window
     {
         _wideNavTab = "pool";
         MainView.Visibility = Visibility.Visible;
+        AnalyticsView.Visibility = Visibility.Collapsed;
         SettingsView.Visibility = Visibility.Collapsed;
         ApplyWindowLayoutMode(resizeWindow: false);
+    }
+
+    private void OnNavAnalyticsClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "analytics";
+        MainView.Visibility = Visibility.Collapsed;
+        SettingsView.Visibility = Visibility.Collapsed;
+        AnalyticsView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        RenderAnalyticsView();
     }
 
     private void OnNavSettingsClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "settings";
+        AnalyticsView.Visibility = Visibility.Collapsed;
         OnOpenSettingsClicked(sender, e);
         RefreshWideSidebarSelection();
     }
@@ -175,10 +195,330 @@ public sealed partial class MainWindow : Window
         var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
         NavWorkbenchBtn.Style = _wideNavTab == "workbench" ? accentStyle : null;
         NavPoolBtn.Style = _wideNavTab == "pool" ? accentStyle : null;
+        NavAnalyticsBtn.Style = _wideNavTab == "analytics" ? accentStyle : null;
         NavSettingsBtn.Style = _wideNavTab == "settings" ? accentStyle : null;
         NavPoolBtn.Content = $"号池管理 ({_accounts.Count})";
         var summary = FormatPoolSummarySuffix(_accounts).TrimStart(' ', '·');
         SidebarPoolSummaryText.Text = string.IsNullOrEmpty(summary) ? $"{_accounts.Count} 个账号" : summary;
+    }
+
+    // MARK: - One-Click Theme Skin & Appearance
+
+    private static Color ParseHexColor(string hex, byte alpha = 255)
+    {
+        var clean = hex.TrimStart('#');
+        if (clean.Length != 6) return Color.FromArgb(alpha, 10, 122, 255);
+        var r = Convert.ToByte(clean[..2], 16);
+        var g = Convert.ToByte(clean[2..4], 16);
+        var b = Convert.ToByte(clean[4..6], 16);
+        return Color.FromArgb(alpha, r, g, b);
+    }
+
+    private void SetThemeSkin(AppThemeSkin skin)
+    {
+        _themeSkin = skin;
+        _settings.ThemeSkin = ThemeSkinCatalog.PaletteFor(skin).Key;
+        SettingsStore.Save(_settings);
+        ApplyThemeAndSkin();
+        if (_wideNavTab == "analytics") RenderAnalyticsView();
+    }
+
+    private void SetAppearanceMode(AppAppearanceMode mode)
+    {
+        _appearanceMode = mode;
+        _settings.AppearanceMode = mode switch
+        {
+            AppAppearanceMode.Light => "light",
+            AppAppearanceMode.Dark => "dark",
+            _ => "system"
+        };
+        SettingsStore.Save(_settings);
+        ApplyThemeAndSkin();
+    }
+
+    private void OnCycleAppearanceClicked(object sender, RoutedEventArgs e)
+    {
+        var next = _appearanceMode switch
+        {
+            AppAppearanceMode.System => AppAppearanceMode.Light,
+            AppAppearanceMode.Light => AppAppearanceMode.Dark,
+            _ => AppAppearanceMode.System
+        };
+        SetAppearanceMode(next);
+    }
+
+    private void OnAppearanceSystemClicked(object sender, RoutedEventArgs e) => SetAppearanceMode(AppAppearanceMode.System);
+    private void OnAppearanceLightClicked(object sender, RoutedEventArgs e) => SetAppearanceMode(AppAppearanceMode.Light);
+    private void OnAppearanceDarkClicked(object sender, RoutedEventArgs e) => SetAppearanceMode(AppAppearanceMode.Dark);
+
+    private void ApplyThemeAndSkin()
+    {
+        var palette = ThemeSkinCatalog.PaletteFor(_themeSkin);
+        RootGrid.RequestedTheme = palette.ForceDark
+            ? ElementTheme.Dark
+            : _appearanceMode switch
+            {
+                AppAppearanceMode.Light => ElementTheme.Light,
+                AppAppearanceMode.Dark => ElementTheme.Dark,
+                _ => ElementTheme.Default
+            };
+
+        if (_themeSkin == AppThemeSkin.Classic)
+        {
+            AmbientWashOverlay.Background = null;
+        }
+        else if (_themeSkin == AppThemeSkin.ObsidianGold)
+        {
+            AmbientWashOverlay.Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(140, 18, 18, 22), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(100, 30, 26, 18), Offset = 1 }
+                }
+            };
+        }
+        else
+        {
+            AmbientWashOverlay.Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = ParseHexColor(palette.AccentHex, 26), Offset = 0 },
+                    new GradientStop { Color = ParseHexColor(palette.SecondaryHex, 12), Offset = 0.6 },
+                    new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1 }
+                }
+            };
+        }
+
+        SidebarSkinLabel.Text = palette.Title;
+        SettingsSkinSubtitleText.Text = $"{palette.Title} · {(palette.ForceDark ? "专属深色" : "支持浅色与深色")}";
+        SidebarAppearanceBtn.Content = _appearanceMode switch
+        {
+            AppAppearanceMode.Light => "☀",
+            AppAppearanceMode.Dark => "☾",
+            _ => "◐"
+        };
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        AppearSystemBtn.Style = _appearanceMode == AppAppearanceMode.System ? accentStyle : null;
+        AppearLightBtn.Style = _appearanceMode == AppAppearanceMode.Light ? accentStyle : null;
+        AppearDarkBtn.Style = _appearanceMode == AppAppearanceMode.Dark ? accentStyle : null;
+
+        BuildSkinSwatchStrip(SidebarSkinSwatches, size: 17, fontSize: 8);
+        BuildSkinSwatchStrip(SettingsSkinSwatches, size: 24, fontSize: 10);
+    }
+
+    private void BuildSkinSwatchStrip(StackPanel host, double size, double fontSize)
+    {
+        host.Children.Clear();
+        foreach (var pal in ThemeSkinCatalog.All)
+        {
+            bool selected = pal.Skin == _themeSkin;
+            var btn = new Button
+            {
+                Width = size + 4,
+                Height = size + 4,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius((size + 4) / 2.0),
+                BorderThickness = new Thickness(selected ? 2 : 0.8),
+                BorderBrush = selected
+                    ? new SolidColorBrush(Colors.White)
+                    : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = ParseHexColor(pal.AccentHex), Offset = 0 },
+                        new GradientStop { Color = ParseHexColor(pal.SecondaryHex), Offset = 1 }
+                    }
+                },
+                Content = selected ? new TextBlock { Text = "✓", FontSize = fontSize, Foreground = new SolidColorBrush(Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
+            };
+            var captured = pal.Skin;
+            ToolTipService.SetToolTip(btn, $"一键换肤：{pal.Title}");
+            btn.Click += (_, _) => SetThemeSkin(captured);
+            host.Children.Add(btn);
+        }
+    }
+
+    // MARK: - Multi-Dimension Billing Analytics
+
+    private void OnAnalyticsRangeTodayClicked(object sender, RoutedEventArgs e) { _analyticsRange = "today"; RenderAnalyticsView(); }
+    private void OnAnalyticsRangeWeekClicked(object sender, RoutedEventArgs e) { _analyticsRange = "week"; RenderAnalyticsView(); }
+    private void OnAnalyticsRangeMonthClicked(object sender, RoutedEventArgs e) { _analyticsRange = "month"; RenderAnalyticsView(); }
+    private void OnAnalyticsWin7Clicked(object sender, RoutedEventArgs e) { _analyticsDailyWindow = 7; RenderAnalyticsView(); }
+    private void OnAnalyticsWin30Clicked(object sender, RoutedEventArgs e) { _analyticsDailyWindow = 30; RenderAnalyticsView(); }
+
+    private void RenderAnalyticsView()
+    {
+        if (_tokenSummary is null)
+        {
+            AnaKpi1Value.Text = "统计中…";
+            return;
+        }
+        var summary = _tokenSummary;
+        var bd = summary.BreakdownFor(_analyticsRange);
+        var fc = summary.Forecast;
+        var palette = ThemeSkinCatalog.PaletteFor(_themeSkin);
+        var accentBrush = new SolidColorBrush(ParseHexColor(palette.AccentHex));
+        var secondBrush = new SolidColorBrush(ParseHexColor(palette.SecondaryHex));
+        var amberBrush = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30));
+        var greenBrush = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74));
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        AnalyticsTodayBtn.Style = _analyticsRange == "today" ? accentStyle : null;
+        AnalyticsWeekBtn.Style = _analyticsRange == "week" ? accentStyle : null;
+        AnalyticsMonthBtn.Style = _analyticsRange == "month" ? accentStyle : null;
+        AnaWin7Btn.Style = _analyticsDailyWindow == 7 ? accentStyle : null;
+        AnaWin30Btn.Style = _analyticsDailyWindow == 30 ? accentStyle : null;
+
+        var rangeLabel = _analyticsRange switch { "today" => "今日", "week" => "7天", _ => "本月" };
+        AnaKpi1Title.Text = $"{rangeLabel}折算价值（{TokenStatsService.FormatCny(bd.EstimatedCostUsd)}）";
+        AnaKpi1Value.Text = TokenStatsService.FormatUsd(bd.EstimatedCostUsd);
+        AnaKpi1Sub.Text = $"缓存省下 ≈ {TokenStatsService.FormatUsd(bd.CacheSavedUsd)} ({TokenStatsService.FormatCny(bd.CacheSavedUsd)})";
+
+        AnaKpi2Value.Text = TokenStatsService.FormatUsd(fc.MonthForecastUsd);
+        AnaKpi2Sub.Text = $"{TokenStatsService.FormatCny(fc.MonthForecastUsd)} · 日均 {TokenStatsService.FormatUsd(fc.RecentDailyAvgUsd)} · ≈ Plus {Math.Max(0, fc.PlusValueMultiple):0}×";
+
+        AnaKpi3Value.Text = TokenStatsService.FormatTokens(bd.TotalTokens);
+        AnaKpi3Sub.Text = bd.CacheHitRate is int hr ? $"缓存命中 {hr}% · 输出 {TokenStatsService.FormatTokens(bd.OutputTokens)}" : $"输出 {TokenStatsService.FormatTokens(bd.OutputTokens)}";
+
+        var peakHour = bd.Hourly.MaxBy(h => h.TotalTokens);
+        AnaKpi4Value.Text = $"{bd.Projects.Count} 个项目";
+        AnaKpi4Sub.Text = peakHour is not null && peakHour.TotalTokens > 0
+            ? $"{bd.SessionCount} 会话 · {bd.Accounts.Count} 账号 · 高峰 {peakHour.Hour:D2}时"
+            : $"{bd.SessionCount} 会话 · {bd.Accounts.Count} 账号";
+
+        // Daily trend chart
+        AnaDailyChartGrid.Children.Clear();
+        AnaDailyChartGrid.ColumnDefinitions.Clear();
+        var slice = summary.Days.Take(_analyticsDailyWindow).Reverse().ToList();
+        var maxCost = Math.Max(0.01, slice.Select(d => d.EstimatedCostUsd).DefaultIfEmpty(0).Max());
+        for (int i = 0; i < slice.Count; i++)
+        {
+            var d = slice[i];
+            AnaDailyChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var ratio = d.EstimatedCostUsd / maxCost;
+            var h = d.TotalTokens > 0 ? Math.Max(4, Math.Sqrt(ratio) * 62) : 2.5;
+            bool isToday = d.DayKey == summary.Today.DayKey;
+            var bar = new Border
+            {
+                Height = h,
+                CornerRadius = new CornerRadius(2),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = isToday ? accentBrush : (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"],
+                Opacity = isToday ? 1.0 : (d.TotalTokens > 0 ? 0.35 : 0.12)
+            };
+            ToolTipService.SetToolTip(bar, $"{TokenStatsService.ShortDayLabel(d.DayKey)} · {TokenStatsService.FormatTokens(d.TotalTokens)} · {TokenStatsService.FormatUsd(d.EstimatedCostUsd)} ({TokenStatsService.FormatCny(d.EstimatedCostUsd)})");
+            Grid.SetColumn(bar, i);
+            AnaDailyChartGrid.Children.Add(bar);
+        }
+
+        // 24h hourly chart
+        AnaHourlyChartGrid.Children.Clear();
+        AnaHourlyChartGrid.ColumnDefinitions.Clear();
+        var maxHrTok = Math.Max(1L, bd.Hourly.Select(x => x.TotalTokens).DefaultIfEmpty(0).Max());
+        AnaHourlyPeak.Text = peakHour is not null && peakHour.TotalTokens > 0 ? $"峰值 {peakHour.Hour:D2}时" : "";
+        for (int i = 0; i < bd.Hourly.Count; i++)
+        {
+            var hr = bd.Hourly[i];
+            AnaHourlyChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var h = hr.TotalTokens > 0 ? Math.Max(4, Math.Sqrt((double)hr.TotalTokens / maxHrTok) * 62) : 2.5;
+            bool isPeak = peakHour is not null && hr.Hour == peakHour.Hour && hr.TotalTokens > 0;
+            var bar = new Border
+            {
+                Height = h,
+                CornerRadius = new CornerRadius(2),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = isPeak ? secondBrush : (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"],
+                Opacity = isPeak ? 1.0 : (hr.TotalTokens > 0 ? 0.35 : 0.12)
+            };
+            ToolTipService.SetToolTip(bar, $"{hr.Hour:D2}:00–{hr.Hour:D2}:59 · {TokenStatsService.FormatTokens(hr.TotalTokens)} · {TokenStatsService.FormatUsd(hr.EstimatedCostUsd)}");
+            Grid.SetColumn(bar, i);
+            AnaHourlyChartGrid.Children.Add(bar);
+        }
+
+        var denom = Math.Max(0.0001, bd.EstimatedCostUsd);
+
+        AnaProjectsTitle.Text = $"项目分布（共 {bd.Projects.Count} 个）";
+        AnaProjectsList.Children.Clear();
+        foreach (var p in bd.Projects.Take(8))
+            AnaProjectsList.Children.Add(BuildAnalyticsRankRow(p.DisplayName, $"{p.SessionCount} 会话", p.TotalTokens, p.EstimatedCostUsd, p.EstimatedCostUsd / denom, accentBrush, p.ProjectPath));
+        if (bd.Projects.Count == 0)
+            AnaProjectsList.Children.Add(new TextBlock { Text = "该周期内暂无项目记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+
+        AnaAccountsTitle.Text = $"账号分布（共 {bd.Accounts.Count} 个）";
+        AnaAccountsList.Children.Clear();
+        foreach (var a in bd.Accounts)
+        {
+            var matched = _accounts.FirstOrDefault(x => x.UniqueId == a.AccountKey || x.AccountKey == a.AccountKey);
+            var title = matched is not null
+                ? matched.DisplayName
+                : (a.AccountKey is "" or "unknown" ? "未归属会话" : $"历史账号 · {a.AccountKey.Split(':').Last()[..Math.Min(8, a.AccountKey.Split(':').Last().Length)]}");
+            var tag = matched?.PlanDisplay ?? $"{a.SessionCount} 会话";
+            var brush = matched?.Number == 2 ? greenBrush : accentBrush;
+            AnaAccountsList.Children.Add(BuildAnalyticsRankRow(title, tag, a.TotalTokens, a.EstimatedCostUsd, a.EstimatedCostUsd / denom, brush, matched?.Email));
+        }
+        if (bd.Accounts.Count == 0)
+            AnaAccountsList.Children.Add(new TextBlock { Text = "该周期内暂无账号记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+
+        AnaModelsTitle.Text = $"模型分布（共 {bd.Models.Count} 种）";
+        AnaModelsList.Children.Clear();
+        foreach (var m in bd.Models.Take(8))
+        {
+            var pct = (int)Math.Round(Math.Clamp(m.EstimatedCostUsd / denom, 0, 1) * 100);
+            AnaModelsList.Children.Add(BuildAnalyticsRankRow(m.DisplayName, $"{pct}%", m.TotalTokens, m.EstimatedCostUsd, m.EstimatedCostUsd / denom, amberBrush, null));
+        }
+        if (bd.Models.Count == 0)
+            AnaModelsList.Children.Add(new TextBlock { Text = "该周期内暂无模型记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+    }
+
+    private UIElement BuildAnalyticsRankRow(string title, string tag, long tokens, double costUsd, double share, Brush color, string? tooltip)
+    {
+        var wrap = new StackPanel { Spacing = 3 };
+        var row = new Grid { ColumnSpacing = 6 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        left.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
+        left.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(5, 1, 5, 1),
+            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Child = new TextBlock { Text = tag, FontSize = 9.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] }
+        });
+        Grid.SetColumn(left, 0);
+        row.Children.Add(left);
+
+        var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(tokens), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+        Grid.SetColumn(tokTb, 1);
+        row.Children.Add(tokTb);
+
+        var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(costUsd), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = color };
+        Grid.SetColumn(usdTb, 2);
+        row.Children.Add(usdTb);
+
+        var cnyTb = new TextBlock { Text = TokenStatsService.FormatCny(costUsd), FontSize = 10, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] };
+        Grid.SetColumn(cnyTb, 3);
+        row.Children.Add(cnyTb);
+
+        wrap.Children.Add(row);
+        wrap.Children.Add(new ProgressBar { Minimum = 0, Maximum = 1, Value = Math.Clamp(share, 0, 1), Height = 4, Foreground = color });
+        if (!string.IsNullOrWhiteSpace(tooltip)) ToolTipService.SetToolTip(wrap, tooltip);
+        return wrap;
     }
 
     private void ApplyWindowLayoutMode(bool resizeWindow)
@@ -268,13 +608,17 @@ public sealed partial class MainWindow : Window
         _cliInfo = CodexService.DetectCodexCli();
         RefreshCliUI();
         MainView.Visibility = Visibility.Collapsed;
+        AnalyticsView.Visibility = Visibility.Collapsed;
         SettingsView.Visibility = Visibility.Visible;
     }
 
     private void OnCloseSettingsClicked(object sender, RoutedEventArgs e)
     {
         SettingsView.Visibility = Visibility.Collapsed;
+        AnalyticsView.Visibility = Visibility.Collapsed;
         MainView.Visibility = Visibility.Visible;
+        _wideNavTab = "workbench";
+        if (_isWideMode) RefreshWideSidebarSelection();
     }
 
     private void OnAddAccountClicked(object sender, RoutedEventArgs e)
@@ -980,6 +1324,7 @@ public sealed partial class MainWindow : Window
         var summary = await Task.Run(() => TokenStatsService.LoadSummary(dayCount: 31));
         _tokenSummary = summary;
         RenderTokenStats();
+        if (_wideNavTab == "analytics") RenderAnalyticsView();
     }
 
     private void OnTokenRangeTodayClicked(object sender, RoutedEventArgs e) { _tokenRange = "today"; RenderTokenStats(); }

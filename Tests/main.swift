@@ -546,4 +546,27 @@ try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInter
 let staleDetect = QuotaHistoryService.detectLiveDesktopAccountKey(now: Date(), authFileURL: fakeAuthFile, roots: [liveDetectDir])
 precondition(staleDetect == nil, "Must ignore sessions older than auth.json mtime")
 
+// 16) TokenStatsService v4：项目（cwd）/ 账号 / 模型 / 24h 小时分布 / 缓存省下与月度价值预告 + 一键换肤枚举校验
+let analyticsDir = tokenDir.appendingPathComponent("analytics-v4", isDirectory: true)
+try FileManager.default.createDirectory(at: analyticsDir, withIntermediateDirectories: true)
+let analyticsFile = analyticsDir.appendingPathComponent("rollout-v4.jsonl")
+let analyticsCache = analyticsDir.appendingPathComponent("cache-v4.json")
+let isoNow = ISO8601DateFormatter().string(from: Date())
+let v4Lines = [
+    "{\"timestamp\":\"\(isoNow)\",\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/Users/dev/my-awesome-app\",\"creator_user_id\":\"u-bill\",\"creator_account_id\":\"a-bill\"}}",
+    "{\"timestamp\":\"\(isoNow)\",\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.4\"}}",
+    "{\"timestamp\":\"\(isoNow)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":1000000,\"cached_input_tokens\":900000,\"output_tokens\":100000,\"total_tokens\":1100000}}}}"
+].joined(separator: "\n") + "\n"
+try Data(v4Lines.utf8).write(to: analyticsFile)
+let v4Summary = TokenStatsService.loadSummary(dayCount: 31, now: Date(), roots: [analyticsDir], cacheURL: analyticsCache)
+let v4Bd = v4Summary.breakdown(for: .month)
+precondition(v4Bd.projects.count == 1 && v4Bd.projects[0].displayName == "my-awesome-app", "Expected project cwd extraction")
+precondition(v4Bd.accounts.count == 1 && v4Bd.accounts[0].accountKey == "u-bill::a-bill", "Expected account extraction")
+precondition(v4Bd.models.count == 1 && v4Bd.models[0].model == "gpt-5.4", "Expected model extraction")
+precondition(v4Bd.hourly.count == 24 && v4Bd.hourly.reduce(Int64(0)) { $0 + $1.totalTokens } == 1_100_000, "Expected 24h hourly totals")
+precondition(v4Bd.cacheSavedUSD > 1.5, "Expected prompt cache savings > $1.50, got \(v4Bd.cacheSavedUSD)")
+precondition(v4Summary.forecast.monthForecastUSD >= v4Summary.forecast.monthActualUSD, "Forecast must be >= actual")
+precondition(AppThemeSkin.allCases.count == 6 && AppAppearanceMode.allCases.count == 3, "Expected 6 skins & 3 appearance modes")
+precondition(AppThemeSkin.obsidianGold.forcedAppearance != nil && AppThemeSkin.classic.forcedAppearance == nil)
+
 print("Account regression tests passed")

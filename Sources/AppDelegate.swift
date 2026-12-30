@@ -30,11 +30,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.onOpenDashboardWindow = { [weak self] in
             self?.openDashboardWindow()
         }
+        model.onAppearanceChanged = { [weak self] in
+            self?.applyAppearance()
+        }
         setupStatusItem()
         setupPopover()
+        applyAppearance()
         observeModel()
         setupGlobalHotkey()
         updateStatusTitle()
+    }
+
+    private func applyAppearance() {
+        let appearance = model?.resolvedNSAppearance
+        NSApp.appearance = appearance
+        popover?.appearance = appearance
+        dashboardWindow?.appearance = appearance
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -54,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         NSApp.setActivationPolicy(.regular)
 
         if let existing = dashboardWindow {
+            existing.appearance = model.resolvedNSAppearance
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -75,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 840, height: 580)
         window.contentViewController = hosting
+        window.appearance = model.resolvedNSAppearance
         window.delegate = self
         window.center()
         dashboardWindow = window
@@ -184,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         guard let button = statusItem.button else { return }
         model.popoverWillShow()
+        popover.appearance = model.resolvedNSAppearance
         updatePopoverHeightForLogin()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

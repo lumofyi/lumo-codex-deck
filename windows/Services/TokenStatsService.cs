@@ -12,8 +12,10 @@ public sealed class DailyTokenStat
     public long OutputTokens { get; set; }
     public long TotalTokens { get; set; }
     public double EstimatedCostUsd { get; set; }
+    public double UncachedListCostUsd { get; set; }
 
     public long UncachedInputTokens => Math.Max(0, InputTokens - CachedInputTokens);
+    public double CacheSavedUsd => Math.Max(0, UncachedListCostUsd - EstimatedCostUsd);
 
     public int? CacheHitRate =>
         InputTokens <= 0 ? null : Math.Clamp((int)Math.Round((double)CachedInputTokens / InputTokens * 100.0), 0, 100);
@@ -29,10 +31,76 @@ public sealed class ModelTokenStat
     public string DisplayName => Model == "default" ? "默认模型" : Model;
 }
 
+public sealed class ProjectTokenStat
+{
+    public string ProjectPath { get; set; } = "";
+    public long TotalTokens { get; set; }
+    public double EstimatedCostUsd { get; set; }
+    public int SessionCount { get; set; }
+    public string DisplayName
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ProjectPath)) return "未归属工作区";
+            var name = Path.GetFileName(ProjectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return string.IsNullOrWhiteSpace(name) ? ProjectPath : name;
+        }
+    }
+}
+
+public sealed class AccountTokenStat
+{
+    public string AccountKey { get; set; } = "";
+    public long TotalTokens { get; set; }
+    public double EstimatedCostUsd { get; set; }
+    public int SessionCount { get; set; }
+}
+
+public sealed class HourlyTokenStat
+{
+    public int Hour { get; set; }
+    public long TotalTokens { get; set; }
+    public double EstimatedCostUsd { get; set; }
+}
+
+public sealed record TokenPeriodBreakdown(
+    long TotalTokens,
+    long InputTokens,
+    long CachedInputTokens,
+    long OutputTokens,
+    double EstimatedCostUsd,
+    double CacheSavedUsd,
+    int SessionCount,
+    List<ProjectTokenStat> Projects,
+    List<AccountTokenStat> Accounts,
+    List<ModelTokenStat> Models,
+    List<HourlyTokenStat> Hourly)
+{
+    public int? CacheHitRate =>
+        InputTokens <= 0 ? null : Math.Clamp((int)Math.Round((double)CachedInputTokens / InputTokens * 100.0), 0, 100);
+}
+
+public sealed record TokenCostForecast(
+    double MonthActualUsd,
+    double MonthForecastUsd,
+    double WeekForecastUsd,
+    double RecentDailyAvgUsd,
+    int ElapsedDaysInMonth,
+    int TotalDaysInMonth,
+    int RemainingDaysInMonth,
+    double CacheSavedMonthUsd)
+{
+    public double PlusValueMultiple => MonthForecastUsd / 20.0;
+}
+
 public sealed record TokenUsageSummary(
     List<DailyTokenStat> Days,
     List<ModelTokenStat> Models7d,
     List<ModelTokenStat> ModelsMonth,
+    TokenPeriodBreakdown BreakdownToday,
+    TokenPeriodBreakdown Breakdown7d,
+    TokenPeriodBreakdown BreakdownMonth,
+    TokenCostForecast Forecast,
     DateTimeOffset UpdatedAt)
 {
     public DailyTokenStat Today => Days.FirstOrDefault() ?? DailyTokenStat.Empty(TokenStatsService.DayKey(DateTimeOffset.Now));
@@ -51,6 +119,13 @@ public sealed record TokenUsageSummary(
     public double TotalMonthCostUsd => MonthDays.Sum(d => d.EstimatedCostUsd);
     public long MaxDailyTokens7d => Days7.Count == 0 ? 0 : Days7.Max(d => d.TotalTokens);
     public long MaxDailyTokens => MaxDailyTokens7d;
+
+    public TokenPeriodBreakdown BreakdownFor(string range) => range switch
+    {
+        "today" => BreakdownToday,
+        "week" => Breakdown7d,
+        _ => BreakdownMonth
+    };
 }
 
 public readonly record struct ModelPricing(double InputPerMillion, double CachedInputPerMillion, double OutputPerMillion)
@@ -79,10 +154,17 @@ public readonly record struct ModelPricing(double InputPerMillion, double Cached
         var cached = Math.Min(input, Math.Max(0, cachedInput));
         return (uncached * InputPerMillion + cached * CachedInputPerMillion + Math.Max(0, output) * OutputPerMillion) / 1_000_000.0;
     }
+
+    public double UncachedListCostUsd(long input, long output, long totalFallback)
+    {
+        if (input == 0 && output == 0 && totalFallback > 0)
+            return totalFallback / 1_000_000.0 * InputPerMillion;
+        return (Math.Max(0, input) * InputPerMillion + Math.Max(0, output) * OutputPerMillion) / 1_000_000.0;
+    }
 }
 
 /// <summary>
-/// 高性能本地 %USERPROFILE%\.codex\sessions Token 用量统计器（增量字节偏移续读 + 行首 256 字节过滤 + 持久化缓存）。
+/// 高性能本地 %USERPROFILE%\.codex\sessions Token 用量统计器（增量字节偏移续读 + 行首 256 字节过滤 + 项目/账号/模型/时段分布 + 月度价值预告）。
 /// </summary>
 public static class TokenStatsService
 {
@@ -99,14 +181,17 @@ public static class TokenStatsService
         public long CreationTicks { get; set; }
         public long Offset { get; set; }
         public string LastModel { get; set; } = "default";
+        public string ProjectPath { get; set; } = "";
+        public string AccountKey { get; set; } = "";
         public TokenTuple? PrevTotal { get; set; }
         public Dictionary<string, DailyTokenStat> Daily { get; set; } = new();
         public Dictionary<string, Dictionary<string, ModelTokenStat>> ModelsByDay { get; set; } = new();
+        public Dictionary<string, Dictionary<int, HourlyTokenStat>> HourlyByDay { get; set; } = new();
     }
 
     private sealed class CacheStore
     {
-        public int SchemaVersion { get; set; } = 3;
+        public int SchemaVersion { get; set; } = 4;
         public Dictionary<string, CachedFileRecord> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -261,12 +346,18 @@ public static class TokenStatsService
         }
 
         var merged = targetKeys.ToDictionary(k => k, DailyTokenStat.Empty, StringComparer.Ordinal);
-        var models7dMap = new Dictionary<string, ModelTokenStat>(StringComparer.Ordinal);
-        var modelsMonthMap = new Dictionary<string, ModelTokenStat>(StringComparer.Ordinal);
+        var todayKey = targetKeys[0];
+
+        var accToday = new PeriodAccum();
+        var acc7d = new PeriodAccum();
+        var accMonth = new PeriodAccum();
 
         foreach (var path in activePaths)
         {
             if (!store.Files.TryGetValue(path, out var rec)) continue;
+            var todayMatch = new List<string>();
+            var d7Match = new List<string>();
+            var monthMatch = new List<string>();
             foreach (var (day, stat) in rec.Daily)
             {
                 if (!targetSet.Contains(day)) continue;
@@ -276,44 +367,159 @@ public static class TokenStatsService
                 bucket.OutputTokens += stat.OutputTokens;
                 bucket.TotalTokens += stat.TotalTokens;
                 bucket.EstimatedCostUsd += stat.EstimatedCostUsd;
+                bucket.UncachedListCostUsd += stat.UncachedListCostUsd > 0 ? stat.UncachedListCostUsd : stat.EstimatedCostUsd;
+
+                if (day == todayKey) todayMatch.Add(day);
+                if (keys7Set.Contains(day)) d7Match.Add(day);
+                if (day.StartsWith(monthPrefix, StringComparison.Ordinal)) monthMatch.Add(day);
             }
-            foreach (var (day, dayModels) in rec.ModelsByDay)
+            accToday.Add(rec, todayMatch);
+            acc7d.Add(rec, d7Match);
+            accMonth.Add(rec, monthMatch);
+        }
+
+        var orderedDays = targetKeys.Select(k => merged[k]).ToList();
+        var bdToday = accToday.Build();
+        var bd7d = acc7d.Build();
+        var bdMonth = accMonth.Build();
+        var forecast = ComputeForecast(orderedDays, bd7d, bdMonth, reference);
+
+        return new TokenUsageSummary(
+            orderedDays,
+            bd7d.Models,
+            bdMonth.Models,
+            bdToday,
+            bd7d,
+            bdMonth,
+            forecast,
+            reference
+        );
+    }
+
+    public static TokenCostForecast ComputeForecast(
+        List<DailyTokenStat> days,
+        TokenPeriodBreakdown breakdown7d,
+        TokenPeriodBreakdown breakdownMonth,
+        DateTimeOffset? now = null)
+    {
+        var refNow = (now ?? DateTimeOffset.Now).ToLocalTime();
+        int totalDaysInMonth = DateTime.DaysInMonth(refNow.Year, refNow.Month);
+        int elapsedDays = Math.Clamp(refNow.Day, 1, totalDaysInMonth);
+        int remainingDays = Math.Max(0, totalDaysInMonth - elapsedDays);
+
+        var days7 = days.Take(7).ToList();
+        int activeDays7 = Math.Max(1, days7.Count(d => d.TotalTokens > 0));
+        double denom = Math.Max(Math.Min(7, elapsedDays), activeDays7);
+        double recentDailyAvg = breakdown7d.EstimatedCostUsd / Math.Max(1.0, denom);
+
+        double monthActual = breakdownMonth.EstimatedCostUsd;
+        double monthForecast = monthActual + recentDailyAvg * remainingDays;
+        double weekForecast = Math.Max(breakdown7d.EstimatedCostUsd, recentDailyAvg * 7.0);
+
+        return new TokenCostForecast(
+            monthActual,
+            monthForecast,
+            weekForecast,
+            recentDailyAvg,
+            elapsedDays,
+            totalDaysInMonth,
+            remainingDays,
+            breakdownMonth.CacheSavedUsd);
+    }
+
+    private sealed class PeriodAccum
+    {
+        public long TotalTokens;
+        public long InputTokens;
+        public long CachedInputTokens;
+        public long OutputTokens;
+        public double CostUsd;
+        public double ListCostUsd;
+        public int SessionCount;
+        public readonly Dictionary<string, ProjectTokenStat> Projects = new(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, AccountTokenStat> Accounts = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, ModelTokenStat> Models = new(StringComparer.Ordinal);
+        public readonly Dictionary<int, HourlyTokenStat> Hourly = new();
+
+        public void Add(CachedFileRecord rec, List<string> matchingDays)
+        {
+            if (matchingDays.Count == 0) return;
+            long fileTok = 0;
+            double fileCost = 0;
+            foreach (var day in matchingDays)
             {
-                if (!targetSet.Contains(day)) continue;
-                var in7d = keys7Set.Contains(day);
-                var inMonth = day.StartsWith(monthPrefix, StringComparison.Ordinal);
-                if (!in7d && !inMonth) continue;
-                foreach (var (modelName, mStat) in dayModels)
+                if (rec.Daily.TryGetValue(day, out var stat))
                 {
-                    if (in7d)
+                    InputTokens += stat.InputTokens;
+                    CachedInputTokens += stat.CachedInputTokens;
+                    OutputTokens += stat.OutputTokens;
+                    TotalTokens += stat.TotalTokens;
+                    CostUsd += stat.EstimatedCostUsd;
+                    ListCostUsd += stat.UncachedListCostUsd > 0 ? stat.UncachedListCostUsd : stat.EstimatedCostUsd;
+                    fileTok += stat.TotalTokens;
+                    fileCost += stat.EstimatedCostUsd;
+                }
+                if (rec.ModelsByDay.TryGetValue(day, out var dayModels))
+                {
+                    foreach (var (mName, mStat) in dayModels)
                     {
-                        if (!models7dMap.TryGetValue(modelName, out var cur))
-                            models7dMap[modelName] = cur = new ModelTokenStat { Model = modelName };
-                        cur.TotalTokens += mStat.TotalTokens;
-                        cur.EstimatedCostUsd += mStat.EstimatedCostUsd;
-                    }
-                    if (inMonth)
-                    {
-                        if (!modelsMonthMap.TryGetValue(modelName, out var cur))
-                            modelsMonthMap[modelName] = cur = new ModelTokenStat { Model = modelName };
+                        if (!Models.TryGetValue(mName, out var cur))
+                            Models[mName] = cur = new ModelTokenStat { Model = mName };
                         cur.TotalTokens += mStat.TotalTokens;
                         cur.EstimatedCostUsd += mStat.EstimatedCostUsd;
                     }
                 }
+                if (rec.HourlyByDay.TryGetValue(day, out var dayHours))
+                {
+                    foreach (var (h, hStat) in dayHours)
+                    {
+                        if (h < 0 || h >= 24) continue;
+                        if (!Hourly.TryGetValue(h, out var cur))
+                            Hourly[h] = cur = new HourlyTokenStat { Hour = h };
+                        cur.TotalTokens += hStat.TotalTokens;
+                        cur.EstimatedCostUsd += hStat.EstimatedCostUsd;
+                    }
+                }
+            }
+            if (fileTok > 0)
+            {
+                SessionCount++;
+                var pKey = rec.ProjectPath ?? "";
+                if (!Projects.TryGetValue(pKey, out var proj))
+                    Projects[pKey] = proj = new ProjectTokenStat { ProjectPath = pKey };
+                proj.TotalTokens += fileTok;
+                proj.EstimatedCostUsd += fileCost;
+                proj.SessionCount++;
+
+                var aKey = string.IsNullOrEmpty(rec.AccountKey) ? "unknown" : rec.AccountKey;
+                if (!Accounts.TryGetValue(aKey, out var acct))
+                    Accounts[aKey] = acct = new AccountTokenStat { AccountKey = aKey };
+                acct.TotalTokens += fileTok;
+                acct.EstimatedCostUsd += fileCost;
+                acct.SessionCount++;
             }
         }
 
-        return new TokenUsageSummary(
-            targetKeys.Select(k => merged[k]).ToList(),
-            models7dMap.Values.OrderByDescending(m => m.EstimatedCostUsd).ToList(),
-            modelsMonthMap.Values.OrderByDescending(m => m.EstimatedCostUsd).ToList(),
-            reference
-        );
+        public TokenPeriodBreakdown Build()
+        {
+            var hrs = Enumerable.Range(0, 24)
+                .Select(h => Hourly.TryGetValue(h, out var v) ? v : new HourlyTokenStat { Hour = h })
+                .ToList();
+            return new TokenPeriodBreakdown(
+                TotalTokens, InputTokens, CachedInputTokens, OutputTokens,
+                CostUsd, Math.Max(0, ListCostUsd - CostUsd), SessionCount,
+                Projects.Values.OrderByDescending(p => p.EstimatedCostUsd).ToList(),
+                Accounts.Values.OrderByDescending(a => a.EstimatedCostUsd).ToList(),
+                Models.Values.OrderByDescending(m => m.EstimatedCostUsd).ToList(),
+                hrs);
+        }
     }
 
     private static CachedFileRecord ParseFileIncremental(string path, long creationTicks, CachedFileRecord? existing)
     {
         var currentModel = existing?.LastModel ?? "default";
+        var projectPath = existing?.ProjectPath ?? "";
+        var accountKey = existing?.AccountKey ?? "";
         var prevTotal = existing?.PrevTotal;
         var buckets = existing is not null
             ? existing.Daily.ToDictionary(kv => kv.Key, kv => new DailyTokenStat
@@ -323,7 +529,8 @@ public static class TokenStatsService
                 CachedInputTokens = kv.Value.CachedInputTokens,
                 OutputTokens = kv.Value.OutputTokens,
                 TotalTokens = kv.Value.TotalTokens,
-                EstimatedCostUsd = kv.Value.EstimatedCostUsd
+                EstimatedCostUsd = kv.Value.EstimatedCostUsd,
+                UncachedListCostUsd = kv.Value.UncachedListCostUsd
             }, StringComparer.Ordinal)
             : new Dictionary<string, DailyTokenStat>(StringComparer.Ordinal);
         var modelsByDay = existing is not null
@@ -337,20 +544,40 @@ public static class TokenStatsService
                 }, StringComparer.Ordinal),
                 StringComparer.Ordinal)
             : new Dictionary<string, Dictionary<string, ModelTokenStat>>(StringComparer.Ordinal);
+        var hourlyByDay = existing is not null
+            ? existing.HourlyByDay.ToDictionary(
+                kv => kv.Key,
+                kv => kv.Value.ToDictionary(hk => hk.Key, hk => new HourlyTokenStat
+                {
+                    Hour = hk.Value.Hour,
+                    TotalTokens = hk.Value.TotalTokens,
+                    EstimatedCostUsd = hk.Value.EstimatedCostUsd
+                }),
+                StringComparer.Ordinal)
+            : new Dictionary<string, Dictionary<int, HourlyTokenStat>>(StringComparer.Ordinal);
         var safeOffset = existing?.Offset ?? 0;
 
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 256 * 1024);
+            if (safeOffset == 0 || (string.IsNullOrEmpty(projectPath) && string.IsNullOrEmpty(accountKey)))
+            {
+                fs.Seek(0, SeekOrigin.Begin);
+                var meta = ReadSessionMeta(fs);
+                if (!string.IsNullOrEmpty(meta.Cwd)) projectPath = meta.Cwd;
+                if (!string.IsNullOrEmpty(meta.AccountKey)) accountKey = meta.AccountKey;
+            }
             if (safeOffset > 0 && safeOffset <= fs.Length)
                 fs.Seek(safeOffset, SeekOrigin.Begin);
             else
             {
+                fs.Seek(0, SeekOrigin.Begin);
                 safeOffset = 0;
                 currentModel = "default";
                 prevTotal = null;
                 buckets.Clear();
                 modelsByDay.Clear();
+                hourlyByDay.Clear();
             }
 
             var buf = new byte[256 * 1024];
@@ -373,12 +600,12 @@ public static class TokenStatsService
                     {
                         if (lineBuf.Length == 0)
                         {
-                            ProcessLine(buf.AsSpan(start, segLen), ref currentModel, ref prevTotal, buckets, modelsByDay);
+                            ProcessLine(buf.AsSpan(start, segLen), ref currentModel, ref projectPath, ref prevTotal, buckets, modelsByDay, hourlyByDay);
                         }
                         else if (lineBuf.Length + segLen <= MaxTrackedLineBytes)
                         {
                             lineBuf.Write(buf, start, segLen);
-                            ProcessLine(lineBuf.GetBuffer().AsSpan(0, (int)lineBuf.Length), ref currentModel, ref prevTotal, buckets, modelsByDay);
+                            ProcessLine(lineBuf.GetBuffer().AsSpan(0, (int)lineBuf.Length), ref currentModel, ref projectPath, ref prevTotal, buckets, modelsByDay, hourlyByDay);
                         }
                     }
 
@@ -408,18 +635,45 @@ public static class TokenStatsService
             CreationTicks = creationTicks,
             Offset = safeOffset,
             LastModel = currentModel,
+            ProjectPath = projectPath,
+            AccountKey = accountKey,
             PrevTotal = prevTotal,
             Daily = buckets,
-            ModelsByDay = modelsByDay
+            ModelsByDay = modelsByDay,
+            HourlyByDay = hourlyByDay
         };
+    }
+
+    private static (string? Cwd, string? AccountKey) ReadSessionMeta(FileStream fs)
+    {
+        try
+        {
+            var headBuf = new byte[64 * 1024];
+            int n = fs.Read(headBuf, 0, headBuf.Length);
+            if (n <= 0) return (null, null);
+            int nl = Array.IndexOf(headBuf, (byte)'\n', 0, n);
+            using var doc = JsonDocument.Parse(headBuf.AsMemory(0, nl > 0 ? nl : n));
+            if (doc.RootElement.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object)
+            {
+                var cwd = payload.TryGetProperty("cwd", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                var uid = payload.TryGetProperty("creator_user_id", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                var aid = payload.TryGetProperty("creator_account_id", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
+                var key = (!string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(aid)) ? $"{uid}::{aid}" : null;
+                return (cwd, key);
+            }
+        }
+        catch { }
+        return (null, null);
     }
 
     private static void ProcessLine(
         ReadOnlySpan<byte> line,
         ref string currentModel,
+        ref string projectPath,
         ref TokenTuple? prevTotal,
         Dictionary<string, DailyTokenStat> buckets,
-        Dictionary<string, Dictionary<string, ModelTokenStat>> modelsByDay)
+        Dictionary<string, Dictionary<string, ModelTokenStat>> modelsByDay,
+        Dictionary<string, Dictionary<int, HourlyTokenStat>> hourlyByDay)
     {
         var head = line.Length > 256 ? line[..256] : line;
         var hasToken = head.IndexOf(TokenNeedle) >= 0;
@@ -435,11 +689,19 @@ public static class TokenStatsService
 
             if (type == "turn_context")
             {
-                if (root.TryGetProperty("payload", out var ctxPayload)
-                    && ctxPayload.TryGetProperty("model", out var mProp))
+                if (root.TryGetProperty("payload", out var ctxPayload) && ctxPayload.ValueKind == JsonValueKind.Object)
                 {
-                    var m = mProp.GetString();
-                    if (!string.IsNullOrEmpty(m)) currentModel = m;
+                    if (ctxPayload.TryGetProperty("model", out var mProp))
+                    {
+                        var m = mProp.GetString();
+                        if (!string.IsNullOrEmpty(m)) currentModel = m;
+                    }
+                    if (string.IsNullOrEmpty(projectPath)
+                        && ctxPayload.TryGetProperty("cwd", out var cwdProp)
+                        && cwdProp.ValueKind == JsonValueKind.String)
+                    {
+                        projectPath = cwdProp.GetString() ?? "";
+                    }
                 }
                 return;
             }
@@ -479,9 +741,12 @@ public static class TokenStatsService
                 || !DateTimeOffset.TryParse(tsProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var ts))
                 return;
 
-            var day = DayKey(ts);
+            var localTs = ts.ToLocalTime();
+            var day = DayKey(localTs);
+            int hour = localTs.Hour;
             var pricing = ModelPricing.ForModel(currentModel);
             var cost = pricing.CostUsd(dIn, dCached, dOut, effectiveTotal);
+            var listCost = pricing.UncachedListCostUsd(dIn, dOut, effectiveTotal);
 
             if (!buckets.TryGetValue(day, out var bucket))
             {
@@ -493,6 +758,7 @@ public static class TokenStatsService
             bucket.OutputTokens += dOut;
             bucket.TotalTokens += effectiveTotal;
             bucket.EstimatedCostUsd += cost;
+            bucket.UncachedListCostUsd += listCost;
 
             if (!modelsByDay.TryGetValue(day, out var dayModels))
             {
@@ -506,6 +772,19 @@ public static class TokenStatsService
             }
             mBucket.TotalTokens += effectiveTotal;
             mBucket.EstimatedCostUsd += cost;
+
+            if (!hourlyByDay.TryGetValue(day, out var dayHours))
+            {
+                dayHours = new Dictionary<int, HourlyTokenStat>();
+                hourlyByDay[day] = dayHours;
+            }
+            if (!dayHours.TryGetValue(hour, out var hBucket))
+            {
+                hBucket = new HourlyTokenStat { Hour = hour };
+                dayHours[hour] = hBucket;
+            }
+            hBucket.TotalTokens += effectiveTotal;
+            hBucket.EstimatedCostUsd += cost;
         }
         catch { }
     }
@@ -525,7 +804,7 @@ public static class TokenStatsService
             if (File.Exists(path))
             {
                 var store = JsonSerializer.Deserialize<CacheStore>(File.ReadAllText(path));
-                if (store is not null && store.SchemaVersion == 3) return store;
+                if (store is not null && store.SchemaVersion == 4) return store;
             }
         }
         catch { }
