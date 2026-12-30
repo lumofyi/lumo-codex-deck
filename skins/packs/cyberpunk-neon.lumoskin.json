@@ -1,0 +1,22 @@
+{
+  "id": "cyberpunk-neon",
+  "name": "霓虹夜城 2077",
+  "subtitle": "赛博洋红 × 荧光青 · 科技网格",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "dark",
+  "accentHex": "#FF2E93",
+  "secondaryHex": "#00E5FF",
+  "windowBgStartHex": "#0B0818",
+  "windowBgMidHex": "#160B2B",
+  "windowBgEndHex": "#081422",
+  "windowBgOpacity": 0.88,
+  "sidebarTintHex": "#1A0D33",
+  "sidebarOpacity": 0.52,
+  "cardSurfaceHex": "#1B1330",
+  "cardSurfaceOpacity": 0.68,
+  "cardBorderHex": "#FF2E93",
+  "patternStyle": "cyberGrid",
+  "badgeText": "赛博炫酷"
+}

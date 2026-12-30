@@ -1,0 +1,22 @@
+{
+  "id": "matcha-latte",
+  "name": "京都抹茶",
+  "subtitle": "低饱和奶油抹茶 · 清爽护眼浅色",
+  "category": "治愈浅色",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "light",
+  "accentHex": "#4D8B55",
+  "secondaryHex": "#88B872",
+  "windowBgStartHex": "#F4F8F0",
+  "windowBgMidHex": "#E8F2E2",
+  "windowBgEndHex": "#F8FAF4",
+  "windowBgOpacity": 0.8,
+  "sidebarTintHex": "#D9EBD1",
+  "sidebarOpacity": 0.34,
+  "cardSurfaceHex": "#FFFFFF",
+  "cardSurfaceOpacity": 0.8,
+  "cardBorderHex": "#88B872",
+  "patternStyle": "meshGlow",
+  "badgeText": "护眼推荐"
+}

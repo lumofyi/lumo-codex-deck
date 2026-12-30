@@ -1,0 +1,22 @@
+{
+  "id": "warm-latte",
+  "name": "奶油拿铁",
+  "subtitle": "焦糖燕麦暖调 · 午后咖啡馆质感",
+  "category": "治愈浅色",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "light",
+  "accentHex": "#B46934",
+  "secondaryHex": "#DCA06B",
+  "windowBgStartHex": "#FBF5EE",
+  "windowBgMidHex": "#F5E9DB",
+  "windowBgEndHex": "#FAF6F0",
+  "windowBgOpacity": 0.8,
+  "sidebarTintHex": "#EDE0CF",
+  "sidebarOpacity": 0.36,
+  "cardSurfaceHex": "#FFFDF9",
+  "cardSurfaceOpacity": 0.82,
+  "cardBorderHex": "#D9B38C",
+  "patternStyle": "meshGlow",
+  "badgeText": "温暖舒适"
+}

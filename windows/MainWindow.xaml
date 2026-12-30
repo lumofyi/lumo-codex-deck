@@ -68,6 +68,8 @@
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                    <Button x:Name="NavSkinsBtn" Content="皮肤中心" Click="OnNavSkinsClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                 </StackPanel>
@@ -793,6 +795,38 @@
             </Border>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="HealthItemsPanel" Spacing="8" />
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 皮肤中心与可下载皮肤商店视图 -->
+        <Grid x:Name="SkinsView" Grid.Column="1" Visibility="Collapsed" RowSpacing="10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="3">
+                        <TextBlock x:Name="SkinCenterCurrentTitle" Text="皮肤中心 · 当前：经典蓝" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="SkinCenterStatusText" Text="内置 6 套皮肤 + 8 套云端精选免费皮肤包，支持一键下载安装与零重启切换"
+                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="同步云端商店" Click="OnRefreshSkinStoreClicked"
+                            VerticalAlignment="Center" Padding="12,5" />
+                </Grid>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="12" Padding="0,0,4,10">
+                    <TextBlock x:Name="SkinInstalledHeader" Text="我的皮肤（已安装）" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <StackPanel x:Name="SkinInstalledListPanel" Spacing="7" />
+                    <TextBlock Text="精选皮肤商店（免费下载安装 .lumoskin.json）" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,0" />
+                    <StackPanel x:Name="SkinStoreListPanel" Spacing="7" />
+                </StackPanel>
             </ScrollViewer>
         </Grid>
 

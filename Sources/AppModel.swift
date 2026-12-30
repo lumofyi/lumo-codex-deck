@@ -194,6 +194,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var autoRelayStrategy: AutoRelayStrategy
     @Published private(set) var preferredAccountKey: String?
     @Published private(set) var themeSkin: AppThemeSkin
+    @Published private(set) var activeSkin: SkinPackage
+    @Published private(set) var installedCustomSkins: [SkinPackage] = []
+    @Published private(set) var storeCatalogSkins: [SkinPackage] = SkinStoreService.bundledStoreCatalog
+    @Published private(set) var downloadingSkinId: String?
+    @Published private(set) var skinCatalogLoading = false
+    @Published var skinActionStatus: String?
+    @Published private(set) var customWallpaperPath: String?
+    @Published private(set) var wallpaperOpacity: Double
     @Published private(set) var appearanceMode: AppAppearanceMode
     @Published private(set) var seamlessEngineState: SeamlessEngineState = .inactive
     @Published private(set) var autoRelayStatusText: String?
@@ -268,6 +276,8 @@ final class AppModel: ObservableObject {
     private let preferredAccountKeyDefaultsKey = "preferredAccountKey"
     private let themeSkinKey = "themeSkin"
     private let appearanceModeKey = "appearanceMode"
+    private let customWallpaperPathKey = "customWallpaperPath"
+    private let wallpaperOpacityKey = "wallpaperOpacity"
     private let autoRelayTimestampsKey = "autoRelayTimestamps"
     private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
@@ -407,14 +417,104 @@ final class AppModel: ObservableObject {
     }
 
     var resolvedNSAppearance: NSAppearance? {
-        themeSkin.forcedAppearance ?? appearanceMode.nsAppearance
+        activeSkin.forcedNSAppearance ?? appearanceMode.nsAppearance
+    }
+
+    var allInstalledSkins: [SkinPackage] {
+        SkinStoreService.builtInSkins + installedCustomSkins
+    }
+
+    func isSkinInstalled(_ id: String) -> Bool {
+        SkinStoreService.builtInIds.contains(id) || installedCustomSkins.contains(where: { $0.id == id })
     }
 
     func setThemeSkin(_ skin: AppThemeSkin) {
-        guard themeSkin != skin else { return }
-        themeSkin = skin
-        defaults.set(skin.rawValue, forKey: themeSkinKey)
+        selectSkin(skin.package)
+    }
+
+    func selectSkin(_ skin: SkinPackage) {
+        activeSkin = skin
+        themeSkin = AppThemeSkin(rawValue: skin.id) ?? .classic
+        defaults.set(skin.id, forKey: themeSkinKey)
         onAppearanceChanged?()
+    }
+
+    func refreshSkinCatalog() {
+        if skinCatalogLoading { return }
+        skinCatalogLoading = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let res = SkinStoreService.fetchMergedCatalog()
+            let installed = SkinStoreService.loadInstalledCustomSkins()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.storeCatalogSkins = res.skins
+                self.installedCustomSkins = installed
+                self.skinCatalogLoading = false
+                self.skinActionStatus = res.fromCloud
+                    ? "已同步云端最新皮肤商店（共 \(res.skins.count) 套精选皮肤包）"
+                    : "已加载本地内置皮肤商店（共 \(res.skins.count) 套精选皮肤包）"
+            }
+        }
+    }
+
+    func downloadAndInstallSkin(_ item: SkinPackage, autoApply: Bool = true) {
+        guard downloadingSkinId == nil else { return }
+        downloadingSkinId = item.id
+        skinActionStatus = "正在下载安装「\(item.name)」…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = SkinStoreService.downloadAndInstallSkin(item)
+            let updatedInstalled = SkinStoreService.loadInstalledCustomSkins()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.downloadingSkinId = nil
+                self.installedCustomSkins = updatedInstalled
+                if autoApply {
+                    self.selectSkin(result.skin)
+                }
+                self.skinActionStatus = result.downloadedFromCloud
+                    ? "已从云端下载并启用皮肤「\(result.skin.name)」"
+                    : "已离线安装并启用皮肤「\(result.skin.name)」"
+            }
+        }
+    }
+
+    func uninstallCustomSkin(_ skin: SkinPackage) {
+        guard !skin.isBuiltIn else { return }
+        SkinStoreService.uninstallSkin(id: skin.id)
+        installedCustomSkins = SkinStoreService.loadInstalledCustomSkins()
+        if activeSkin.id == skin.id {
+            selectSkin(SkinStoreService.builtInSkins[0])
+        }
+        skinActionStatus = "已卸载皮肤「\(skin.name)」"
+    }
+
+    func importSkinPackage(from url: URL) {
+        do {
+            let imported = try SkinStoreService.importSkinFile(from: url)
+            installedCustomSkins = SkinStoreService.loadInstalledCustomSkins()
+            selectSkin(imported)
+            skinActionStatus = "已导入并启用皮肤包「\(imported.name)」"
+        } catch {
+            skinActionStatus = "导入皮肤包失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func setCustomWallpaper(path: String?) {
+        let trimmed = path?.trimmingCharacters(in: .whitespacesAndNewlines)
+        customWallpaperPath = (trimmed?.isEmpty == false) ? trimmed : nil
+        if let p = customWallpaperPath {
+            defaults.set(p, forKey: customWallpaperPathKey)
+            skinActionStatus = "已应用自定义毛玻璃壁纸：\(URL(fileURLWithPath: p).lastPathComponent)"
+        } else {
+            defaults.removeObject(forKey: customWallpaperPathKey)
+            skinActionStatus = "已清除自定义壁纸，恢复纯皮肤质感"
+        }
+    }
+
+    func setWallpaperOpacity(_ opacity: Double) {
+        let clamped = max(0.08, min(0.60, opacity))
+        wallpaperOpacity = clamped
+        defaults.set(clamped, forKey: wallpaperOpacityKey)
     }
 
     func setAppearanceMode(_ mode: AppAppearanceMode) {
@@ -537,7 +637,8 @@ final class AppModel: ObservableObject {
             autoRelayEnabledKey: false,
             autoRelayStrategyKey: AutoRelayStrategy.resetFirst.rawValue,
             themeSkinKey: AppThemeSkin.classic.rawValue,
-            appearanceModeKey: AppAppearanceMode.system.rawValue
+            appearanceModeKey: AppAppearanceMode.system.rawValue,
+            wallpaperOpacityKey: 0.28
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
@@ -555,7 +656,15 @@ final class AppModel: ObservableObject {
         autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
         autoRelayStrategy = AutoRelayStrategy(rawValue: defaults.string(forKey: autoRelayStrategyKey) ?? "") ?? .resetFirst
         preferredAccountKey = defaults.string(forKey: preferredAccountKeyDefaultsKey)
-        themeSkin = AppThemeSkin(rawValue: defaults.string(forKey: themeSkinKey) ?? "") ?? .classic
+        let savedCustomSkins = SkinStoreService.loadInstalledCustomSkins()
+        installedCustomSkins = savedCustomSkins
+        let savedSkinId = defaults.string(forKey: themeSkinKey) ?? AppThemeSkin.classic.rawValue
+        let resolvedSkin = (SkinStoreService.builtInSkins + savedCustomSkins).first(where: { $0.id == savedSkinId }) ?? SkinStoreService.builtInSkins[0]
+        activeSkin = resolvedSkin
+        themeSkin = AppThemeSkin(rawValue: resolvedSkin.id) ?? .classic
+        customWallpaperPath = defaults.string(forKey: customWallpaperPathKey)
+        let rawWpOp = defaults.double(forKey: wallpaperOpacityKey)
+        wallpaperOpacity = rawWpOp > 0.05 ? min(0.60, rawWpOp) : 0.28
         appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: appearanceModeKey) ?? "") ?? .system
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser

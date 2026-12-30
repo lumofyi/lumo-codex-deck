@@ -46,6 +46,9 @@ public sealed partial class MainWindow : Window
     private string _analyticsRange = "month"; // today | week | month
     private int _analyticsDailyWindow = 30;
     private AppThemeSkin _themeSkin = AppThemeSkin.Classic;
+    private SkinPackage _activeSkin = SkinStoreService.BuiltInSkins[0];
+    private List<SkinPackage> _installedCustomSkins = new();
+    private List<SkinPackage> _storeCatalogSkins = SkinStoreService.BundledStoreCatalog.ToList();
     private AppAppearanceMode _appearanceMode = AppAppearanceMode.System;
     private string _accountSearch = "";
     private string _accountFilter = "all"; // all | avail | exhausted
@@ -81,7 +84,9 @@ public sealed partial class MainWindow : Window
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);
         _insightsTab = string.Equals(_settings.InsightsTab, "quota", StringComparison.OrdinalIgnoreCase) ? "quota" : "usage";
         _isWideMode = _settings.WideDashboardMode;
-        _themeSkin = ThemeSkinCatalog.ParseSkin(_settings.ThemeSkin);
+        _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
+        _activeSkin = SkinStoreService.ResolveActiveSkin(_settings.ThemeSkin);
+        _themeSkin = ThemeSkinCatalog.ParseSkin(_activeSkin.Id);
         _appearanceMode = ThemeSkinCatalog.ParseAppearance(_settings.AppearanceMode);
         _cliInfo = CodexService.DetectCodexCli();
 
@@ -162,6 +167,7 @@ public sealed partial class MainWindow : Window
         CleanerView.Visibility = Visibility.Collapsed;
         ConfigView.Visibility = Visibility.Collapsed;
         HealthView.Visibility = Visibility.Collapsed;
+        SkinsView.Visibility = Visibility.Collapsed;
         SettingsView.Visibility = Visibility.Collapsed;
     }
 
@@ -227,6 +233,16 @@ public sealed partial class MainWindow : Window
         _ = RunHealthCheckAsync();
     }
 
+    private void OnNavSkinsClicked(object sender, RoutedEventArgs e)
+    {
+        _wideNavTab = "skins";
+        HideAllRightViews();
+        SkinsView.Visibility = Visibility.Visible;
+        RefreshWideSidebarSelection();
+        RenderSkinCenter();
+        _ = RefreshSkinStoreAsync();
+    }
+
     private void OnNavSettingsClicked(object sender, RoutedEventArgs e)
     {
         _wideNavTab = "settings";
@@ -244,8 +260,10 @@ public sealed partial class MainWindow : Window
         NavCleanerBtn.Style = _wideNavTab == "cleaner" ? accentStyle : null;
         NavConfigBtn.Style = _wideNavTab == "config" ? accentStyle : null;
         NavHealthBtn.Style = _wideNavTab == "health" ? accentStyle : null;
+        NavSkinsBtn.Style = _wideNavTab == "skins" ? accentStyle : null;
         NavSettingsBtn.Style = _wideNavTab == "settings" ? accentStyle : null;
         NavPoolBtn.Content = $"号池管理 ({_accounts.Count})";
+        NavSkinsBtn.Content = $"皮肤中心 ({SkinStoreService.BuiltInSkins.Count + _installedCustomSkins.Count})";
         var summary = FormatPoolSummarySuffix(_accounts).TrimStart(' ', '·');
         SidebarPoolSummaryText.Text = string.IsNullOrEmpty(summary) ? $"{_accounts.Count} 个账号" : summary;
     }
@@ -264,11 +282,20 @@ public sealed partial class MainWindow : Window
 
     private void SetThemeSkin(AppThemeSkin skin)
     {
-        _themeSkin = skin;
-        _settings.ThemeSkin = ThemeSkinCatalog.PaletteFor(skin).Key;
+        var key = ThemeSkinCatalog.PaletteFor(skin).Key;
+        var pkg = SkinStoreService.ResolveActiveSkin(key);
+        SelectSkinPackage(pkg);
+    }
+
+    private void SelectSkinPackage(SkinPackage skin)
+    {
+        _activeSkin = skin;
+        _themeSkin = ThemeSkinCatalog.ParseSkin(skin.Id);
+        _settings.ThemeSkin = skin.Id;
         SettingsStore.Save(_settings);
         ApplyThemeAndSkin();
         if (_wideNavTab == "analytics") RenderAnalyticsView();
+        if (_wideNavTab == "skins") RenderSkinCenter();
     }
 
     private void SetAppearanceMode(AppAppearanceMode mode)
@@ -301,50 +328,40 @@ public sealed partial class MainWindow : Window
 
     private void ApplyThemeAndSkin()
     {
-        var palette = ThemeSkinCatalog.PaletteFor(_themeSkin);
-        RootGrid.RequestedTheme = palette.ForceDark
+        var skin = _activeSkin;
+        RootGrid.RequestedTheme = skin.ForceDark
             ? ElementTheme.Dark
-            : _appearanceMode switch
-            {
-                AppAppearanceMode.Light => ElementTheme.Light,
-                AppAppearanceMode.Dark => ElementTheme.Dark,
-                _ => ElementTheme.Default
-            };
+            : (skin.ForceLight
+                ? ElementTheme.Light
+                : _appearanceMode switch
+                {
+                    AppAppearanceMode.Light => ElementTheme.Light,
+                    AppAppearanceMode.Dark => ElementTheme.Dark,
+                    _ => ElementTheme.Default
+                });
 
-        if (_themeSkin == AppThemeSkin.Classic)
+        if (string.Equals(skin.Id, "classic", StringComparison.OrdinalIgnoreCase) || skin.WindowBgOpacity <= 0.01)
         {
             AmbientWashOverlay.Background = null;
         }
-        else if (_themeSkin == AppThemeSkin.ObsidianGold)
-        {
-            AmbientWashOverlay.Background = new LinearGradientBrush
-            {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = Color.FromArgb(140, 18, 18, 22), Offset = 0 },
-                    new GradientStop { Color = Color.FromArgb(100, 30, 26, 18), Offset = 1 }
-                }
-            };
-        }
         else
         {
+            byte bgAlpha = (byte)Math.Clamp((int)Math.Round(skin.WindowBgOpacity * (skin.ForceDark ? 210 : 145)), 36, 220);
             AmbientWashOverlay.Background = new LinearGradientBrush
             {
                 StartPoint = new Point(0, 0),
                 EndPoint = new Point(1, 1),
                 GradientStops =
                 {
-                    new GradientStop { Color = ParseHexColor(palette.AccentHex, 26), Offset = 0 },
-                    new GradientStop { Color = ParseHexColor(palette.SecondaryHex, 12), Offset = 0.6 },
-                    new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1 }
+                    new GradientStop { Color = ParseHexColor(skin.WindowBgStartHex, bgAlpha), Offset = 0 },
+                    new GradientStop { Color = ParseHexColor(skin.WindowBgMidHex, bgAlpha), Offset = 0.5 },
+                    new GradientStop { Color = ParseHexColor(skin.WindowBgEndHex, (byte)Math.Max(24, bgAlpha - 25)), Offset = 1 }
                 }
             };
         }
 
-        SidebarSkinLabel.Text = palette.Title;
-        SettingsSkinSubtitleText.Text = $"{palette.Title} · {(palette.ForceDark ? "专属深色" : "支持浅色与深色")}";
+        SidebarSkinLabel.Text = skin.Name;
+        SettingsSkinSubtitleText.Text = $"{skin.Name} · {skin.Subtitle}";
         SidebarAppearanceBtn.Content = _appearanceMode switch
         {
             AppAppearanceMode.Light => "☀",
@@ -364,9 +381,13 @@ public sealed partial class MainWindow : Window
     private void BuildSkinSwatchStrip(StackPanel host, double size, double fontSize)
     {
         host.Children.Clear();
-        foreach (var pal in ThemeSkinCatalog.All)
+        var list = SkinStoreService.BuiltInSkins.Concat(_installedCustomSkins).Take(6).ToList();
+        if (!list.Any(s => string.Equals(s.Id, _activeSkin.Id, StringComparison.OrdinalIgnoreCase)) && list.Count > 0)
+            list[^1] = _activeSkin;
+
+        foreach (var item in list)
         {
-            bool selected = pal.Skin == _themeSkin;
+            bool selected = string.Equals(item.Id, _activeSkin.Id, StringComparison.OrdinalIgnoreCase);
             var btn = new Button
             {
                 Width = size + 4,
@@ -385,15 +406,15 @@ public sealed partial class MainWindow : Window
                     EndPoint = new Point(1, 1),
                     GradientStops =
                     {
-                        new GradientStop { Color = ParseHexColor(pal.AccentHex), Offset = 0 },
-                        new GradientStop { Color = ParseHexColor(pal.SecondaryHex), Offset = 1 }
+                        new GradientStop { Color = ParseHexColor(item.AccentHex), Offset = 0 },
+                        new GradientStop { Color = ParseHexColor(item.SecondaryHex), Offset = 1 }
                     }
                 },
                 Content = selected ? new TextBlock { Text = "✓", FontSize = fontSize, Foreground = new SolidColorBrush(Colors.White), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null
             };
-            var captured = pal.Skin;
-            ToolTipService.SetToolTip(btn, $"一键换肤：{pal.Title}");
-            btn.Click += (_, _) => SetThemeSkin(captured);
+            var captured = item;
+            ToolTipService.SetToolTip(btn, $"一键换肤：{item.Name}");
+            btn.Click += (_, _) => SelectSkinPackage(captured);
             host.Children.Add(btn);
         }
     }

@@ -675,4 +675,14 @@ precondition(trMsgs.count == 2 && trMsgs[0].role == "user" && trMsgs[1].role == 
 let mdOut = SessionHistoryService.buildMarkdownReport(session: sRec, accountDisplayName: "账号 1", messages: trMsgs)
 precondition(mdOut.contains("docker-remote-deploy") && mdOut.contains("cua_repl") && mdOut.contains("tok/s"))
 
+// 18) SkinStoreService: 6 内置 + 8 可下载商店皮肤包、本地保存/加载/导入/卸载校验
+let skinDir = tokenDir.appendingPathComponent("skins-store-test", isDirectory: true)
+precondition(SkinStoreService.builtInSkins.count == 6 && SkinStoreService.bundledStoreCatalog.count == 8)
+let sakuraPack = SkinStoreService.bundledStoreCatalog.first(where: { $0.id == "sakura-breeze" })!
+try SkinStoreService.saveInstalledSkin(sakuraPack, directory: skinDir)
+let loadedCustom = SkinStoreService.loadInstalledCustomSkins(directory: skinDir)
+precondition(loadedCustom.count == 1 && loadedCustom[0].id == "sakura-breeze" && loadedCustom[0].patternStyle == "sakuraGlow")
+SkinStoreService.uninstallSkin(id: "sakura-breeze", directory: skinDir)
+precondition(SkinStoreService.loadInstalledCustomSkins(directory: skinDir).isEmpty)
+
 print("Account regression tests passed")

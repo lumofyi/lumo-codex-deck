@@ -1,0 +1,22 @@
+{
+  "id": "sakura-breeze",
+  "name": "樱花物语",
+  "subtitle": "日系浅粉樱吹雪 · 柔光通透",
+  "category": "治愈浅色",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "light",
+  "accentHex": "#E85D88",
+  "secondaryHex": "#FF9BB8",
+  "windowBgStartHex": "#FFF1F5",
+  "windowBgMidHex": "#FFE4EE",
+  "windowBgEndHex": "#FDF7FA",
+  "windowBgOpacity": 0.78,
+  "sidebarTintHex": "#FFD9E8",
+  "sidebarOpacity": 0.32,
+  "cardSurfaceHex": "#FFFFFF",
+  "cardSurfaceOpacity": 0.78,
+  "cardBorderHex": "#F497B6",
+  "patternStyle": "sakuraGlow",
+  "badgeText": "人气爆款"
+}

@@ -98,7 +98,7 @@ struct PopoverView: View {
     }
 
     private let panelWidth: CGFloat = 368
-    private var brandBlue: Color { model.themeSkin.accent }
+    private var brandBlue: Color { model.activeSkin.accentColor }
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     var body: some View {
@@ -142,7 +142,12 @@ struct PopoverView: View {
         .background(
             ZStack {
                 VisualEffectBlur(material: .popover, blendingMode: .behindWindow)
-                model.themeSkin.ambientWash(for: colorScheme)
+                AppThemeBackdropLayer(
+                    skin: model.activeSkin,
+                    colorScheme: colorScheme,
+                    customWallpaperPath: model.customWallpaperPath,
+                    wallpaperOpacity: model.wallpaperOpacity
+                )
             }
         )
     }
@@ -1727,7 +1732,7 @@ struct PopoverView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("一键换肤")
                         .font(.system(size: 12, weight: .medium))
-                    Text("\(model.themeSkin.title) · \(model.themeSkin.subtitle)")
+                    Text("\(model.activeSkin.name) · \(model.activeSkin.subtitle)")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1757,11 +1762,11 @@ struct PopoverView: View {
             .padding(.top, 8)
 
             HStack(spacing: 8) {
-                ForEach(AppThemeSkin.allCases) { skin in
-                    let sel = model.themeSkin == skin
+                ForEach(model.allInstalledSkins.prefix(7)) { skin in
+                    let sel = model.activeSkin.id == skin.id
                     Button(action: {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            model.setThemeSkin(skin)
+                            model.selectSkin(skin)
                         }
                     }) {
                         ZStack {
@@ -1772,7 +1777,7 @@ struct PopoverView: View {
                                     Circle()
                                         .strokeBorder(Color.white.opacity(sel ? 0.9 : 0.25), lineWidth: sel ? 2 : 0.8)
                                 )
-                                .shadow(color: skin.accent.opacity(sel ? 0.45 : 0.12), radius: sel ? 4 : 1.5, y: 1)
+                                .shadow(color: skin.accentColor.opacity(sel ? 0.45 : 0.12), radius: sel ? 4 : 1.5, y: 1)
                             if sel {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .bold))
@@ -1782,11 +1787,11 @@ struct PopoverView: View {
                         .frame(width: 28, height: 28)
                         .overlay(
                             Circle()
-                                .strokeBorder(sel ? skin.accent : Color.clear, lineWidth: 1.5)
+                                .strokeBorder(sel ? skin.accentColor : Color.clear, lineWidth: 1.5)
                         )
                     }
                     .buttonStyle(.plain)
-                    .help("\(skin.title) · \(skin.subtitle)")
+                    .help("\(skin.name) · \(skin.subtitle)")
                 }
                 Spacer(minLength: 0)
             }

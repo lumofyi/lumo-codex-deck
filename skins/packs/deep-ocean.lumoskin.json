@@ -1,0 +1,22 @@
+{
+  "id": "deep-ocean",
+  "name": "深海幽蓝",
+  "subtitle": "午夜深蓝极光 · 沉浸专注护眼",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "dark",
+  "accentHex": "#38BDF8",
+  "secondaryHex": "#2DD4BF",
+  "windowBgStartHex": "#061322",
+  "windowBgMidHex": "#0B2038",
+  "windowBgEndHex": "#071726",
+  "windowBgOpacity": 0.86,
+  "sidebarTintHex": "#0A1E36",
+  "sidebarOpacity": 0.48,
+  "cardSurfaceHex": "#0F2640",
+  "cardSurfaceOpacity": 0.62,
+  "cardBorderHex": "#38BDF8",
+  "patternStyle": "auroraWave",
+  "badgeText": "夜间护眼"
+}

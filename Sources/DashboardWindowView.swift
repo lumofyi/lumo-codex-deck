@@ -9,6 +9,7 @@ enum DashboardViewMode: String, CaseIterable, Identifiable {
     case cleaner = "空间清理"
     case config = "配置中心"
     case health = "系统体检"
+    case skins = "皮肤中心"
     case settings = "偏好设置"
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ enum DashboardViewMode: String, CaseIterable, Identifiable {
         case .cleaner: return "internaldrive.fill"
         case .config: return "wrench.and.screwdriver.fill"
         case .health: return "stethoscope"
+        case .skins: return "paintpalette.fill"
         case .settings: return "gearshape"
         }
     }
@@ -65,7 +67,7 @@ struct DashboardWindowView: View {
     @State private var hoveredAnalyticsDayKey: String?
     @State private var hoveredAnalyticsHour: Int?
 
-    private var brandBlue: Color { model.themeSkin.accent }
+    private var brandBlue: Color { model.activeSkin.accentColor }
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     init(model: AppModel, initialViewMode: DashboardViewMode = .workbench) {
@@ -129,8 +131,13 @@ struct DashboardWindowView: View {
         ZStack {
             VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
                 .ignoresSafeArea()
-            model.themeSkin.ambientWash(for: colorScheme)
-                .ignoresSafeArea()
+            AppThemeBackdropLayer(
+                skin: model.activeSkin,
+                colorScheme: colorScheme,
+                customWallpaperPath: model.customWallpaperPath,
+                wallpaperOpacity: model.wallpaperOpacity
+            )
+            .ignoresSafeArea()
 
             HStack(spacing: 0) {
                 leftSidebar
@@ -191,6 +198,7 @@ struct DashboardWindowView: View {
                 sidebarNavItem(.cleaner, badge: nil)
                 sidebarNavItem(.config, badge: nil)
                 sidebarNavItem(.health, badge: (model.healthReport?.issueCount ?? 0) > 0 ? "\(model.healthReport?.issueCount ?? 0)" : nil)
+                sidebarNavItem(.skins, badge: "\(model.allInstalledSkins.count)")
                 sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
             }
             .padding(.horizontal, 10)
@@ -257,7 +265,14 @@ struct DashboardWindowView: View {
             .padding(.bottom, 12)
         }
         .frame(width: 186)
-        .background(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.028))
+        .background(
+            ZStack {
+                Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.028)
+                if model.activeSkin.id != "classic" && model.activeSkin.sidebarOpacity > 0.01 {
+                    model.activeSkin.sidebarTintColor.opacity(model.activeSkin.sidebarOpacity)
+                }
+            }
+        )
     }
 
     private var sidebarSkinBar: some View {
@@ -266,28 +281,45 @@ struct DashboardWindowView: View {
                 Image(systemName: "paintpalette.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(brandBlue)
-                Text(model.themeSkin.title)
+                Text(model.activeSkin.name)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 2)
+                Button("商店") {
+                    withAnimation(.easeOut(duration: 0.14)) { viewMode = .skins }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(brandBlue)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(Capsule().fill(brandBlue.opacity(0.14)))
+                .help("打开皮肤中心：下载安装更多精选皮肤包或设置自定义壁纸")
                 Button(action: { model.cycleAppearanceMode() }) {
                     Image(systemName: model.appearanceMode.icon)
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 18)
+                        .frame(width: 19, height: 18)
                         .background(Capsule().fill(Color.primary.opacity(0.065)))
                 }
                 .buttonStyle(.plain)
                 .help("切换外观：\(model.appearanceMode.title)（点击循环）")
             }
 
+            let quickSkins: [SkinPackage] = {
+                var list = Array(model.allInstalledSkins.prefix(6))
+                if !list.contains(where: { $0.id == model.activeSkin.id }) && !list.isEmpty {
+                    list[list.count - 1] = model.activeSkin
+                }
+                return list
+            }()
             HStack(spacing: 5) {
-                ForEach(AppThemeSkin.allCases) { skin in
-                    let sel = model.themeSkin == skin
+                ForEach(quickSkins) { skin in
+                    let sel = model.activeSkin.id == skin.id
                     Button(action: {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            model.setThemeSkin(skin)
+                            model.selectSkin(skin)
                         }
                     }) {
                         ZStack {
@@ -305,10 +337,10 @@ struct DashboardWindowView: View {
                             }
                         }
                         .frame(width: 21, height: 21)
-                        .overlay(Circle().strokeBorder(sel ? skin.accent : Color.clear, lineWidth: 1.2))
+                        .overlay(Circle().strokeBorder(sel ? skin.accentColor : Color.clear, lineWidth: 1.2))
                     }
                     .buttonStyle(.plain)
-                    .help("一键换肤：\(skin.title)（\(skin.subtitle)）")
+                    .help("一键换肤：\(skin.name)（\(skin.subtitle)）")
                 }
             }
         }
@@ -390,6 +422,8 @@ struct DashboardWindowView: View {
                 HealthCheckPaneView(model: model) { dest in
                     withAnimation(.easeOut(duration: 0.14)) { viewMode = dest }
                 }
+            case .skins:
+                SkinCenterPaneView(model: model)
             case .poolGrid:
                 if model.loginKind != nil {
                     workbenchBody
@@ -1549,12 +1583,12 @@ struct DashboardWindowView: View {
             HStack(spacing: 6) {
                 Image(systemName: "clock.fill")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(model.themeSkin.secondaryAccent)
+                    .foregroundStyle(model.activeSkin.secondaryColor)
                 if let h = inspected {
                     Text(String(format: "%02d:00–%02d:59 · %@ · %@", h.hour, h.hour, TokenStatsService.formatTokens(h.totalTokens), TokenStatsService.formatUSD(h.estimatedCostUSD)))
                         .font(.system(size: 11.5, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(model.themeSkin.secondaryAccent)
+                        .foregroundStyle(model.activeSkin.secondaryColor)
                 } else {
                     Text("时段分布 · 24 小时活跃热力")
                         .font(.system(size: 12, weight: .semibold))
@@ -1563,10 +1597,10 @@ struct DashboardWindowView: View {
                 if let pk = peakHour, (hourly.first(where: { $0.hour == pk })?.totalTokens ?? 0) > 0 {
                     Text(String(format: "峰值 %02d时", pk))
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(model.themeSkin.secondaryAccent)
+                        .foregroundStyle(model.activeSkin.secondaryColor)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(model.themeSkin.secondaryAccent.opacity(0.14)))
+                        .background(Capsule().fill(model.activeSkin.secondaryColor.opacity(0.14)))
                 }
             }
 
@@ -1579,7 +1613,7 @@ struct DashboardWindowView: View {
                     let showLabel = h.hour == 0 || h.hour == 6 || h.hour == 12 || h.hour == 18 || h.hour == 23
                     VStack(spacing: 3) {
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(sel ? brandBlue : (isPeak ? model.themeSkin.secondaryAccent : Color.primary.opacity(h.totalTokens > 0 ? 0.22 : 0.08)))
+                            .fill(sel ? brandBlue : (isPeak ? model.activeSkin.secondaryColor : Color.primary.opacity(h.totalTokens > 0 ? 0.22 : 0.08)))
                             .frame(height: barH)
                         Text(showLabel ? String(format: "%02d", h.hour) : " ")
                             .font(.system(size: 8, weight: sel || isPeak ? .semibold : .regular))
@@ -1802,6 +1836,8 @@ struct DashboardWindowView: View {
     }
 
     private var settingsPaneBody: some View {
-        DesktopSettingsPaneView(model: model)
+        DesktopSettingsPaneView(model: model) {
+            withAnimation(.easeOut(duration: 0.14)) { viewMode = .skins }
+        }
     }
 }

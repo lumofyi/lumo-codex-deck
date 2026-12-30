@@ -1,0 +1,22 @@
+{
+  "id": "ink-bamboo",
+  "name": "水墨江南",
+  "subtitle": "宣纸青黛留白 · 东方雅致韵味",
+  "category": "国风雅韵",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "light",
+  "accentHex": "#2C6B74",
+  "secondaryHex": "#5E9494",
+  "windowBgStartHex": "#F4F3EE",
+  "windowBgMidHex": "#E9ECE8",
+  "windowBgEndHex": "#F5F4F0",
+  "windowBgOpacity": 0.82,
+  "sidebarTintHex": "#DCE3DF",
+  "sidebarOpacity": 0.36,
+  "cardSurfaceHex": "#FCFBF8",
+  "cardSurfaceOpacity": 0.82,
+  "cardBorderHex": "#7FA6A4",
+  "patternStyle": "inkWash",
+  "badgeText": "国风限定"
+}

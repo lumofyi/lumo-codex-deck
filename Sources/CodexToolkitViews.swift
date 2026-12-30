@@ -18,8 +18,8 @@ struct SessionExplorerPaneView: View {
     @State private var transcriptLoading = false
     @State private var exportBanner: String?
 
-    private var accent: Color { model.themeSkin.accent }
-    private var secondAccent: Color { model.themeSkin.secondaryAccent }
+    private var accent: Color { model.activeSkin.accentColor }
+    private var secondAccent: Color { model.activeSkin.secondaryColor }
     private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     private var allProjects: [String] {
@@ -663,7 +663,7 @@ struct DiskCleanerPaneView: View {
         CodexCleanCategoryID.allCases.filter(\.defaultSelected)
     )
 
-    private var accent: Color { model.themeSkin.accent }
+    private var accent: Color { model.activeSkin.accentColor }
     private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     private let retentionOptions: [(days: Int, label: String)] = [
@@ -905,7 +905,7 @@ struct ConfigCenterPaneView: View {
     @State private var draftAgents: String = ""
     @State private var didSyncDraft = false
 
-    private var accent: Color { model.themeSkin.accent }
+    private var accent: Color { model.activeSkin.accentColor }
 
     var body: some View {
         Group {
@@ -1160,7 +1160,7 @@ struct HealthCheckPaneView: View {
     var onNavigate: (DashboardViewMode) -> Void
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
-    private var accent: Color { model.themeSkin.accent }
+    private var accent: Color { model.activeSkin.accentColor }
     private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     var body: some View {
@@ -1303,10 +1303,11 @@ struct HealthCheckPaneView: View {
 
 struct DesktopSettingsPaneView: View {
     @ObservedObject var model: AppModel
+    var onOpenSkinStore: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
-    private var accent: Color { model.themeSkin.accent }
+    private var accent: Color { model.activeSkin.accentColor }
     private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     var body: some View {
@@ -1361,12 +1362,22 @@ struct DesktopSettingsPaneView: View {
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text("外观与一键换肤")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("当前：\(model.themeSkin.title)（\(model.themeSkin.subtitle)）· 菜单栏与主窗口实时同步，零重启生效")
+                    Text("当前：\(model.activeSkin.name)（\(model.activeSkin.subtitle)）· 菜单栏与主窗口实时同步，零重启生效")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer(minLength: 8)
+
+                if let onOpenSkinStore {
+                    Button(action: onOpenSkinStore) {
+                        Label("皮肤商店（+\(model.storeCatalogSkins.count)套）", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.small)
+                }
 
                 HStack(spacing: 2) {
                     ForEach(AppAppearanceMode.allCases) { mode in
@@ -1396,11 +1407,11 @@ struct DesktopSettingsPaneView: View {
             }
 
             HStack(spacing: 9) {
-                ForEach(AppThemeSkin.allCases) { skin in
-                    let sel = model.themeSkin == skin
+                ForEach(model.allInstalledSkins.prefix(6)) { skin in
+                    let sel = model.activeSkin.id == skin.id
                     Button(action: {
                         withAnimation(.easeOut(duration: 0.16)) {
-                            model.setThemeSkin(skin)
+                            model.selectSkin(skin)
                         }
                     }) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -1421,7 +1432,7 @@ struct DesktopSettingsPaneView: View {
                                 }
                             }
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(skin.title)
+                                Text(skin.name)
                                     .font(.system(size: 11, weight: sel ? .bold : .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
@@ -1436,12 +1447,12 @@ struct DesktopSettingsPaneView: View {
                         .background(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
                                 .fill(sel
-                                    ? skin.accent.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                    ? skin.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.09)
                                     : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(sel ? skin.accent : Color.primary.opacity(0.08), lineWidth: sel ? 1.5 : 0.6)
+                                .strokeBorder(sel ? skin.accentColor : Color.primary.opacity(0.08), lineWidth: sel ? 1.5 : 0.6)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1843,4 +1854,432 @@ struct DesktopSettingsPaneView: View {
         Divider().overlay(Color.primary.opacity(0.06))
     }
 }
+
+// MARK: - 6. 皮肤中心与可下载皮肤商店（内置 6 套 + 云端 8 套免费皮肤包一键下载安装 + 自定义壁纸 + 导入/导出）
+
+struct SkinCenterPaneView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+
+    @State private var selectedCategory: String = "全部"
+
+    private var accent: Color { model.activeSkin.accentColor }
+    private let categories = ["全部", "极客暗黑", "治愈浅色", "国风雅韵"]
+
+    private var filteredStoreSkins: [SkinPackage] {
+        model.storeCatalogSkins.filter { s in
+            selectedCategory == "全部" || s.category == selectedCategory
+        }
+    }
+
+    var body: some View {
+        Group {
+            if snapshotMode {
+                skinCenterContent.padding(16)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    skinCenterContent.padding(16)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            if !snapshotMode {
+                model.refreshSkinCatalog()
+            }
+        }
+    }
+
+    private var skinCenterContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. 当前装扮 Hero 卡片 + 自定义毛玻璃壁纸 + 导入导出
+            currentSkinHeroCard
+
+            if let status = model.skinActionStatus {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .surfaceCard(cornerRadius: 10, highlighted: true, tint: accent)
+            }
+
+            // 2. 已安装皮肤（内置 6 套 + 已下载/导入的皮肤包）
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("我的皮肤（已安装 \(model.allInstalledSkins.count) 套）", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("点击任意卡片即可零重启秒换皮肤")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                let installedCols = [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: 10)]
+                LazyVGrid(columns: installedCols, spacing: 10) {
+                    ForEach(model.allInstalledSkins) { skin in
+                        skinGalleryCard(skin: skin, isStoreCard: false)
+                    }
+                }
+            }
+
+            // 3. 精选皮肤商店（免费下载安装 .lumoskin.json 皮肤包，云端可扩展）
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Label("精选皮肤商店（免费下载安装）", systemImage: "bag.fill")
+                        .font(.system(size: 13, weight: .semibold))
+
+                    HStack(spacing: 2) {
+                        ForEach(categories, id: \.self) { cat in
+                            let sel = selectedCategory == cat
+                            Button(action: { selectedCategory = cat }) {
+                                Text(cat)
+                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                        : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                    Spacer(minLength: 4)
+
+                    Button(action: { model.refreshSkinCatalog() }) {
+                        Label(model.skinCatalogLoading ? "同步中…" : "同步云端目录", systemImage: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.skinCatalogLoading)
+                }
+
+                let storeCols = [GridItem(.adaptive(minimum: 195, maximum: 265), spacing: 10)]
+                LazyVGrid(columns: storeCols, spacing: 10) {
+                    ForEach(filteredStoreSkins) { skin in
+                        skinGalleryCard(skin: skin, isStoreCard: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private var currentSkinHeroCard: some View {
+        let cur = model.activeSkin
+        return HStack(spacing: 14) {
+            // 迷你实时预览窗
+            MiniWindowPreview(skin: cur)
+                .frame(width: 144, height: 86)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(cur.name)
+                        .font(.system(size: 16, weight: .bold))
+                    Text(cur.isBuiltIn ? "内置皮肤" : "已安装皮肤包")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                    if let badge = cur.badgeText {
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    }
+                }
+                Text("\(cur.subtitle) · 作者：\(cur.author) · v\(cur.version)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button(action: pickWallpaperFile) {
+                        Label(model.customWallpaperPath == nil ? "自选本地壁纸" : "更换壁纸", systemImage: "photo.on.rectangle")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if model.customWallpaperPath != nil {
+                        Button("清除壁纸") { model.setCustomWallpaper(path: nil) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+
+                    Button(action: importSkinPanel) {
+                        Label("导入皮肤包", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button(action: { exportSkinPanel(cur) }) {
+                        Label("导出分享", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.top, 2)
+            }
+
+            Spacer(minLength: 6)
+
+            // 明暗模式 + 壁纸透明度
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        let sel = model.appearanceMode == mode
+                        Button(action: { model.setAppearanceMode(mode) }) {
+                            HStack(spacing: 3) {
+                                Image(systemName: mode.icon)
+                                    .font(.system(size: 9.5))
+                                Text(mode.title)
+                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                            }
+                            .foregroundStyle(sel ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(sel
+                                ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                if model.customWallpaperPath != nil && !snapshotMode {
+                    HStack(spacing: 6) {
+                        Text("壁纸浓度 \(Int((model.wallpaperOpacity * 100).rounded()))%")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                        Slider(
+                            value: Binding(get: { model.wallpaperOpacity }, set: { model.setWallpaperOpacity($0) }),
+                            in: 0.10...0.55
+                        )
+                        .frame(width: 105)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14, highlighted: true, tint: accent)
+    }
+
+    private func skinGalleryCard(skin: SkinPackage, isStoreCard: Bool) -> some View {
+        let isActive = model.activeSkin.id == skin.id
+        let isInstalled = model.isSkinInstalled(skin.id)
+        let isDownloading = model.downloadingSkinId == skin.id
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                MiniWindowPreview(skin: skin)
+                    .frame(height: 82)
+                if isActive {
+                    Label("使用中", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(skin.accentColor))
+                        .padding(6)
+                } else if let badge = skin.badgeText {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                        .padding(6)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(skin.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(skin.appearance == "dark" ? "暗黑" : (skin.appearance == "light" ? "浅色" : "自适应"))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                Text(skin.subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 6) {
+                if isActive {
+                    Button("当前使用中") {}
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(true)
+                        .frame(maxWidth: .infinity)
+                } else if isInstalled {
+                    Button(action: {
+                        withAnimation(.easeOut(duration: 0.16)) { model.selectSkin(skin) }
+                    }) {
+                        Text("立即换肤")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(skin.accentColor)
+                    .controlSize(.small)
+                } else {
+                    Button(action: {
+                        model.downloadAndInstallSkin(skin, autoApply: true)
+                    }) {
+                        Label(isDownloading ? "下载中…" : "下载安装", systemImage: "arrow.down.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(skin.accentColor)
+                    .controlSize(.small)
+                    .disabled(isDownloading)
+                }
+
+                if !isStoreCard && !skin.isBuiltIn {
+                    Button(action: { model.uninstallCustomSkin(skin) }) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("卸载该已下载皮肤包")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13, highlighted: isActive, tint: isActive ? skin.accentColor : nil)
+    }
+
+    private func pickWallpaperFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "选择自定义背景壁纸（JPG / PNG）"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.setCustomWallpaper(path: url.path)
+        }
+    }
+
+    private func importSkinPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "导入 .lumoskin.json 皮肤包"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.importSkinPackage(from: url)
+        }
+    }
+
+    private func exportSkinPanel(_ skin: SkinPackage) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(SkinStoreService.sanitizeId(skin.id)).lumoskin.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? enc.encode(skin) {
+                try? data.write(to: url, options: .atomic)
+                model.skinActionStatus = "已导出皮肤包「\(skin.name)」至 \(url.lastPathComponent)"
+            }
+        }
+    }
+}
+
+/// 皮肤卡片内的迷你应用窗口实时预览图（完整呈现底色渐变 + 侧栏 + 卡片 + 主强调色，一眼看穿换肤效果）
+private struct MiniWindowPreview: View {
+    let skin: SkinPackage
+
+    var body: some View {
+        let isDark = skin.appearance == "dark"
+        ZStack {
+            skin.previewBackdropGradient
+            if skin.patternStyle != "none" {
+                AppThemeBackdropLayer(skin: skin, colorScheme: isDark ? .dark : .light)
+            }
+            HStack(spacing: 5) {
+                // 模拟侧栏
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 2.5) {
+                        Circle().fill(Color.red.opacity(0.8)).frame(width: 4.5, height: 4.5)
+                        Circle().fill(Color.yellow.opacity(0.8)).frame(width: 4.5, height: 4.5)
+                        Circle().fill(Color.green.opacity(0.8)).frame(width: 4.5, height: 4.5)
+                    }
+                    RoundedRectangle(cornerRadius: 2.5).fill(skin.accentColor).frame(height: 6)
+                    RoundedRectangle(cornerRadius: 2).fill((isDark ? Color.white : Color.black).opacity(0.18)).frame(height: 4.5)
+                    RoundedRectangle(cornerRadius: 2).fill((isDark ? Color.white : Color.black).opacity(0.14)).frame(height: 4.5)
+                    Spacer()
+                }
+                .padding(5)
+                .frame(width: 36)
+                .background((isDark ? Color.white : Color.black).opacity(isDark ? 0.08 : 0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                // 模拟右侧双卡片 + 主色进度条
+                VStack(spacing: 5) {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill((isDark ? Color.white : Color.white).opacity(isDark ? 0.11 : 0.78))
+                            .overlay(
+                                VStack(alignment: .leading, spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 1.5).fill(skin.accentColor).frame(width: 24, height: 4)
+                                    RoundedRectangle(cornerRadius: 1.5).fill(skin.swatchGradient).frame(height: 4)
+                                }
+                                .padding(5)
+                            )
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill((isDark ? Color.white : Color.white).opacity(isDark ? 0.11 : 0.78))
+                            .overlay(
+                                VStack(alignment: .leading, spacing: 3) {
+                                    RoundedRectangle(cornerRadius: 1.5).fill(skin.secondaryColor).frame(width: 20, height: 4)
+                                    RoundedRectangle(cornerRadius: 1.5).fill((isDark ? Color.white : Color.black).opacity(0.15)).frame(height: 4)
+                                }
+                                .padding(5)
+                            )
+                    }
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill((isDark ? Color.white : Color.white).opacity(isDark ? 0.10 : 0.78))
+                        .overlay(
+                            HStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 2).fill(skin.swatchGradient).frame(width: 28, height: 8)
+                                RoundedRectangle(cornerRadius: 2).fill((isDark ? Color.white : Color.black).opacity(0.12)).frame(height: 6)
+                            }
+                            .padding(.horizontal, 6)
+                        )
+                }
+            }
+            .padding(6)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(skin.cardBorderColor.opacity(0.35), lineWidth: 0.8)
+        )
+    }
+}
+
 

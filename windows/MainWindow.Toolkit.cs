@@ -459,4 +459,132 @@ public sealed partial class MainWindow
         }
         await RunHealthCheckAsync();
     }
+
+    // MARK: - Skin Center & Downloadable Skin Store
+
+    private void OnRefreshSkinStoreClicked(object sender, RoutedEventArgs e) => _ = RefreshSkinStoreAsync();
+
+    private async Task RefreshSkinStoreAsync()
+    {
+        SkinCenterStatusText.Text = "正在同步云端精选皮肤商店…";
+        var (skins, fromCloud) = await SkinStoreService.FetchMergedCatalogAsync();
+        _storeCatalogSkins = skins;
+        _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
+        SkinCenterStatusText.Text = fromCloud
+            ? $"已同步云端皮肤商店（共 {skins.Count} 套免费精选皮肤包）"
+            : $"已加载本地内置皮肤商店（共 {skins.Count} 套免费精选皮肤包）";
+        RenderSkinCenter();
+        RefreshWideSidebarSelection();
+    }
+
+    private void RenderSkinCenter()
+    {
+        var allInstalled = SkinStoreService.BuiltInSkins.Concat(_installedCustomSkins).ToList();
+        SkinCenterCurrentTitle.Text = $"皮肤中心 · 当前：{_activeSkin.Name}";
+        SkinInstalledHeader.Text = $"我的皮肤（已安装 {allInstalled.Count} 套）";
+
+        SkinInstalledListPanel.Children.Clear();
+        foreach (var sk in allInstalled)
+            SkinInstalledListPanel.Children.Add(BuildSkinStoreRow(sk, isStoreSection: false));
+
+        SkinStoreListPanel.Children.Clear();
+        foreach (var sk in _storeCatalogSkins)
+            SkinStoreListPanel.Children.Add(BuildSkinStoreRow(sk, isStoreSection: true));
+    }
+
+    private UIElement BuildSkinStoreRow(SkinPackage skinItem, bool isStoreSection)
+    {
+        bool isActive = string.Equals(skinItem.Id, _activeSkin.Id, StringComparison.OrdinalIgnoreCase);
+        bool isInstalled = skinItem.IsBuiltIn || _installedCustomSkins.Any(x => string.Equals(x.Id, skinItem.Id, StringComparison.OrdinalIgnoreCase));
+
+        var border = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+            BorderBrush = isActive ? new SolidColorBrush(ParseHexColor(skinItem.AccentHex)) : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(isActive ? 1.5 : 1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(11)
+        };
+        var grid = new Grid { ColumnSpacing = 10 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var swatch = new Border
+        {
+            Width = 42,
+            Height = 32,
+            CornerRadius = new CornerRadius(7),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = ParseHexColor(skinItem.AccentHex), Offset = 0 },
+                    new GradientStop { Color = ParseHexColor(skinItem.SecondaryHex), Offset = 1 }
+                }
+            }
+        };
+        Grid.SetColumn(swatch, 0);
+        grid.Children.Add(swatch);
+
+        var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var modeTag = skinItem.ForceDark ? "暗黑" : (skinItem.ForceLight ? "浅色" : "自适应");
+        info.Children.Add(new TextBlock { Text = $"{skinItem.Name}  ·  {modeTag}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        info.Children.Add(new TextBlock { Text = skinItem.Subtitle, FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        Grid.SetColumn(info, 1);
+        grid.Children.Add(info);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var captured = skinItem;
+        if (isActive)
+        {
+            actions.Children.Add(new Button { Content = "当前使用中", IsEnabled = false, Padding = new Thickness(10, 4, 10, 4), FontSize = 11 });
+        }
+        else if (isInstalled)
+        {
+            var applyBtn = new Button { Content = "立即换肤", Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 4, 10, 4), FontSize = 11 };
+            applyBtn.Click += (_, _) => SelectSkinPackage(captured);
+            actions.Children.Add(applyBtn);
+        }
+        else
+        {
+            var dlBtn = new Button { Content = "下载安装", Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 4, 10, 4), FontSize = 11 };
+            dlBtn.Click += async (_, _) =>
+            {
+                dlBtn.IsEnabled = false;
+                dlBtn.Content = "下载中…";
+                var (installedPack, fromCloud) = await SkinStoreService.DownloadAndInstallSkinAsync(captured);
+                _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
+                SelectSkinPackage(installedPack);
+                SkinCenterStatusText.Text = fromCloud
+                    ? $"已从云端下载并启用皮肤「{installedPack.Name}」"
+                    : $"已安装并启用皮肤「{installedPack.Name}」";
+                RefreshWideSidebarSelection();
+            };
+            actions.Children.Add(dlBtn);
+        }
+
+        if (!isStoreSection && !skinItem.IsBuiltIn)
+        {
+            var delBtn = new Button { Content = "卸载", Padding = new Thickness(8, 4, 8, 4), FontSize = 11 };
+            delBtn.Click += (_, _) =>
+            {
+                SkinStoreService.UninstallSkin(captured.Id);
+                _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
+                if (string.Equals(_activeSkin.Id, captured.Id, StringComparison.OrdinalIgnoreCase))
+                    SelectSkinPackage(SkinStoreService.BuiltInSkins[0]);
+                else
+                    RenderSkinCenter();
+                RefreshWideSidebarSelection();
+            };
+            actions.Children.Add(delBtn);
+        }
+
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+        border.Child = grid;
+        return border;
+    }
 }

@@ -498,6 +498,18 @@ try
     var mdOut = SessionHistoryService.BuildMarkdownReport(sessionsOut[0], "账号 1", trMsgs);
     Assert("SessionHistory exports Markdown with skills, MCP & speed",
         trMsgs.Count == 2 && mdOut.Contains("docker-remote-deploy") && mdOut.Contains("cua_repl") && mdOut.Contains("tok/s"));
+
+    // 14. SkinStoreService: 6 built-in + 8 downloadable packs, save/load/resolve/uninstall
+    var skinDir = Path.Combine(tmpDir, "skins-test");
+    Assert("SkinStoreService exposes 6 built-in + 8 downloadable skins",
+        SkinStoreService.BuiltInSkins.Count == 6 && SkinStoreService.BundledStoreCatalog.Count == 8);
+    var sakuraPack = SkinStoreService.BundledStoreCatalog.First(x => x.Id == "sakura-breeze");
+    SkinStoreService.SaveInstalledSkin(sakuraPack, skinDir);
+    var customLoaded = SkinStoreService.LoadInstalledCustomSkins(skinDir);
+    Assert("SkinStoreService saves and reloads installed skin pack", customLoaded.Count == 1 && customLoaded[0].Id == "sakura-breeze");
+    Assert("SkinStoreService resolves active installed skin", SkinStoreService.ResolveActiveSkin("sakura-breeze", skinDir).Name == "樱花物语");
+    SkinStoreService.UninstallSkin("sakura-breeze", skinDir);
+    Assert("SkinStoreService uninstalls custom skin cleanly", SkinStoreService.LoadInstalledCustomSkins(skinDir).Count == 0);
 }
 finally
 {

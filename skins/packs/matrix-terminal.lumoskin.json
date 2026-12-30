@@ -1,0 +1,22 @@
+{
+  "id": "matrix-terminal",
+  "name": "黑客终端",
+  "subtitle": "翡翠代码绿 × 纯黑点阵矩阵",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "dark",
+  "accentHex": "#22C55E",
+  "secondaryHex": "#10B981",
+  "windowBgStartHex": "#050D08",
+  "windowBgMidHex": "#0A1B11",
+  "windowBgEndHex": "#06100A",
+  "windowBgOpacity": 0.9,
+  "sidebarTintHex": "#091A10",
+  "sidebarOpacity": 0.55,
+  "cardSurfaceHex": "#0E2116",
+  "cardSurfaceOpacity": 0.68,
+  "cardBorderHex": "#22C55E",
+  "patternStyle": "dotMatrix",
+  "badgeText": "极客必装"
+}

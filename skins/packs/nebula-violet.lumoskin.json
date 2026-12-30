@@ -1,0 +1,22 @@
+{
+  "id": "nebula-violet",
+  "name": "星际紫雾",
+  "subtitle": "深空星云流光 · 梦幻紫罗兰",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "appearance": "dark",
+  "accentHex": "#A855F7",
+  "secondaryHex": "#EC4899",
+  "windowBgStartHex": "#120A24",
+  "windowBgMidHex": "#21113B",
+  "windowBgEndHex": "#140D26",
+  "windowBgOpacity": 0.86,
+  "sidebarTintHex": "#1F1238",
+  "sidebarOpacity": 0.5,
+  "cardSurfaceHex": "#23173D",
+  "cardSurfaceOpacity": 0.65,
+  "cardBorderHex": "#C084FC",
+  "patternStyle": "auroraWave",
+  "badgeText": "流光质感"
+}
