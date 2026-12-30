@@ -430,19 +430,19 @@ public sealed partial class MainWindow : Window
         AnaHourlyPeak.Text = peakHour is not null && peakHour.TotalTokens > 0 ? $"峰值 {peakHour.Hour:D2}时" : "";
         for (int i = 0; i < bd.Hourly.Count; i++)
         {
-            var hr = bd.Hourly[i];
+            var hourItem = bd.Hourly[i];
             AnaHourlyChartGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var h = hr.TotalTokens > 0 ? Math.Max(4, Math.Sqrt((double)hr.TotalTokens / maxHrTok) * 62) : 2.5;
-            bool isPeak = peakHour is not null && hr.Hour == peakHour.Hour && hr.TotalTokens > 0;
+            var h = hourItem.TotalTokens > 0 ? Math.Max(4, Math.Sqrt((double)hourItem.TotalTokens / maxHrTok) * 62) : 2.5;
+            bool isPeak = peakHour is not null && hourItem.Hour == peakHour.Hour && hourItem.TotalTokens > 0;
             var bar = new Border
             {
                 Height = h,
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Background = isPeak ? secondBrush : (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"],
-                Opacity = isPeak ? 1.0 : (hr.TotalTokens > 0 ? 0.35 : 0.12)
+                Opacity = isPeak ? 1.0 : (hourItem.TotalTokens > 0 ? 0.35 : 0.12)
             };
-            ToolTipService.SetToolTip(bar, $"{hr.Hour:D2}:00–{hr.Hour:D2}:59 · {TokenStatsService.FormatTokens(hr.TotalTokens)} · {TokenStatsService.FormatUsd(hr.EstimatedCostUsd)}");
+            ToolTipService.SetToolTip(bar, $"{hourItem.Hour:D2}:00–{hourItem.Hour:D2}:59 · {TokenStatsService.FormatTokens(hourItem.TotalTokens)} · {TokenStatsService.FormatUsd(hourItem.EstimatedCostUsd)}");
             Grid.SetColumn(bar, i);
             AnaHourlyChartGrid.Children.Add(bar);
         }
@@ -529,7 +529,7 @@ public sealed partial class MainWindow : Window
             WinSidebarBorder.Visibility = Visibility.Visible;
             if (_wideNavTab == "pool")
             {
-                if (RightScrollViewer.Content == SecondaryCardsHost)
+                if (ReferenceEquals(RightScrollViewer.Content, SecondaryCardsHost))
                     RightScrollViewer.Content = null;
                 if (LeftContentStack.Children.Contains(SecondaryCardsHost))
                     LeftContentStack.Children.Remove(SecondaryCardsHost);
@@ -541,7 +541,7 @@ public sealed partial class MainWindow : Window
             {
                 if (LeftContentStack.Children.Contains(SecondaryCardsHost))
                     LeftContentStack.Children.Remove(SecondaryCardsHost);
-                if (RightScrollViewer.Content != SecondaryCardsHost)
+                if (!ReferenceEquals(RightScrollViewer.Content, SecondaryCardsHost))
                     RightScrollViewer.Content = SecondaryCardsHost;
                 LeftColumnDef.Width = new GridLength(370, GridUnitType.Pixel);
                 RightColumnDef.Width = new GridLength(1, GridUnitType.Star);
@@ -555,7 +555,7 @@ public sealed partial class MainWindow : Window
         {
             WinSidebarColDef.Width = new GridLength(0, GridUnitType.Pixel);
             WinSidebarBorder.Visibility = Visibility.Collapsed;
-            if (RightScrollViewer.Content == SecondaryCardsHost)
+            if (ReferenceEquals(RightScrollViewer.Content, SecondaryCardsHost))
                 RightScrollViewer.Content = null;
             if (!LeftContentStack.Children.Contains(SecondaryCardsHost))
                 LeftContentStack.Children.Add(SecondaryCardsHost);
