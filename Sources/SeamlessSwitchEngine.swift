@@ -15,6 +15,29 @@ enum SeamlessEngineState: Equatable {
     }
 }
 
+/// 智能号池自动调度策略（零新增封号风险：全部基于空闲间隙 + 官方无感通道，绝不做反代轮询或假刷请求）。
+enum AutoRelayStrategy: String, CaseIterable, Equatable {
+    case resetFirst = "resetFirst"       // 重置优先：优先消耗 5h 等最快重置窗口，用完(0%)自动切备用号，刷新后空闲回切
+    case priorityOrder = "priorityOrder" // 顺位优先：优先消耗指定星标账号/顺位靠前账号，用完(0%)自动接力，回满空闲回切
+    case depletedOnly = "depletedOnly"   // 用完再切：仅当前账号用完(0%)时自动无感切换到健康备用号
+
+    var title: String {
+        switch self {
+        case .resetFirst: return "重置优先"
+        case .priorityOrder: return "顺位优先"
+        case .depletedOnly: return "用完再切"
+        }
+    }
+
+    var shortHint: String {
+        switch self {
+        case .resetFirst: return "用完(0%)自动切 · 空闲优先消耗最快重置号"
+        case .priorityOrder: return "用完(0%)自动切 · 空闲优先消耗指定主力号"
+        case .depletedOnly: return "当前账号用完(0%)时自动无感切至健康备用号"
+        }
+    }
+}
+
 /// 安全自动接力（防封号风控护栏）决策结果。
 enum AutoRelayDecision: Equatable {
     case shouldRelay(target: AccountInfo, reason: String)
@@ -632,57 +655,183 @@ final class SeamlessSwitchEngine {
         return false
     }
 
-    /// 核心风控决策器：判断是否满足“不封号、不打断任务”的自动接力切号条件。
+    /// 计算账号当前可用窗口的“最早过期/重置时间戳”：
+    /// 取所有可用窗口（5h 与周额度）中最早到达的重置时间 `min(r5, rw)`，
+    /// 确保「即将过期清仓的周额度账号」与「5h 短周期可再生账号」都能被精准识别并最先消耗。
+    static func effectiveResetTimestamp(for account: AccountInfo, now: Date) -> TimeInterval {
+        let nowTs = now.timeIntervalSince1970
+        var deadlines: [TimeInterval] = []
+        let hasUsable5h = (account.fiveHourRemaining ?? 0) > 0 && (account.weeklyRemaining ?? 100) > 0
+        if hasUsable5h {
+            if let r5 = account.fiveHourResetsAt, r5 > nowTs {
+                deadlines.append(r5)
+            } else {
+                deadlines.append(nowTs + 5 * 3600)
+            }
+        }
+        if (account.weeklyRemaining ?? 0) > 0 {
+            if let rw = account.weeklyResetsAt, rw > nowTs {
+                deadlines.append(rw)
+            } else if !hasUsable5h {
+                deadlines.append(nowTs + 7 * 86400)
+            }
+        }
+        return deadlines.min() ?? (nowTs + 7 * 86400)
+    }
+
+    /// 账号当前是否已彻底耗尽（0%）：无阈值浪费，真正用完再切。
+    static func isAccountExhausted(_ account: AccountInfo) -> Bool {
+        if account.fiveHourRemaining == 0 || account.weeklyRemaining == 0 {
+            return true
+        }
+        if let head = account.headlineRemaining, head <= 0 {
+            return true
+        }
+        return false
+    }
+
+    /// 判断账号是否健康且仍有可用余量。
+    static func isHealthyWithQuota(_ account: AccountInfo, minRemaining: Int = 1) -> Bool {
+        guard !account.needsRelogin, !isAccountExhausted(account) else { return false }
+        let head = account.headlineRemaining ?? 100
+        return head >= minRemaining
+    }
+
+    /// 按策略对候选健康账号排定优先消耗顺序。
+    private static func rankCandidates(
+        _ candidates: [AccountInfo],
+        strategy: AutoRelayStrategy,
+        preferredAccountKey: String?,
+        now: Date
+    ) -> [AccountInfo] {
+        switch strategy {
+        case .resetFirst:
+            return candidates.sorted { a, b in
+                let ra = effectiveResetTimestamp(for: a, now: now)
+                let rb = effectiveResetTimestamp(for: b, now: now)
+                if abs(ra - rb) >= 60 { return ra < rb }
+                return (a.headlineRemaining ?? 0) > (b.headlineRemaining ?? 0)
+            }
+        case .priorityOrder:
+            return candidates.sorted { a, b in
+                let aPref = (preferredAccountKey != nil && a.uniqueID == preferredAccountKey)
+                let bPref = (preferredAccountKey != nil && b.uniqueID == preferredAccountKey)
+                if aPref != bPref { return aPref }
+                if a.number != b.number { return a.number < b.number }
+                return (a.headlineRemaining ?? 0) > (b.headlineRemaining ?? 0)
+            }
+        case .depletedOnly:
+            return candidates.sorted { ($0.headlineRemaining ?? 0) > ($1.headlineRemaining ?? 0) }
+        }
+    }
+
+    /// 核心智能号池调度 + 防封号风控决策器（兼容 2–50+ 超多账号高强度消耗场景）：
+    /// 1. 零阈值浪费：当前账号真正用完（0%）时，立即按策略切到最佳健康备用号；
+    ///    真正耗尽（0%）采用轻量防重冷却（60s）与按池规模自适应上限，连续猛蹬多个快过期账号绝不卡死；
+    /// 2. 主动优先消耗（仅在 `resetFirst` / `priorityOrder` 且会话空闲时）：
+    ///    - `resetFirst`：当有健康账号（余量 ≥25% 防乒乓）比当前号重置显著更早，空闲自动无感切入优先消耗；
+    ///    - `priorityOrder`：当顺位更靠前/星标优先账号健康且余量 ≥25%，空闲自动无感回切；
+    ///    主动抢占严格执行 `minCooldownSeconds`（15m）与 `maxRelaysPerHour`（2次/小时），杜绝乒乓震荡与风控异常。
     static func evaluateAutoRelay(
         enabled: Bool,
         accounts: [AccountInfo],
         recentRelayTimestamps: [TimeInterval],
         sessionBusy: Bool,
         now: Date = Date(),
-        triggerThresholdPercent: Int = 5,
+        strategy: AutoRelayStrategy = .resetFirst,
+        preferredAccountKey: String? = nil,
+        triggerThresholdPercent: Int = 0,
         minBackupPercent: Int = 25,
         minCooldownSeconds: TimeInterval = 15 * 60,
-        maxRelaysPerHour: Int = 2
+        maxRelaysPerHour: Int = 2,
+        exhaustedCooldownSeconds: TimeInterval = 60
     ) -> AutoRelayDecision {
         guard enabled else { return .notNeeded }
         guard let active = accounts.first(where: \.active), !active.needsRelogin else {
             return .notNeeded
         }
         let activeHead = active.headlineRemaining ?? 100
-        let exhausted = activeHead <= triggerThresholdPercent
-            || active.fiveHourRemaining == 0
-            || active.weeklyRemaining == 0
-        guard exhausted else { return .notNeeded }
-
-        let candidate = accounts
-            .filter { !$0.active && !$0.needsRelogin }
-            .compactMap { acc -> (AccountInfo, Int)? in
-                guard let rem = acc.headlineRemaining, rem >= minBackupPercent, rem > activeHead else { return nil }
-                return (acc, rem)
-            }
-            .max(by: { $0.1 < $1.1 })?.0
-        guard let target = candidate else {
-            return .blocked(reason: "暂无余量 ≥\(minBackupPercent)% 的健康备用号")
-        }
+        let exhausted = isAccountExhausted(active) || activeHead <= triggerThresholdPercent
 
         let nowTs = now.timeIntervalSince1970
         let lastHour = recentRelayTimestamps.filter { nowTs - $0 < 3600 }
-        if lastHour.count >= maxRelaysPerHour {
-            return .blocked(reason: "风控保护：1 小时内自动接力已达上限（\(maxRelaysPerHour) 次）")
-        }
-        if let latest = lastHour.max(), nowTs - latest < minCooldownSeconds {
-            let waitMins = max(1, Int(ceil((minCooldownSeconds - (nowTs - latest)) / 60)))
-            return .blocked(reason: "风控冷却中（还需等待约 \(waitMins) 分钟）")
+        let healthyPoolCount = accounts.filter { isHealthyWithQuota($0, minRemaining: 1) }.count
+
+        func checkGuardrails(isExhausted: Bool) -> AutoRelayDecision? {
+            let effectiveCap = isExhausted
+                ? max(maxRelaysPerHour, min(12, max(4, healthyPoolCount + 1)))
+                : maxRelaysPerHour
+            let effectiveCooldown = isExhausted ? exhaustedCooldownSeconds : minCooldownSeconds
+
+            if lastHour.count >= effectiveCap {
+                return .blocked(reason: "风控保护：1 小时内自动切号已达上限（\(effectiveCap) 次）")
+            }
+            if let latest = lastHour.max(), nowTs - latest < effectiveCooldown {
+                let waitSecs = Int(ceil(effectiveCooldown - (nowTs - latest)))
+                let waitStr = waitSecs >= 60 ? "约 \(max(1, Int(ceil(Double(waitSecs) / 60)))) 分钟" : "\(max(1, waitSecs)) 秒"
+                return .blocked(reason: "风控冷却中（还需等待 \(waitStr)）")
+            }
+            if sessionBusy {
+                return .blocked(reason: isExhausted
+                    ? "当前账号已耗尽，待输出收尾后自动切号"
+                    : "检测到任务仍在运行，待空闲后自动优先消耗")
+            }
+            return nil
         }
 
-        if sessionBusy {
-            return .blocked(reason: "检测到任务仍在运行，待空闲后自动安全接力")
+        // 路径 1：当前账号已用完（0%）→ 按策略选择任意可用健康备用号（最低只需 >0% 即可接力，绝不浪费）
+        if exhausted {
+            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: 1) }
+            let ranked = rankCandidates(pool, strategy: strategy, preferredAccountKey: preferredAccountKey, now: now)
+            guard let target = ranked.first else {
+                return .blocked(reason: "其他账号也暂无可用余量")
+            }
+            if let blocked = checkGuardrails(isExhausted: true) {
+                return blocked
+            }
+            let reason = "\(active.displayName) 已用完（0%），自动接力"
+            return .shouldRelay(target: target, reason: reason)
         }
 
-        let reason = activeHead == 0
-            ? "\(active.displayName) 额度已耗尽"
-            : "\(active.displayName) 剩余仅 \(activeHead)%"
-        return .shouldRelay(target: target, reason: reason)
+        // 路径 2：当前账号尚有余量 → 仅在「重置优先」或「顺位优先」策略下检查是否应空闲切换优先消耗
+        switch strategy {
+        case .depletedOnly:
+            return .notNeeded
+
+        case .resetFirst:
+            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
+            let ranked = rankCandidates(pool, strategy: .resetFirst, preferredAccountKey: preferredAccountKey, now: now)
+            guard let best = ranked.first else { return .notNeeded }
+            let activeHas5h = (active.fiveHourRemaining ?? 0) > 0 && (active.weeklyRemaining ?? 100) > 0
+            let bestHas5h = (best.fiveHourRemaining ?? 0) > 0 && (best.weeklyRemaining ?? 100) > 0
+            let activeReset = effectiveResetTimestamp(for: active, now: now)
+            let bestReset = effectiveResetTimestamp(for: best, now: now)
+            // 优先消耗判定：目标有 5h 可再生窗口而当前仅周额度，或目标重置早于当前 ≥ 3 小时
+            let shouldPreempt = (bestHas5h && !activeHas5h) || (activeReset - bestReset >= 3 * 3600)
+            guard shouldPreempt else { return .notNeeded }
+            if let blocked = checkGuardrails(isExhausted: false) {
+                return blocked
+            }
+            let reason = bestHas5h && !activeHas5h
+                ? "重置优先：先消耗 \(best.displayName) 的 5h 刷新额度"
+                : "重置优先：\(best.displayName) 更快重置，优先消耗"
+            return .shouldRelay(target: best, reason: reason)
+
+        case .priorityOrder:
+            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
+            guard !pool.isEmpty else { return .notNeeded }
+            let allHealthy = [active] + pool
+            let ranked = rankCandidates(allHealthy, strategy: .priorityOrder, preferredAccountKey: preferredAccountKey, now: now)
+            guard let best = ranked.first, best.uniqueID != active.uniqueID else { return .notNeeded }
+            if let blocked = checkGuardrails(isExhausted: false) {
+                return blocked
+            }
+            let isPinned = (preferredAccountKey != nil && best.uniqueID == preferredAccountKey)
+            let reason = isPinned
+                ? "顺位优先：回归主力 \(best.displayName) 优先消耗"
+                : "顺位优先：优先消耗顺位靠前的 \(best.displayName)"
+            return .shouldRelay(target: best, reason: reason)
+        }
     }
 
     // MARK: - Loopback TCP & HTTP Readiness Helpers

@@ -287,40 +287,74 @@ let batchManual = WakeUpService.runWakeUpBatch(
 precondition(batchManual.succeededCount == 2 && batchManual.skippedCount == 0)
 precondition(pingedTokens == ["tok-fresh", "tok-busy"])
 
-// 免重启无感切号引擎 & 防封号自动接力护栏校验
+// 免重启无感切号引擎 & 智能号池调度 + 防封号自动接力护栏校验
 let relayNow = Date()
 let relayNowTs = relayNow.timeIntervalSince1970
 let exhaustedAcc = AccountInfo(number: 1, accountKey: "u1", alias: "主力号", email: "a@x.invalid", plan: "plus", active: true,
-                               primaryUsedPercent: 97, primaryResetsAt: nil, secondaryUsedPercent: 30, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+                               primaryUsedPercent: 100, primaryResetsAt: relayNowTs + 7200, primaryWindowMinutes: 300,
+                               secondaryUsedPercent: 30, secondaryResetsAt: relayNowTs + 5 * 86400, secondaryWindowMinutes: 10080, usageUpdatedAt: relayNowTs)
 let healthyBackup = AccountInfo(number: 2, accountKey: "u2", alias: "备用号", email: "b@x.invalid", plan: "plus", active: false,
-                                primaryUsedPercent: 10, primaryResetsAt: nil, secondaryUsedPercent: 15, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+                                primaryUsedPercent: 10, primaryResetsAt: relayNowTs + 14400, primaryWindowMinutes: 300,
+                                secondaryUsedPercent: 15, secondaryResetsAt: relayNowTs + 6 * 86400, secondaryWindowMinutes: 10080, usageUpdatedAt: relayNowTs)
 
 // 1) 未开启时不触发
 precondition(SeamlessSwitchEngine.evaluateAutoRelay(enabled: false, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: false, now: relayNow) == .notNeeded)
 // 2) 会话忙碌时必须阻断（不拦腰打断运行中的 Agent 任务）
 if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: true, now: relayNow) {
-    precondition(msg.contains("空闲"))
+    precondition(msg.contains("收尾") || msg.contains("空闲"))
 } else {
     preconditionFailure("Expected blocked when session is busy")
 }
-// 3) 15 分钟冷却期内必须阻断
-if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [relayNowTs - 300], sessionBusy: false, now: relayNow) {
+// 3) 真正的 0% 耗尽：60 秒防重冷却内阻断，超过 60 秒可连续切换（适配超多快过期账号猛蹬）
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [relayNowTs - 20], sessionBusy: false, now: relayNow) {
     precondition(msg.contains("冷却"))
 } else {
-    preconditionFailure("Expected blocked during 15m cooldown")
+    preconditionFailure("Expected blocked during 60s exhausted dedup cooldown")
 }
-// 4) 1 小时已达 2 次上限必须阻断（防高频乒乓切号风控）
-if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [relayNowTs - 3200, relayNowTs - 1200], sessionBusy: false, now: relayNow) {
+// 4) 主动抢占模式（重置优先：Pro Lite 70% + Plus 5h 100%）严格执行 15 分钟冷却与 2 次/小时上限
+let proLiteActive = AccountInfo(number: 2, accountKey: "pro2", alias: "account2", email: "p@x.invalid", plan: "prolite", active: true,
+                                primaryUsedPercent: 30, primaryResetsAt: relayNowTs + 6 * 86400, primaryWindowMinutes: 10080,
+                                secondaryUsedPercent: nil, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+let plusFresh = AccountInfo(number: 1, accountKey: "plus1", alias: "account1", email: "a@x.invalid", plan: "plus", active: false,
+                            primaryUsedPercent: 0, primaryResetsAt: relayNowTs + 4 * 3600, primaryWindowMinutes: 300,
+                            secondaryUsedPercent: 10, secondaryResetsAt: relayNowTs + 5 * 86400, secondaryWindowMinutes: 10080, usageUpdatedAt: relayNowTs)
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive], recentRelayTimestamps: [relayNowTs - 300], sessionBusy: false, now: relayNow, strategy: .resetFirst) {
+    precondition(msg.contains("冷却"))
+} else {
+    preconditionFailure("Expected proactive resetFirst blocked during 15m cooldown")
+}
+if case .blocked(let msg) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive], recentRelayTimestamps: [relayNowTs - 3200, relayNowTs - 1200], sessionBusy: false, now: relayNow, strategy: .resetFirst) {
     precondition(msg.contains("上限"))
 } else {
-    preconditionFailure("Expected blocked at hourly cap")
+    preconditionFailure("Expected proactive resetFirst blocked at hourly cap")
 }
-// 5) 满足所有护栏（触底 + 空闲 + 无冷却 + 有健康备用号）时允许安全接力
+// 5) 零阈值用完即切（0% + 空闲）时允许安全接力
 if case .shouldRelay(let tgt, _) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [exhaustedAcc, healthyBackup], recentRelayTimestamps: [], sessionBusy: false, now: relayNow) {
     precondition(tgt.accountKey == "u2")
 } else {
-    preconditionFailure("Expected shouldRelay when all guardrails pass")
+    preconditionFailure("Expected shouldRelay when exhausted (0%) and guardrails pass")
 }
+// 5b) 重置优先：Pro Lite (6天后重置) 使用中 + Plus (5h 可再生) 满血空闲 -> 主动优先消耗 Plus；且即将 2 小时过期的周号比 4 小时 5h 号更优先！
+if case .shouldRelay(let tgt, _) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive], recentRelayTimestamps: [], sessionBusy: false, now: relayNow, strategy: .resetFirst) {
+    precondition(tgt.accountKey == "plus1", "Expected resetFirst to prioritize Plus 5h over 6d Pro Lite")
+} else {
+    preconditionFailure("Expected resetFirst to preempt idle Pro Lite with Plus")
+}
+let expiringSoon = AccountInfo(number: 3, accountKey: "exp3", alias: "快过期号", email: "e@x.invalid", plan: "prolite", active: false,
+                               primaryUsedPercent: 40, primaryResetsAt: relayNowTs + 2 * 3600, primaryWindowMinutes: 10080,
+                               secondaryUsedPercent: nil, secondaryResetsAt: nil, usageUpdatedAt: relayNowTs)
+if case .shouldRelay(let tgt, _) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive, expiringSoon], recentRelayTimestamps: [], sessionBusy: false, now: relayNow, strategy: .resetFirst) {
+    precondition(tgt.accountKey == "exp3", "Expected 2h-expiring account to beat 4h 5h window, got \(tgt.accountKey ?? "")")
+} else {
+    preconditionFailure("Expected 2h-expiring account to win resetFirst")
+}
+// 5c) 顺位优先（星标指定优先号）与用完再切（非 0% 绝不切）
+if case .shouldRelay(let tgt, _) = SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive], recentRelayTimestamps: [], sessionBusy: false, now: relayNow, strategy: .priorityOrder, preferredAccountKey: "plus1") {
+    precondition(tgt.accountKey == "plus1")
+} else {
+    preconditionFailure("Expected priorityOrder to return to pinned preferred account")
+}
+precondition(SeamlessSwitchEngine.evaluateAutoRelay(enabled: true, accounts: [plusFresh, proLiteActive], recentRelayTimestamps: [], sessionBusy: false, now: relayNow, strategy: .depletedOnly) == .notNeeded)
 
 // 6) 无感通道激活时切号必须只调用 hotRestartBackend，绝不重启桌面端窗口
 let seamlessModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))

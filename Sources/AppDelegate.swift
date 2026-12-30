@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 import Combine
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private var model: AppModel!
     private var popover: NSPopover!
+    private var dashboardWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private let hotkeyManager = GlobalHotkeyManager()
 
@@ -26,11 +27,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         model = AppModel()
+        model.onOpenDashboardWindow = { [weak self] in
+            self?.openDashboardWindow()
+        }
         setupStatusItem()
         setupPopover()
         observeModel()
         setupGlobalHotkey()
         updateStatusTitle()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            openDashboardWindow()
+        }
+        return true
+    }
+
+    // MARK: - Standalone Desktop Dashboard Window
+
+    func openDashboardWindow() {
+        if popover?.isShown == true {
+            popover.performClose(nil)
+        }
+        model.popoverWillShow()
+        NSApp.setActivationPolicy(.regular)
+
+        if let existing = dashboardWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let contentView = DashboardWindowView(model: model)
+        let hosting = NSHostingController(rootView: contentView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 660),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Lumo CodexDeck"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 820, height: 580)
+        window.contentViewController = hosting
+        window.delegate = self
+        window.center()
+        dashboardWindow = window
+
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let win = notification.object as? NSWindow, win === dashboardWindow else { return }
+        // 关闭主窗口后恢复纯菜单栏模式，后台继续无感守护
+        DispatchQueue.main.async {
+            if self.dashboardWindow?.isVisible != true {
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
     }
 
     private func setupGlobalHotkey() {

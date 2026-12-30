@@ -1,0 +1,1147 @@
+import SwiftUI
+import AppKit
+
+enum DashboardViewMode: String, CaseIterable {
+    case workbench = "工作台"
+    case poolGrid = "号池网格"
+}
+
+enum AccountFilterTab: String, CaseIterable {
+    case all = "全部"
+    case available = "可用"
+    case exhausted = "已耗尽"
+    case relogin = "需重登"
+}
+
+enum AccountSortOption: String, CaseIterable {
+    case resetSoonest = "最快重置"
+    case numberOrder = "默认顺位"
+    case highestQuota = "余量最多"
+}
+
+/// macOS 独立主窗口仪表盘（原生 Apple Liquid Glass 双栏工作台 + 超多账号多列号池网格）：
+/// - 支持「工作台」（左账号 + 右用量/趋势/Tibo）与「号池网格」（3 列高密度卡片，轻松驾驭 10–50+ 快过期账号）一键切换；
+/// - 内置搜索、状态筛选（全部/可用/已耗尽/需重登）与排序（最快重置/默认顺位/余量最多）；
+/// - 顶部常驻账号池总余量胶囊、桌面端/CLI 模式切换与智能号池调度策略（零阈值，用完即切）；
+/// - 关闭窗口后自动退回顶部菜单栏常驻，绝不退出后台监控与自动调度。
+struct DashboardWindowView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+
+    @State private var viewMode: DashboardViewMode
+    @State private var searchText: String = ""
+
+    init(model: AppModel, initialViewMode: DashboardViewMode = .workbench) {
+        self.model = model
+        _viewMode = State(initialValue: initialViewMode)
+    }
+    @State private var filterTab: AccountFilterTab = .all
+    @State private var sortOption: AccountSortOption = .resetSoonest
+    @State private var tokenRange: TokenStatsRange = .today
+    @State private var hoveredTokenDayKey: String?
+    @State private var quotaRange: QuotaTrendRange = .hours24
+    @State private var quotaMetric: QuotaWindowMetric = .weekly
+    @State private var hoveredQuotaPoint: QuotaChartPoint?
+    @State private var showOriginalTiboQuote = false
+    @State private var showingSettingsSheet = false
+
+    private let brandBlue = Color.accentColor
+    private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
+
+    private var filteredAccounts: [AccountInfo] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = model.accounts.filter { acc in
+            switch filterTab {
+            case .all: break
+            case .available:
+                if !SeamlessSwitchEngine.isHealthyWithQuota(acc, minRemaining: 1) { return false }
+            case .exhausted:
+                if acc.needsRelogin || !SeamlessSwitchEngine.isAccountExhausted(acc) { return false }
+            case .relogin:
+                if !acc.needsRelogin { return false }
+            }
+            if !q.isEmpty {
+                let hay = "\(acc.displayName) \(acc.email) \(acc.alias ?? "") \(acc.planDisplay)".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            return true
+        }
+        let now = model.now
+        switch sortOption {
+        case .resetSoonest:
+            return filtered.sorted { a, b in
+                let aOk = SeamlessSwitchEngine.isHealthyWithQuota(a, minRemaining: 1)
+                let bOk = SeamlessSwitchEngine.isHealthyWithQuota(b, minRemaining: 1)
+                if aOk != bOk { return aOk }
+                let ra = SeamlessSwitchEngine.effectiveResetTimestamp(for: a, now: now)
+                let rb = SeamlessSwitchEngine.effectiveResetTimestamp(for: b, now: now)
+                if abs(ra - rb) >= 60 { return ra < rb }
+                return (a.headlineRemaining ?? 0) > (b.headlineRemaining ?? 0)
+            }
+        case .numberOrder:
+            return filtered.sorted { $0.number < $1.number }
+        case .highestQuota:
+            return filtered.sorted { a, b in
+                if a.needsRelogin != b.needsRelogin { return !a.needsRelogin }
+                return (a.headlineRemaining ?? -1) > (b.headlineRemaining ?? -1)
+            }
+        }
+    }
+
+    private var availableAccountCount: Int {
+        model.accounts.filter { SeamlessSwitchEngine.isHealthyWithQuota($0, minRemaining: 1) }.count
+    }
+
+    private var exhaustedAccountCount: Int {
+        model.accounts.filter { !$0.needsRelogin && SeamlessSwitchEngine.isAccountExhausted($0) }.count
+    }
+
+    private var reloginAccountCount: Int {
+        model.accounts.filter(\.needsRelogin).count
+    }
+
+    var body: some View {
+        ZStack {
+            VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
+                .ignoresSafeArea()
+
+            if showingSettingsSheet {
+                settingsOverlayView
+            } else {
+                mainDashboardView
+            }
+        }
+        .frame(minWidth: 780, minHeight: 560)
+    }
+
+    // MARK: - Main Dual-Column Dashboard
+
+    private var mainDashboardView: some View {
+        VStack(spacing: 0) {
+            topToolbar
+            Divider().overlay(Color.primary.opacity(0.08))
+            poolControlStrip
+            Divider().overlay(Color.primary.opacity(0.06))
+
+            // 主体区域：工作台双栏 OR 超多账号 3 列号池网格
+            if viewMode == .poolGrid && model.loginKind == nil {
+                poolGridBody
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    if snapshotMode {
+                        leftColumn
+                            .frame(width: 356, alignment: .top)
+                        rightColumn
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            leftColumn
+                        }
+                        .frame(width: 368)
+
+                        ScrollView(.vertical, showsIndicators: false) {
+                            rightColumn
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(16)
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+
+            Divider().overlay(Color.primary.opacity(0.06))
+            bottomBar
+        }
+    }
+
+    // MARK: - Top Toolbar (below traffic lights, guaranteed single-line >= 820pt)
+
+    private var topToolbar: some View {
+        HStack(spacing: 10) {
+            // 留出 macOS 左上角红黄绿窗口按钮安全区
+            Color.clear.frame(width: 64, height: 1)
+
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 26, height: 26)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text("Lumo CodexDeck")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("v\(UpdateService.currentVersion)")
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color.primary.opacity(0.065)))
+                }
+                if let date = model.lastRefreshDate {
+                    Text("更新于 \(AppFormat.time(date)) · 共 \(model.accounts.count) 个账号")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            // 工作台 / 号池网格视图切换（兼容 2–50+ 账号）
+            HStack(spacing: 2) {
+                ForEach(DashboardViewMode.allCases, id: \.self) { vm in
+                    let selected = viewMode == vm
+                    let label = vm == .poolGrid ? "号池 (\(model.accounts.count))" : vm.rawValue
+                    Button(action: { viewMode = vm }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm == .workbench ? "rectangle.split.2x1" : "square.grid.3x2")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(label)
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule().fill(selected
+                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .fixedSize()
+
+            // 桌面端 / CLI 模式分段器
+            HStack(spacing: 2) {
+                ForEach(UsageMode.allCases, id: \.self) { mode in
+                    let selected = model.usageMode == mode
+                    Button(action: { model.setUsageMode(mode) }) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: mode.icon)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(mode == .cli ? "CLI" : mode.title)
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule().fill(selected
+                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .fixedSize()
+
+            // 刷新 / 绑定 / 设置按钮
+            HStack(spacing: 6) {
+                Button(action: { model.refreshAction() }) {
+                    HStack(spacing: 4) {
+                        if model.isRefreshing {
+                            ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: 10, height: 10)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        Text("刷新")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 27)
+                    .appleGlassCapsule(tint: brandBlue, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isRefreshing || model.isSwitching)
+                .fixedSize()
+
+                Button(action: { model.beginAddAccount() }) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("绑定")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 27)
+                    .background(Capsule().fill(Color.primary.opacity(0.065)))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isSwitching)
+                .fixedSize()
+
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showingSettingsSheet = true
+                    }
+                }) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 27, height: 27)
+                        .appleGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .help("设置与自动更新")
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    // MARK: - Pool Control Strip (Pool Summary + Seamless + Smart Strategy + WakeUp)
+
+    private var poolControlStrip: some View {
+        HStack(spacing: 10) {
+            if let poolText = model.poolSummaryCompactText {
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                    Text(poolText)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .foregroundStyle(.primary.opacity(0.9))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.green.opacity(colorScheme == .dark ? 0.16 : 0.10)))
+                .overlay(Capsule().strokeBorder(Color.green.opacity(0.28), lineWidth: 0.6))
+                .help("账号池所有健康账号剩余额度总和")
+                .fixedSize()
+            }
+
+            // 免重启无感通道开关与状态
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(model.isSeamlessHotSwitchActive ? Color.green : (model.seamlessModeEnabled ? tiboAmber : Color.secondary.opacity(0.35)))
+                    .frame(width: 6, height: 6)
+                Text("无感切号")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                if snapshotMode {
+                    Text(model.seamlessModeEnabled ? "开" : "关")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(model.seamlessModeEnabled ? Color.white : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(model.seamlessModeEnabled ? Color.green : Color.primary.opacity(0.08)))
+                } else {
+                    Toggle("", isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                }
+
+                if model.seamlessModeEnabled && !model.isSeamlessHotSwitchActive && model.usageMode == .desktop {
+                    Button(model.isChatGPTRunning ? "接入通道" : "无感启动") {
+                        model.openChatGPT()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+            .fixedSize()
+
+            Divider().frame(height: 15)
+
+            // 智能号池调度策略（零阈值，用完即切）
+            HStack(spacing: 5) {
+                Text("策略")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                HStack(spacing: 2) {
+                    ForEach(AutoRelayStrategy.allCases, id: \.self) { strat in
+                        let selected = model.autoRelayStrategy == strat
+                        Button(action: { model.setAutoRelayStrategy(strat) }) {
+                            Text(strat.title)
+                                .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(selected
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                        : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(strat.shortHint)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+            }
+            .fixedSize()
+
+            Spacer(minLength: 6)
+
+            // 每日自动唤醒快捷操作
+            HStack(spacing: 6) {
+                Image(systemName: model.dailyWakeUpEnabled ? "alarm.fill" : "alarm")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(model.dailyWakeUpEnabled ? tiboAmber : .secondary)
+                Text(model.dailyWakeUpEnabled ? "每日 \(model.dailyWakeUpTimeFormatted)" : "自动唤醒未开")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Button(model.isWakingUp ? "唤醒中…" : "⚡ 立即唤醒") {
+                    model.triggerWakeUpNow()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(model.isWakingUp || model.accounts.isEmpty)
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02))
+    }
+
+    // MARK: - Left Column: Accounts / Login Flow
+
+    private var leftColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let kind = model.loginKind {
+                LoginFlowView(model: model, kind: kind)
+                    .surfaceCard(cornerRadius: 14)
+            } else {
+                // 状态提示条 / 智能推荐
+                if let message = model.lastMessage {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.lastMessageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(model.lastMessageIsError ? Color.orange : Color.green)
+                        Text(message)
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(2)
+                        Spacer(minLength: 2)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .surfaceCard(cornerRadius: 12, highlighted: true, tint: model.lastMessageIsError ? .orange : .green)
+                }
+
+                if let recommended = model.recommendedSwitchAccount {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tiboAmber)
+                        Text("额度告急 · 建议切到 \(recommended.displayName)（\(recommended.headlineRemaining ?? 0)%）")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button("一键切换") { model.switchAccount(recommended) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(tiboAmber)
+                            .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .surfaceCard(cornerRadius: 12, highlighted: true, tint: tiboAmber)
+                }
+
+                HStack {
+                    Text("已绑定账号（\(availableAccountCount)/\(model.accounts.count) 可用）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if model.accounts.count > 3 {
+                        Button("网格全览 ↗") { viewMode = .poolGrid }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(brandBlue)
+                    }
+                }
+                .padding(.horizontal, 2)
+
+                if model.accounts.count > 3 {
+                    compactAccountFilterBar
+                }
+
+                if model.accounts.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(brandBlue)
+                        Text("尚未绑定任何账号")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("点击下方按钮通过官方设备码安全绑定账号")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Button("绑定第一个账号") { model.beginAddAccount() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+                    .surfaceCard(cornerRadius: 14)
+                } else {
+                    let list = model.accounts.count > 3 ? filteredAccounts : model.accounts
+                    if list.isEmpty {
+                        Text("没有符合当前筛选条件的账号")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                            .surfaceCard(cornerRadius: 14)
+                    } else {
+                        LazyVStack(spacing: 9) {
+                            ForEach(list, id: \.uniqueID) { account in
+                                AccountCardView(account: account, model: model)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 超多账号多列号池网格视图（支持搜索、状态筛选、按最快重置/余量排序，适配 10–50+ 账号猛蹬场景）
+    private var poolGridBody: some View {
+        VStack(spacing: 12) {
+            // 搜索 + 状态筛选 + 排序工具条
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    if snapshotMode {
+                        Text("搜索邮箱、备注或套餐…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                    } else {
+                        TextField("搜索邮箱、备注或套餐…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11.5))
+                        if !searchText.isEmpty {
+                            Button(action: { searchText = "" }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(width: 210)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.055)))
+
+                HStack(spacing: 3) {
+                    filterPill(.all, count: model.accounts.count)
+                    filterPill(.available, count: availableAccountCount)
+                    filterPill(.exhausted, count: exhaustedAccountCount)
+                    if reloginAccountCount > 0 {
+                        filterPill(.relogin, count: reloginAccountCount)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 4) {
+                    Text("排序")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 2) {
+                        ForEach(AccountSortOption.allCases, id: \.self) { opt in
+                            let sel = sortOption == opt
+                            Button(action: { sortOption = opt }) {
+                                Text(opt.rawValue)
+                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? .primary : .secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                        : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                }
+            }
+
+            if let message = model.lastMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: model.lastMessageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(model.lastMessageIsError ? Color.orange : Color.green)
+                    Text(message)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .surfaceCard(cornerRadius: 11, highlighted: true, tint: model.lastMessageIsError ? .orange : .green)
+            }
+
+            let items = filteredAccounts
+            if snapshotMode {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 278, maximum: 360), spacing: 11, alignment: .top)],
+                    spacing: 11
+                ) {
+                    ForEach(items, id: \.uniqueID) { account in
+                        AccountCardView(account: account, model: model)
+                    }
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipped()
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    if items.isEmpty {
+                        VStack(spacing: 8) {
+                            Text("暂无匹配的账号")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            if !searchText.isEmpty || filterTab != .all {
+                                Button("重置筛选") { searchText = ""; filterTab = .all }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 44)
+                    } else {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 278, maximum: 360), spacing: 11, alignment: .top)],
+                            spacing: 11
+                        ) {
+                            ForEach(items, id: \.uniqueID) { account in
+                                AccountCardView(account: account, model: model)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+        }
+        .padding(16)
+    }
+
+    private func filterPill(_ tab: AccountFilterTab, count: Int) -> some View {
+        let sel = filterTab == tab
+        return Button(action: { filterTab = tab }) {
+            Text("\(tab.rawValue) \(count)")
+                .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(sel ? .primary : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(sel
+                    ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                    : Color.clear))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var compactAccountFilterBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                TextField("筛选邮箱或备注…", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                if !searchText.isEmpty {
+                    Button(action: { searchText = "" }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
+
+            HStack(spacing: 3) {
+                filterPill(.all, count: model.accounts.count)
+                filterPill(.available, count: availableAccountCount)
+                filterPill(.exhausted, count: exhaustedAccountCount)
+                Spacer(minLength: 2)
+                Button(sortOption.rawValue) {
+                    let all = AccountSortOption.allCases
+                    if let idx = all.firstIndex(of: sortOption) {
+                        sortOption = all[(idx + 1) % all.count]
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(brandBlue)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(brandBlue.opacity(0.10)))
+                .help("点击切换排序方式（最快重置 / 默认顺位 / 余量最多）")
+            }
+        }
+    }
+
+    // MARK: - Right Column: Usage + Wide Quota Trend + Tibo
+
+    private var rightColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            usageStatsCard
+            quotaTrendWideCard
+            tiboWideCard
+        }
+    }
+
+    private var usageStatsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: "chart.bar.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(brandBlue)
+                    Text("用量与折算 API 费用")
+                        .font(.system(size: 12.5, weight: .semibold))
+                }
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach(TokenStatsRange.allCases, id: \.self) { r in
+                        let selected = tokenRange == r && hoveredTokenDayKey == nil
+                        Button(action: { tokenRange = r }) {
+                            Text(r.rawValue)
+                                .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    Capsule().fill(selected
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
+                                        : Color.clear)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+            }
+
+            if let summary = model.tokenStats {
+                let today = summary.today
+                let hoveredDay = hoveredTokenDayKey.flatMap { key in summary.days7.first(where: { $0.dayKey == key }) }
+                let activeDay = hoveredDay ?? today
+                let isInspecting = hoveredDay != nil
+                let displayTokens: Int64 = isInspecting ? activeDay.totalTokens : {
+                    switch tokenRange {
+                    case .today: return today.totalTokens
+                    case .week: return summary.total7dTokens
+                    case .month: return summary.totalMonthTokens
+                    }
+                }()
+                let displayCost: Double = isInspecting ? activeDay.estimatedCostUSD : {
+                    switch tokenRange {
+                    case .today: return today.estimatedCostUSD
+                    case .week: return summary.total7dCostUSD
+                    case .month: return summary.totalMonthCostUSD
+                    }
+                }()
+
+                HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(TokenStatsService.formatTokens(displayTokens))
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                        Text("tokens")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("≈ \(TokenStatsService.formatUSD(displayCost))")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(brandBlue)
+                        Text("(\(TokenStatsService.formatCNY(displayCost)))")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                // 7 天交互柱状图
+                let chronoDays = Array(summary.days7.reversed())
+                let maxTok = max(Int64(1), summary.maxDailyTokens7d)
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(chronoDays) { day in
+                        let selected = isInspecting ? (day.dayKey == activeDay.dayKey) : (day.dayKey == today.dayKey)
+                        let ratio = Double(day.totalTokens) / Double(maxTok)
+                        let barH = day.totalTokens > 0 ? max(5, CGFloat(sqrt(ratio)) * 32.0) : 3
+                        VStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(selected ? brandBlue : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08))
+                                .frame(height: barH)
+                            Text(TokenStatsService.shortDayLabel(for: day.dayKey))
+                                .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .bottom)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside { hoveredTokenDayKey = day.dayKey }
+                            else if hoveredTokenDayKey == day.dayKey { hoveredTokenDayKey = nil }
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在统计本地 Codex 会话 Token 费用…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(height: 54)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    private var quotaTrendWideCard: some View {
+        let activeKey = model.activeAccount?.uniqueID
+        let available = QuotaHistoryService.availableMetrics(in: model.quotaSamples, range: quotaRange, now: model.now, accountKey: activeKey)
+        let effectiveMetric: QuotaWindowMetric = {
+            if available.contains(quotaMetric) { return quotaMetric }
+            if let active = model.activeAccount {
+                if active.fiveHourRemaining != nil && available.contains(.fiveHour) { return .fiveHour }
+                if active.weeklyRemaining != nil && available.contains(.weekly) { return .weekly }
+            }
+            return available.first ?? .weekly
+        }()
+        let series = QuotaHistoryService.buildSeries(
+            from: model.quotaSamples,
+            range: quotaRange,
+            metric: effectiveMetric,
+            now: model.now,
+            knownResetTimestamps: model.knownGlobalResetTimestamps,
+            accountKey: activeKey
+        )
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                if let pt = hoveredQuotaPoint {
+                    let tStr = quotaRange == .hours24 ? AppFormat.time(Date(timeIntervalSince1970: pt.timestamp)) : AppFormat.shortResetDate(pt.timestamp)
+                    Text("\(tStr) · 剩余 \(pt.remaining)%")
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(pt.isResetPeak ? Color.green : (pt.remaining <= 15 ? Color.red : Color.primary))
+                } else {
+                    let acctName = model.activeAccount.map { "\($0.displayName) · " } ?? ""
+                    Text("电量趋势 · \(acctName)\(effectiveMetric == .fiveHour ? "5h 窗口" : "周额度")")
+                        .font(.system(size: 12.5, weight: .semibold))
+                }
+
+                if let minPt = series.minPoint {
+                    let c: Color = minPt.remaining <= 15 ? .red : (minPt.remaining <= 35 ? tiboAmber : .green)
+                    Text("最低 \(minPt.remaining)%")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(c)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(c.opacity(0.12)))
+                }
+
+                Spacer()
+
+                if available.count > 1 {
+                    HStack(spacing: 2) {
+                        ForEach(available, id: \.self) { m in
+                            let sel = effectiveMetric == m
+                            Button(action: { quotaMetric = m; hoveredQuotaPoint = nil }) {
+                                Text(m.rawValue)
+                                    .font(.system(size: 9.5, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? .primary : .secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(sel ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)) : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                }
+
+                HStack(spacing: 2) {
+                    ForEach(QuotaTrendRange.allCases, id: \.self) { r in
+                        let sel = quotaRange == r
+                        Button(action: { quotaRange = r; hoveredQuotaPoint = nil }) {
+                            Text(r.rawValue)
+                                .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                .foregroundStyle(sel ? .primary : .secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(sel ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)) : Color.clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(Capsule().fill(Color.primary.opacity(0.055)))
+            }
+
+            if series.isEmpty {
+                Text("正在持续记录该账号的额度变化，稍后生成趋势曲线")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 82)
+            } else {
+                QuotaTrendChartView(
+                    series: series,
+                    hoveredPoint: $hoveredQuotaPoint,
+                    lineColor: Color.green,
+                    resetColor: tiboAmber
+                )
+                .frame(height: 112)
+
+                HStack {
+                    if let minPt = series.minPoint {
+                        let mt = quotaRange == .hours24 ? AppFormat.time(Date(timeIntervalSince1970: minPt.timestamp)) : AppFormat.shortResetDate(minPt.timestamp)
+                        Text(minPt.remaining == 0 ? "● 曾触底 0% (\(mt))" : "● 最低 \(minPt.remaining)% (\(mt))")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(minPt.remaining <= 15 ? Color.red : Color.secondary)
+                    }
+                    Spacer()
+                    if let latestReset = series.resets.last {
+                        let rt = quotaRange == .hours24 ? AppFormat.time(Date(timeIntervalSince1970: latestReset.timestamp)) : AppFormat.shortResetDate(latestReset.timestamp)
+                        Text(series.resets.count > 1 ? "⚡ 重置 \(series.resets.count) 次（最近 \(rt)）" : "⚡ \(rt) 回满 \(latestReset.toRemaining)%")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.green)
+                    } else {
+                        Text("\(effectiveMetric == .fiveHour ? "5 小时窗口" : "周额度") · 暂无重置跃升")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    private var tiboWideCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: model.tibo?.isPromised == true ? "sparkles" : "clock.arrow.circlepath")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(model.tibo?.isPromised == true ? tiboAmber : .secondary)
+                Text("Tibo 全员重置")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if let p24 = model.tibo?.probability24 {
+                    Text("24H \(p24)%")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(p24 >= 60 ? tiboAmber : .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.055)))
+                }
+                if let p48 = model.tibo?.probability48 {
+                    Text("48H \(p48)%")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(p48 >= 60 ? tiboAmber : .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.055)))
+                }
+            }
+
+            if let status = model.tibo {
+                let rawQuote = TiboService.activeQuote(for: status)
+                let text: String = {
+                    if status.isPromised || status.teaseActive {
+                        if rawQuote.isEmpty { return "已发布全员重置信号，请留意到账时间" }
+                        if showOriginalTiboQuote { return rawQuote }
+                        return model.tiboTranslatedQuote ?? TiboService.fallbackChineseSummary(for: status, rawQuote: rawQuote)
+                    }
+                    return status.answer == "yes" ? "今日已完成全员重置，符合条件的账号额度已回满" : "暂未发布新的全员重置预告"
+                }()
+
+                Text(text)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle((status.isPromised || status.teaseActive) ? .primary : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !rawQuote.isEmpty && !TiboService.containsMostlyChinese(rawQuote) {
+                    HStack(spacing: 10) {
+                        Button(showOriginalTiboQuote ? "显示中文" : "显示原文") {
+                            showOriginalTiboQuote.toggle()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(tiboAmber)
+                        if let url = TiboService.activeQuoteURL(for: status) {
+                            Button("查看原帖 ↗") { model.openExternalURL(url) }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if !model.tiboHistory.isEmpty {
+                    Divider().overlay(Color.primary.opacity(0.06))
+                    VStack(spacing: 4) {
+                        ForEach(Array(model.tiboHistory.prefix(3))) { ev in
+                            HStack(spacing: 6) {
+                                Circle().fill(tiboAmber).frame(width: 5, height: 5)
+                                Text(AppFormat.longDateTime(ev.date))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .monospacedDigit()
+                                Text("全员回满")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(AppFormat.relativeAge(from: ev.date, now: model.now))
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("正在获取 Tibo 全员重置预告…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14, highlighted: model.tibo?.isPromised == true, tint: model.tibo?.isPromised == true ? tiboAmber : nil)
+    }
+
+    // MARK: - Bottom Bar & Embedded Settings
+
+    private var bottomBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+            Text("令牌仅存本机 · 100% 官方原版无感通道 · 关闭窗口后仍在菜单栏后台守护")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if let readyVer = model.readyUpdateVersion {
+                Button("⚡ 立即更新至 v\(readyVer)") {
+                    model.installReadyUpdateIfAvailable()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+            Button(action: { model.openExternalURL("https://lumofyi.com") }) {
+                HStack(spacing: 2.5) {
+                    Text("简光")
+                        .foregroundStyle(.secondary)
+                    Text("lumofyi.com")
+                        .foregroundStyle(brandBlue)
+                    Text("出品")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(size: 10.5, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            Text("·").foregroundStyle(.tertiary)
+            Button("GitHub 开源") {
+                model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck")
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(brandBlue)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var settingsOverlayView: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Color.clear.frame(width: 64, height: 1)
+                Button(action: {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showingSettingsSheet = false
+                    }
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("返回仪表盘")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.primary.opacity(0.065)))
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text("设置与自动更新")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Spacer()
+                Color.clear.frame(width: 90, height: 1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider().overlay(Color.primary.opacity(0.08))
+
+            ScrollView(.vertical, showsIndicators: false) {
+                PopoverView(model: model, forceSettingsOnly: true)
+                    .frame(width: 440)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}

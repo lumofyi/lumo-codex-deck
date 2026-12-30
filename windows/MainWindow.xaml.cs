@@ -40,6 +40,10 @@ public sealed partial class MainWindow : Window
     private AccountInfo? _recommendedAccount;
     private List<AccountInfo> _accounts = new();
     private bool _isWakingUp;
+    private bool _isWideMode;
+    private string _accountSearch = "";
+    private string _accountFilter = "all"; // all | avail | exhausted
+    private string _accountSort = "reset"; // reset | number | quota
     private readonly DispatcherTimer _wakeUpTimer = new();
     private readonly SeamlessSwitchEngine _seamlessEngine = new();
 
@@ -70,7 +74,10 @@ public sealed partial class MainWindow : Window
         _settings = SettingsStore.Load();
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);
         _insightsTab = string.Equals(_settings.InsightsTab, "quota", StringComparison.OrdinalIgnoreCase) ? "quota" : "usage";
+        _isWideMode = _settings.WideDashboardMode;
         _cliInfo = CodexService.DetectCodexCli();
+
+        ApplyWindowLayoutMode(resizeWindow: true);
 
         SettingsVersionText.Text = $"v{UpdateService.CurrentVersion}";
         UpdateStatusText.Text = $"当前版本 v{UpdateService.CurrentVersion}";
@@ -127,6 +134,79 @@ public sealed partial class MainWindow : Window
         _seamlessEngine.Dispose();
         TrayIcon.Dispose();
         Application.Current.Exit();
+    }
+
+    private void OnToggleWideModeClicked(object sender, RoutedEventArgs e)
+    {
+        _isWideMode = !_isWideMode;
+        _settings.WideDashboardMode = _isWideMode;
+        SettingsStore.Save(_settings);
+        ApplyWindowLayoutMode(resizeWindow: true);
+        RenderAccounts(_accounts);
+    }
+
+    private void ApplyWindowLayoutMode(bool resizeWindow)
+    {
+        if (_isWideMode)
+        {
+            if (LeftContentStack.Children.Contains(SecondaryCardsHost))
+                LeftContentStack.Children.Remove(SecondaryCardsHost);
+            if (RightScrollViewer.Content != SecondaryCardsHost)
+                RightScrollViewer.Content = SecondaryCardsHost;
+            LeftColumnDef.Width = new GridLength(390, GridUnitType.Pixel);
+            RightColumnDef.Width = new GridLength(1, GridUnitType.Star);
+            RightScrollViewer.Visibility = Visibility.Visible;
+            WideModeIcon.Glyph = "\uE73F";
+            if (resizeWindow) AppWindow.Resize(new SizeInt32(920, 680));
+        }
+        else
+        {
+            if (RightScrollViewer.Content == SecondaryCardsHost)
+                RightScrollViewer.Content = null;
+            if (!LeftContentStack.Children.Contains(SecondaryCardsHost))
+                LeftContentStack.Children.Add(SecondaryCardsHost);
+            LeftColumnDef.Width = new GridLength(1, GridUnitType.Star);
+            RightColumnDef.Width = new GridLength(0, GridUnitType.Pixel);
+            RightScrollViewer.Visibility = Visibility.Collapsed;
+            WideModeIcon.Glyph = "\uE740";
+            if (resizeWindow) AppWindow.Resize(new SizeInt32(420, 740));
+        }
+    }
+
+    private string FormatPoolSummarySuffix(List<AccountInfo> accounts)
+    {
+        if (accounts.Count <= 1) return "";
+        int sum5h = 0, cnt5h = 0, sumWk = 0, cntWk = 0;
+        foreach (var a in accounts.Where(x => !x.NeedsRelogin))
+        {
+            if (a.FiveHourRemaining is int r5) { sum5h += r5; cnt5h++; }
+            if (a.WeeklyRemaining is int rw) { sumWk += rw; cntWk++; }
+        }
+        if (cnt5h > 0 && cntWk > 0) return $" · 池 5h {sum5h}% 周 {sumWk}%";
+        if (cntWk > 0) return $" · 池周 {sumWk}%";
+        if (cnt5h > 0) return $" · 池 5h {sum5h}%";
+        return "";
+    }
+
+    private void OnAccountSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        _accountSearch = AccountSearchBox.Text?.Trim() ?? "";
+        RenderAccountCardsOnly();
+    }
+
+    private void OnFilterAllClicked(object sender, RoutedEventArgs e) { _accountFilter = "all"; RenderAccountCardsOnly(); }
+    private void OnFilterAvailClicked(object sender, RoutedEventArgs e) { _accountFilter = "avail"; RenderAccountCardsOnly(); }
+    private void OnFilterExhaustedClicked(object sender, RoutedEventArgs e) { _accountFilter = "exhausted"; RenderAccountCardsOnly(); }
+
+    private void OnCycleAccountSortClicked(object sender, RoutedEventArgs e)
+    {
+        _accountSort = _accountSort switch
+        {
+            "reset" => "number",
+            "number" => "quota",
+            _ => "reset"
+        };
+        RenderAccountCardsOnly();
     }
 
     private void OnOpenSettingsClicked(object sender, RoutedEventArgs e)
@@ -304,7 +384,7 @@ public sealed partial class MainWindow : Window
 
             if (target is null)
             {
-                StatusText.Text = $"更新于 {AppFormat.Time(DateTimeOffset.Now)} · {accounts.Count} 个账号";
+                StatusText.Text = $"更新于 {AppFormat.Time(DateTimeOffset.Now)}{FormatPoolSummarySuffix(accounts)}";
             }
             else if (target.IsVerifiedActive(accounts))
             {
@@ -361,6 +441,33 @@ public sealed partial class MainWindow : Window
             RecommendBanner.Visibility = Visibility.Collapsed;
         }
 
+        RenderAccountCardsOnly();
+    }
+
+    private void RenderAccountCardsOnly()
+    {
+        var accounts = _accounts;
+        bool showFilter = accounts.Count > 3 || _isWideMode;
+        AccountFilterBar.Visibility = showFilter && accounts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (showFilter && accounts.Count > 0)
+        {
+            int availCount = accounts.Count(a => SeamlessSwitchEngine.IsHealthyWithQuota(a, 1));
+            int exhCount = accounts.Count(a => !a.NeedsRelogin && SeamlessSwitchEngine.IsAccountExhausted(a));
+            var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+            FilterAllBtn.Content = $"全部 {accounts.Count}";
+            FilterAvailBtn.Content = $"可用 {availCount}";
+            FilterExhaustedBtn.Content = $"耗尽 {exhCount}";
+            FilterAllBtn.Style = _accountFilter == "all" ? accentStyle : null;
+            FilterAvailBtn.Style = _accountFilter == "avail" ? accentStyle : null;
+            FilterExhaustedBtn.Style = _accountFilter == "exhausted" ? accentStyle : null;
+            AccountSortBtn.Content = _accountSort switch
+            {
+                "number" => "默认顺位 ⌄",
+                "quota" => "余量最多 ⌄",
+                _ => "最快重置 ⌄"
+            };
+        }
+
         AccountsPanel.Children.Clear();
         if (accounts.Count == 0 && _hasLoadedAccountsOnce)
         {
@@ -399,7 +506,46 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        foreach (var acc in accounts)
+        IEnumerable<AccountInfo> list = accounts;
+        if (showFilter)
+        {
+            if (_accountFilter == "avail")
+                list = list.Where(a => SeamlessSwitchEngine.IsHealthyWithQuota(a, 1));
+            else if (_accountFilter == "exhausted")
+                list = list.Where(a => !a.NeedsRelogin && SeamlessSwitchEngine.IsAccountExhausted(a));
+
+            if (!string.IsNullOrWhiteSpace(_accountSearch))
+            {
+                var q = _accountSearch.ToLowerInvariant();
+                list = list.Where(a => $"{a.DisplayName} {a.Email} {a.Alias} {a.PlanDisplay}".ToLowerInvariant().Contains(q));
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            list = _accountSort switch
+            {
+                "number" => list.OrderBy(a => a.Number),
+                "quota" => list.OrderBy(a => a.NeedsRelogin).ThenByDescending(a => a.HeadlineRemaining ?? -1),
+                _ => list.OrderByDescending(a => SeamlessSwitchEngine.IsHealthyWithQuota(a, 1))
+                         .ThenBy(a => SeamlessSwitchEngine.EffectiveResetTimestamp(a, now))
+                         .ThenByDescending(a => a.HeadlineRemaining ?? 0)
+            };
+        }
+
+        var finalList = list.ToList();
+        if (finalList.Count == 0)
+        {
+            AccountsPanel.Children.Add(new TextBlock
+            {
+                Text = "没有符合当前筛选条件的账号",
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 14, 0, 14)
+            });
+            return;
+        }
+
+        foreach (var acc in finalList)
             AccountsPanel.Children.Add(BuildAccountCard(acc));
     }
 
@@ -437,6 +583,23 @@ public sealed partial class MainWindow : Window
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
             VerticalAlignment = VerticalAlignment.Center
         });
+        if (!string.IsNullOrEmpty(_settings.PreferredAccountKey) && _settings.PreferredAccountKey == acc.UniqueId)
+        {
+            titleRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(6, 1, 6, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(36, 224, 138, 30)),
+                Child = new TextBlock
+                {
+                    Text = "★ 优先",
+                    FontSize = 10,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                }
+            });
+        }
         if (acc.ResetCredits > 0)
         {
             var creditBtn = new Button
@@ -503,8 +666,12 @@ public sealed partial class MainWindow : Window
             rightActions.Children.Add(switchBtn);
         }
 
-        // 账号管理菜单（重命名备注 / 使用重置卡 / 重登 / 移除）
+        // 账号管理菜单（设为优先 / 重命名备注 / 使用重置卡 / 重登 / 移除）
         var menuFlyout = new MenuFlyout();
+        bool isPreferred = !string.IsNullOrEmpty(_settings.PreferredAccountKey) && _settings.PreferredAccountKey == acc.UniqueId;
+        var prefItem = new MenuFlyoutItem { Text = isPreferred ? "取消优先消耗" : "★ 设为优先消耗" };
+        prefItem.Click += (_, _) => TogglePreferredAccount(acc);
+        menuFlyout.Items.Add(prefItem);
         var renameItem = new MenuFlyoutItem { Text = "重命名备注…" };
         renameItem.Click += async (_, _) => await PromptRenameAccountAsync(acc);
         menuFlyout.Items.Add(renameItem);
@@ -1417,15 +1584,61 @@ public sealed partial class MainWindow : Window
         ToggleMoreSettingsBtn.Content = _showMoreSettings ? "收起更多设置 ⌃" : "更多设置（CLI 与自动更新） ⌄";
     }
 
+    private void TogglePreferredAccount(AccountInfo acc)
+    {
+        if (_settings.PreferredAccountKey == acc.UniqueId)
+        {
+            _settings.PreferredAccountKey = null;
+            ShowBanner($"已取消 {acc.DisplayName} 的优先消耗标记");
+        }
+        else
+        {
+            _settings.PreferredAccountKey = acc.UniqueId;
+            _settings.AutoRelayStrategy = SeamlessSwitchEngine.StrategyKey(AutoRelayStrategy.PriorityOrder);
+            ShowBanner($"已设 {acc.DisplayName} 为优先消耗（顺位优先）");
+        }
+        SettingsStore.Save(_settings);
+        RefreshSeamlessUI();
+        RenderAccountCardsOnly();
+        CheckAutoRelayIfNeeded();
+    }
+
+    private void OnStrategyResetFirstClicked(object sender, RoutedEventArgs e) => SetAutoRelayStrategy(AutoRelayStrategy.ResetFirst);
+    private void OnStrategyPriorityClicked(object sender, RoutedEventArgs e) => SetAutoRelayStrategy(AutoRelayStrategy.PriorityOrder);
+    private void OnStrategyDepletedClicked(object sender, RoutedEventArgs e) => SetAutoRelayStrategy(AutoRelayStrategy.DepletedOnly);
+
+    private void SetAutoRelayStrategy(AutoRelayStrategy strategy)
+    {
+        _settings.AutoRelayStrategy = SeamlessSwitchEngine.StrategyKey(strategy);
+        _autoRelayStatusNote = null;
+        SettingsStore.Save(_settings);
+        RefreshSeamlessUI();
+        CheckAutoRelayIfNeeded();
+    }
+
     private void RefreshSeamlessUI()
     {
         bool enabled = _settings.SeamlessModeEnabled;
         bool attached = enabled && _seamlessEngine.IsDesktopAttachedToSeamless();
+        var strategy = SeamlessSwitchEngine.ParseStrategy(_settings.AutoRelayStrategy);
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+
+        SeamlessStrategyRow.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        StrategyResetFirstBtn.Style = strategy == AutoRelayStrategy.ResetFirst ? accentStyle : null;
+        StrategyPriorityBtn.Style = strategy == AutoRelayStrategy.PriorityOrder ? accentStyle : null;
+        StrategyDepletedBtn.Style = strategy == AutoRelayStrategy.DepletedOnly ? accentStyle : null;
+
+        var strategyHint = strategy switch
+        {
+            AutoRelayStrategy.PriorityOrder => "用完(0%)自动切 · 空闲优先消耗指定主力号",
+            AutoRelayStrategy.DepletedOnly => "当前账号用完(0%)时自动无感切至健康备用号",
+            _ => "用完(0%)自动切 · 空闲优先消耗最快重置号"
+        };
 
         SeamlessStatusRow.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         SeamlessSubtitleText.Text = attached
-            ? "已生效 · 切号不关窗口 · 触底空闲自动接力"
-            : "首次开启将重启一次 Codex，之后零重启并自动接力";
+            ? $"已生效 · {strategyHint}"
+            : "首次开启将重启一次 Codex，之后零重启并自动调度";
         SeamlessStatusText.Text = _autoRelayStatusNote
             ?? (attached
                 ? $"已接入 127.0.0.1:{_seamlessEngine.Port} · 防风控限频守护中"
@@ -1550,11 +1763,14 @@ public sealed partial class MainWindow : Window
         if (!canSwitchSafely) return;
 
         bool busy = SeamlessSwitchEngine.IsAnySessionBusy();
+        var strategy = SeamlessSwitchEngine.ParseStrategy(_settings.AutoRelayStrategy);
         var decision = SeamlessSwitchEngine.EvaluateAutoRelay(
             enabled: _settings.AutoRelayEnabled,
             accounts: _accounts,
             recentRelayTimestamps: _settings.AutoRelayTimestamps,
-            sessionBusy: busy);
+            sessionBusy: busy,
+            strategy: strategy,
+            preferredAccountKey: _settings.PreferredAccountKey);
 
         if (decision.Kind == AutoRelayOutcomeKind.NotNeeded)
         {

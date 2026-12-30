@@ -5,6 +5,13 @@ using System.Text.Json;
 
 namespace CodexDeck.Services;
 
+public enum AutoRelayStrategy
+{
+    ResetFirst,
+    PriorityOrder,
+    DepletedOnly
+}
+
 public enum AutoRelayOutcomeKind
 {
     NotNeeded,
@@ -567,55 +574,171 @@ public sealed class SeamlessSwitchEngine : IDisposable
         return false;
     }
 
+    public static AutoRelayStrategy ParseStrategy(string? raw) => (raw ?? "").ToLowerInvariant() switch
+    {
+        "priorityorder" => AutoRelayStrategy.PriorityOrder,
+        "depletedonly" => AutoRelayStrategy.DepletedOnly,
+        _ => AutoRelayStrategy.ResetFirst
+    };
+
+    public static string StrategyKey(AutoRelayStrategy s) => s switch
+    {
+        AutoRelayStrategy.PriorityOrder => "priorityOrder",
+        AutoRelayStrategy.DepletedOnly => "depletedOnly",
+        _ => "resetFirst"
+    };
+
+    public static double EffectiveResetTimestamp(AccountInfo acc, DateTimeOffset now)
+    {
+        double nowTs = now.ToUnixTimeSeconds();
+        var deadlines = new List<double>(2);
+        bool hasUsable5h = (acc.FiveHourRemaining ?? 0) > 0 && (acc.WeeklyRemaining ?? 100) > 0;
+        if (hasUsable5h)
+        {
+            deadlines.Add(acc.FiveHourResetsAt is double r5 && r5 > nowTs ? r5 : nowTs + 5 * 3600);
+        }
+        if ((acc.WeeklyRemaining ?? 0) > 0)
+        {
+            if (acc.WeeklyResetsAt is double rw && rw > nowTs)
+                deadlines.Add(rw);
+            else if (!hasUsable5h)
+                deadlines.Add(nowTs + 7 * 86400);
+        }
+        return deadlines.Count > 0 ? deadlines.Min() : nowTs + 7 * 86400;
+    }
+
+    public static bool IsAccountExhausted(AccountInfo acc) =>
+        acc.FiveHourRemaining == 0
+        || acc.WeeklyRemaining == 0
+        || (acc.HeadlineRemaining is int h && h <= 0);
+
+    public static bool IsHealthyWithQuota(AccountInfo acc, int minRemaining = 1) =>
+        !acc.NeedsRelogin && !IsAccountExhausted(acc) && (acc.HeadlineRemaining ?? 100) >= minRemaining;
+
+    private static List<AccountInfo> RankCandidates(
+        IEnumerable<AccountInfo> candidates,
+        AutoRelayStrategy strategy,
+        string? preferredAccountKey,
+        DateTimeOffset now)
+    {
+        return strategy switch
+        {
+            AutoRelayStrategy.ResetFirst => candidates
+                .OrderBy(a => Math.Floor(EffectiveResetTimestamp(a, now) / 60.0))
+                .ThenByDescending(a => a.HeadlineRemaining ?? 0)
+                .ToList(),
+            AutoRelayStrategy.PriorityOrder => candidates
+                .OrderByDescending(a => !string.IsNullOrEmpty(preferredAccountKey) && a.UniqueId == preferredAccountKey)
+                .ThenBy(a => a.Number)
+                .ThenByDescending(a => a.HeadlineRemaining ?? 0)
+                .ToList(),
+            _ => candidates
+                .OrderByDescending(a => a.HeadlineRemaining ?? 0)
+                .ToList()
+        };
+    }
+
     public static AutoRelayDecision EvaluateAutoRelay(
         bool enabled,
         List<AccountInfo> accounts,
         List<double> recentRelayTimestamps,
         bool sessionBusy,
         DateTimeOffset? now = null,
-        int triggerThresholdPercent = 5,
+        AutoRelayStrategy strategy = AutoRelayStrategy.ResetFirst,
+        string? preferredAccountKey = null,
+        int triggerThresholdPercent = 0,
         int minBackupPercent = 25,
         double minCooldownSeconds = 15 * 60,
-        int maxRelaysPerHour = 2)
+        int maxRelaysPerHour = 2,
+        double exhaustedCooldownSeconds = 60)
     {
         if (!enabled) return new(AutoRelayOutcomeKind.NotNeeded);
         var active = accounts.FirstOrDefault(a => a.Active);
         if (active is null || active.NeedsRelogin) return new(AutoRelayOutcomeKind.NotNeeded);
 
+        var refNow = now ?? DateTimeOffset.UtcNow;
+        double nowTs = refNow.ToUnixTimeSeconds();
         int activeHead = active.HeadlineRemaining ?? 100;
-        bool exhausted = activeHead <= triggerThresholdPercent
-            || active.FiveHourRemaining == 0
-            || active.WeeklyRemaining == 0;
-        if (!exhausted) return new(AutoRelayOutcomeKind.NotNeeded);
-
-        var target = accounts
-            .Where(a => !a.Active && !a.NeedsRelogin && a.HeadlineRemaining is int r && r >= minBackupPercent && r > activeHead)
-            .OrderByDescending(a => a.HeadlineRemaining ?? 0)
-            .FirstOrDefault();
-        if (target is null)
-            return new(AutoRelayOutcomeKind.Blocked, null, $"暂无余量 ≥{minBackupPercent}% 的健康备用号");
-
-        double nowTs = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        bool exhausted = IsAccountExhausted(active) || activeHead <= triggerThresholdPercent;
         var lastHour = recentRelayTimestamps.Where(t => nowTs - t < 3600).ToList();
-        if (lastHour.Count >= maxRelaysPerHour)
-            return new(AutoRelayOutcomeKind.Blocked, null, $"风控保护：1 小时内自动接力已达上限（{maxRelaysPerHour} 次）");
-        if (lastHour.Count > 0)
+        int healthyPoolCount = accounts.Count(a => IsHealthyWithQuota(a, 1));
+
+        AutoRelayDecision? CheckGuardrails(bool isExhausted)
         {
-            double latest = lastHour.Max();
-            if (nowTs - latest < minCooldownSeconds)
+            int effectiveCap = isExhausted
+                ? Math.Max(maxRelaysPerHour, Math.Min(12, Math.Max(4, healthyPoolCount + 1)))
+                : maxRelaysPerHour;
+            double effectiveCooldown = isExhausted ? exhaustedCooldownSeconds : minCooldownSeconds;
+
+            if (lastHour.Count >= effectiveCap)
+                return new(AutoRelayOutcomeKind.Blocked, null, $"风控保护：1 小时内自动切号已达上限（{effectiveCap} 次）");
+            if (lastHour.Count > 0)
             {
-                int mins = Math.Max(1, (int)Math.Ceiling((minCooldownSeconds - (nowTs - latest)) / 60.0));
-                return new(AutoRelayOutcomeKind.Blocked, null, $"风控冷却中（还需等待约 {mins} 分钟）");
+                double latest = lastHour.Max();
+                if (nowTs - latest < effectiveCooldown)
+                {
+                    int secs = (int)Math.Ceiling(effectiveCooldown - (nowTs - latest));
+                    var waitStr = secs >= 60 ? $"约 {Math.Max(1, (int)Math.Ceiling(secs / 60.0))} 分钟" : $"{Math.Max(1, secs)} 秒";
+                    return new(AutoRelayOutcomeKind.Blocked, null, $"风控冷却中（还需等待 {waitStr}）");
+                }
             }
+            if (sessionBusy)
+                return new(AutoRelayOutcomeKind.Blocked, null, isExhausted
+                    ? "当前账号已耗尽，待输出收尾后自动切号"
+                    : "检测到任务仍在运行，待空闲后自动优先消耗");
+            return null;
         }
 
-        if (sessionBusy)
-            return new(AutoRelayOutcomeKind.Blocked, null, "检测到任务仍在运行，待空闲后自动安全接力");
+        if (exhausted)
+        {
+            var pool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, 1));
+            var target = RankCandidates(pool, strategy, preferredAccountKey, refNow).FirstOrDefault();
+            if (target is null)
+                return new(AutoRelayOutcomeKind.Blocked, null, "其他账号也暂无可用余量");
+            if (CheckGuardrails(true) is AutoRelayDecision blocked)
+                return blocked;
+            return new(AutoRelayOutcomeKind.ShouldRelay, target, $"{active.DisplayName} 已用完（0%），自动接力");
+        }
 
-        var reason = activeHead == 0
-            ? $"{active.DisplayName} 额度已耗尽"
-            : $"{active.DisplayName} 剩余仅 {activeHead}%";
-        return new(AutoRelayOutcomeKind.ShouldRelay, target, reason);
+        if (strategy == AutoRelayStrategy.DepletedOnly)
+            return new(AutoRelayOutcomeKind.NotNeeded);
+
+        if (strategy == AutoRelayStrategy.ResetFirst)
+        {
+            var pool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, minBackupPercent));
+            var best = RankCandidates(pool, AutoRelayStrategy.ResetFirst, preferredAccountKey, refNow).FirstOrDefault();
+            if (best is null) return new(AutoRelayOutcomeKind.NotNeeded);
+
+            bool activeHas5h = (active.FiveHourRemaining ?? 0) > 0 && (active.WeeklyRemaining ?? 100) > 0;
+            bool bestHas5h = (best.FiveHourRemaining ?? 0) > 0 && (best.WeeklyRemaining ?? 100) > 0;
+            double activeReset = EffectiveResetTimestamp(active, refNow);
+            double bestReset = EffectiveResetTimestamp(best, refNow);
+            bool shouldPreempt = (bestHas5h && !activeHas5h) || (activeReset - bestReset >= 3 * 3600);
+            if (!shouldPreempt) return new(AutoRelayOutcomeKind.NotNeeded);
+
+            if (CheckGuardrails(false) is AutoRelayDecision blocked)
+                return blocked;
+            var reason = bestHas5h && !activeHas5h
+                ? $"重置优先：先消耗 {best.DisplayName} 的 5h 刷新额度"
+                : $"重置优先：{best.DisplayName} 更快重置，优先消耗";
+            return new(AutoRelayOutcomeKind.ShouldRelay, best, reason);
+        }
+
+        // PriorityOrder
+        var prioPool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, minBackupPercent)).ToList();
+        if (prioPool.Count == 0) return new(AutoRelayOutcomeKind.NotNeeded);
+        var allHealthy = new List<AccountInfo> { active };
+        allHealthy.AddRange(prioPool);
+        var top = RankCandidates(allHealthy, AutoRelayStrategy.PriorityOrder, preferredAccountKey, refNow).FirstOrDefault();
+        if (top is null || top.UniqueId == active.UniqueId) return new(AutoRelayOutcomeKind.NotNeeded);
+
+        if (CheckGuardrails(false) is AutoRelayDecision blockedPrio)
+            return blockedPrio;
+        bool isPinned = !string.IsNullOrEmpty(preferredAccountKey) && top.UniqueId == preferredAccountKey;
+        var prioReason = isPinned
+            ? $"顺位优先：回归主力 {top.DisplayName} 优先消耗"
+            : $"顺位优先：优先消耗顺位靠前的 {top.DisplayName}";
+        return new(AutoRelayOutcomeKind.ShouldRelay, top, prioReason);
     }
 
     public static bool IsLoopbackPortOpen(int port)

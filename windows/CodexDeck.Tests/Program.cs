@@ -273,24 +273,42 @@ try
     Assert("WakeUpService manual batch pings all accounts",
         manualBatch.SucceededCount == 2 && manualBatch.SkippedCount == 0 && pinged.Count == 2);
 
-    // 8. SeamlessSwitchEngine: anti-ban auto-relay guardrails (threshold, busy guard, 15m cooldown, hourly cap)
+    // 8. SeamlessSwitchEngine: zero-threshold exhausted switch + resetFirst / priorityOrder / depletedOnly + anti-ban guardrails
     var relayNow = DateTimeOffset.UtcNow;
     double relayTs = relayNow.ToUnixTimeSeconds();
-    var exhaustedAcc = new AccountInfo(1, "u1", "主力号", "a@x.invalid", "plus", true, 97, null, 30, null);
-    var healthyBackup = new AccountInfo(2, "u2", "备用号", "b@x.invalid", "plus", false, 10, null, 15, null);
+    var exhaustedAcc = new AccountInfo(1, "u1", "主力号", "a@x.invalid", "plus", true, 100, relayTs + 7200, 30, relayTs + 5 * 86400);
+    var healthyBackup = new AccountInfo(2, "u2", "备用号", "b@x.invalid", "plus", false, 10, relayTs + 14400, 15, relayTs + 6 * 86400);
     var pair = new List<AccountInfo> { exhaustedAcc, healthyBackup };
+
+    var proLiteActive = new AccountInfo(2, "pro2", "account2", "p@x.invalid", "prolite", true, null, null, 30, relayTs + 6 * 86400);
+    var plusFresh = new AccountInfo(1, "plus1", "account1", "a@x.invalid", "plus", false, 0, relayTs + 4 * 3600, 10, relayTs + 5 * 86400);
+    var expiringSoon = new AccountInfo(3, "exp3", "快过期号", "e@x.invalid", "prolite", false, null, null, 40, relayTs + 2 * 3600);
+    var poolPair = new List<AccountInfo> { plusFresh, proLiteActive };
 
     Assert("AutoRelay disabled returns NotNeeded",
         SeamlessSwitchEngine.EvaluateAutoRelay(false, pair, new(), false, relayNow).Kind == AutoRelayOutcomeKind.NotNeeded);
     Assert("AutoRelay blocked while session busy",
         SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new(), true, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
-    Assert("AutoRelay blocked during 15m cooldown",
-        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new() { relayTs - 300 }, false, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
-    Assert("AutoRelay blocked at 2/hour cap",
-        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new() { relayTs - 3200, relayTs - 1200 }, false, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
+    Assert("AutoRelay exhausted dedup blocked within 60s",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new() { relayTs - 20 }, false, relayNow).Kind == AutoRelayOutcomeKind.Blocked);
+    Assert("AutoRelay proactive resetFirst blocked during 15m cooldown",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, poolPair, new() { relayTs - 300 }, false, relayNow, AutoRelayStrategy.ResetFirst).Kind == AutoRelayOutcomeKind.Blocked);
+    Assert("AutoRelay proactive resetFirst blocked at 2/hour cap",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, poolPair, new() { relayTs - 3200, relayTs - 1200 }, false, relayNow, AutoRelayStrategy.ResetFirst).Kind == AutoRelayOutcomeKind.Blocked);
     var okDecision = SeamlessSwitchEngine.EvaluateAutoRelay(true, pair, new(), false, relayNow);
-    Assert("AutoRelay approves healthy backup when all guardrails pass",
+    Assert("AutoRelay approves healthy backup on 0% depletion",
         okDecision.Kind == AutoRelayOutcomeKind.ShouldRelay && okDecision.Target?.AccountKey == "u2");
+    var resetFirstDec = SeamlessSwitchEngine.EvaluateAutoRelay(true, poolPair, new(), false, relayNow, AutoRelayStrategy.ResetFirst);
+    Assert("AutoRelay resetFirst prioritizes Plus 5h over 6d Pro Lite",
+        resetFirstDec.Kind == AutoRelayOutcomeKind.ShouldRelay && resetFirstDec.Target?.AccountKey == "plus1");
+    var expDec = SeamlessSwitchEngine.EvaluateAutoRelay(true, new List<AccountInfo> { plusFresh, proLiteActive, expiringSoon }, new(), false, relayNow, AutoRelayStrategy.ResetFirst);
+    Assert("AutoRelay resetFirst picks 2h-expiring account ahead of 4h 5h window",
+        expDec.Kind == AutoRelayOutcomeKind.ShouldRelay && expDec.Target?.AccountKey == "exp3");
+    var prioDec = SeamlessSwitchEngine.EvaluateAutoRelay(true, poolPair, new(), false, relayNow, AutoRelayStrategy.PriorityOrder, preferredAccountKey: "plus1");
+    Assert("AutoRelay priorityOrder returns to pinned preferred account",
+        prioDec.Kind == AutoRelayOutcomeKind.ShouldRelay && prioDec.Target?.AccountKey == "plus1");
+    Assert("AutoRelay depletedOnly stays idle while quota remains",
+        SeamlessSwitchEngine.EvaluateAutoRelay(true, poolPair, new(), false, relayNow, AutoRelayStrategy.DepletedOnly).Kind == AutoRelayOutcomeKind.NotNeeded);
     Assert("SeamlessSwitchEngine builds ws://127.0.0.1 args",
         SeamlessSwitchEngine.BuildAppServerArguments(18791).Contains("ws://127.0.0.1:18791"));
     using var isolatedSeamless = new SeamlessSwitchEngine(Path.Combine(tmpDir, "seamless-test.json"));

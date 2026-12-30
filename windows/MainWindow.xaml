@@ -38,10 +38,11 @@
             </Grid.RowDefinitions>
 
             <!-- 1. 标题栏区域 -->
-            <Grid Grid.Row="0" ColumnSpacing="8">
+            <Grid Grid.Row="0" ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -57,15 +58,19 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <Button x:Name="HeaderWakeUpBtn" Grid.Column="2" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                <Button x:Name="WideModeBtn" Grid.Column="2" Click="OnToggleWideModeClicked" Padding="7" CornerRadius="14"
+                        ToolTipService.ToolTip="切换宽屏双栏工作台 / 紧凑托盘模式">
+                    <FontIcon x:Name="WideModeIcon" Glyph="&#xE740;" FontSize="12" />
+                </Button>
+                <Button x:Name="HeaderWakeUpBtn" Grid.Column="3" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
                         ToolTipService.ToolTip="每日自动唤醒设置">
                     <FontIcon x:Name="HeaderWakeUpIcon" Glyph="&#xE823;" FontSize="12" />
                 </Button>
-                <Button Grid.Column="3" Click="OnAddAccountClicked" Padding="7" CornerRadius="14"
+                <Button Grid.Column="4" Click="OnAddAccountClicked" Padding="7" CornerRadius="14"
                         ToolTipService.ToolTip="绑定新账号（官方设备码登录）">
                     <FontIcon Glyph="&#xE710;" FontSize="12" />
                 </Button>
-                <Button Grid.Column="4" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                <Button Grid.Column="5" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
                         ToolTipService.ToolTip="设置与自动更新">
                     <FontIcon Glyph="&#xE713;" FontSize="12" />
                 </Button>
@@ -92,37 +97,70 @@
                 </Grid>
             </Border>
 
-            <!-- 3. 中间内容区（账号 + 今日 Token 用量 + Tibo 全员重置） -->
-            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="10">
-                    <!-- 状态提示条（仅异常或操作反馈时展示） -->
-                    <Border x:Name="BannerBorder" Visibility="Collapsed"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="10,7">
-                        <TextBlock x:Name="BannerText" TextWrapping="Wrap"
-                                   Style="{StaticResource CaptionTextBlockStyle}" />
-                    </Border>
+            <!-- 3. 中间内容区（紧凑单栏 / 宽屏双栏自适应：左账号池 + 右数据看板与 Tibo） -->
+            <Grid x:Name="MainContentGrid" Grid.Row="2" ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="LeftColumnDef" Width="*" />
+                    <ColumnDefinition x:Name="RightColumnDef" Width="0" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition x:Name="BottomInsightsRowDef" Height="Auto" />
+                </Grid.RowDefinitions>
 
-                    <!-- 低额度智能推荐切换条 -->
-                    <Border x:Name="RecommendBanner" Visibility="Collapsed"
-                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="10,7">
-                        <Grid ColumnSpacing="8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="RecommendBannerText" VerticalAlignment="Center"
-                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="#E08A1E"
-                                       TextTrimming="CharacterEllipsis" />
-                            <Button Grid.Column="1" Content="一键切换" Click="OnSwitchRecommendedClicked"
-                                    Style="{StaticResource AccentButtonStyle}" Padding="10,3" FontSize="11" />
-                        </Grid>
-                    </Border>
+                <ScrollViewer x:Name="LeftScrollViewer" Grid.Row="0" Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="LeftContentStack" Spacing="10">
+                        <!-- 状态提示条（仅异常或操作反馈时展示） -->
+                        <Border x:Name="BannerBorder" Visibility="Collapsed"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <TextBlock x:Name="BannerText" TextWrapping="Wrap"
+                                       Style="{StaticResource CaptionTextBlockStyle}" />
+                        </Border>
 
-                    <!-- 账号卡片列表 -->
-                    <StackPanel x:Name="AccountsPanel" Spacing="8" />
+                        <!-- 低额度智能推荐切换条 -->
+                        <Border x:Name="RecommendBanner" Visibility="Collapsed"
+                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="RecommendBannerText" VerticalAlignment="Center"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="#E08A1E"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Button Grid.Column="1" Content="一键切换" Click="OnSwitchRecommendedClicked"
+                                        Style="{StaticResource AccentButtonStyle}" Padding="10,3" FontSize="11" />
+                            </Grid>
+                        </Border>
+
+                        <!-- 多账号搜索、状态筛选与排序栏（账号数 > 3 或宽屏模式下自动展示） -->
+                        <StackPanel x:Name="AccountFilterBar" Visibility="Collapsed" Spacing="6">
+                            <TextBox x:Name="AccountSearchBox" PlaceholderText="搜索邮箱、备注或套餐…"
+                                     TextChanged="OnAccountSearchChanged" FontSize="11.5" />
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3">
+                                    <Button x:Name="FilterAllBtn" Content="全部" Click="OnFilterAllClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="FilterAvailBtn" Content="可用" Click="OnFilterAvailClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="FilterExhaustedBtn" Content="已耗尽" Click="OnFilterExhaustedClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                </StackPanel>
+                                <Button x:Name="AccountSortBtn" Grid.Column="1" Content="最快重置 ⌄" Click="OnCycleAccountSortClicked"
+                                        Padding="7,2" FontSize="10.5" CornerRadius="10"
+                                        ToolTipService.ToolTip="点击切换排序（最快重置 / 默认顺位 / 余量最多）" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 账号卡片列表 -->
+                        <StackPanel x:Name="AccountsPanel" Spacing="8" />
+
+                        <!-- 右侧/底部容器：紧凑模式下位于账号下方，宽屏模式下自动移入右侧第二栏 -->
+                        <StackPanel x:Name="SecondaryCardsHost" Spacing="10">
 
                     <!-- 统一数据看板卡片（Tab：用量费用 | 电量趋势，大幅压缩纵向高度） -->
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -340,8 +378,14 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-                </StackPanel>
-            </ScrollViewer>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 宽屏模式右侧滚动栏（动态承载 SecondaryCardsHost） -->
+                <ScrollViewer x:Name="RightScrollViewer" Grid.Row="0" Grid.Column="1"
+                              Visibility="Collapsed" VerticalScrollBarVisibility="Auto" />
+            </Grid>
 
             <!-- 4. 底部 3 键操作栏 -->
             <Grid Grid.Row="3" ColumnSpacing="8">
@@ -406,6 +450,27 @@
                                 </StackPanel>
                                 <ToggleSwitch x:Name="SeamlessToggle" HorizontalAlignment="Right"
                                               OnContent="" OffContent="" MinWidth="0" Toggled="OnSeamlessToggled" />
+                            </Grid>
+
+                            <Grid x:Name="SeamlessStrategyRow" Visibility="Collapsed" ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="调度策略" Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
+                                    <Button x:Name="StrategyResetFirstBtn" Content="重置优先" Click="OnStrategyResetFirstClicked"
+                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            ToolTipService.ToolTip="用完(0%)自动切，空闲优先消耗最快重置号" />
+                                    <Button x:Name="StrategyPriorityBtn" Content="顺位优先" Click="OnStrategyPriorityClicked"
+                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            ToolTipService.ToolTip="用完(0%)自动切，空闲优先消耗星标/顺位靠前账号" />
+                                    <Button x:Name="StrategyDepletedBtn" Content="用完再切" Click="OnStrategyDepletedClicked"
+                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            ToolTipService.ToolTip="仅当前账号用完(0%)时自动无感切至备用号" />
+                                </StackPanel>
                             </Grid>
 
                             <Grid x:Name="SeamlessStatusRow" Visibility="Collapsed" ColumnSpacing="8">

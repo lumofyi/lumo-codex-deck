@@ -22,6 +22,9 @@ public sealed class UserSettings
     public string? DailyWakeUpLastStatus { get; set; }
     public bool SeamlessModeEnabled { get; set; } = false;
     public bool AutoRelayEnabled { get; set; } = false;
+    public string AutoRelayStrategy { get; set; } = "resetFirst";
+    public string? PreferredAccountKey { get; set; }
+    public bool WideDashboardMode { get; set; } = false;
     public List<double> AutoRelayTimestamps { get; set; } = new();
 }
 

@@ -221,8 +221,8 @@ final class QuotaHistoryService {
         }
 
         guard changed else { return }
-        if persisted.samples.count > 12_000 {
-            persisted.samples = Array(persisted.samples.suffix(12_000))
+        if persisted.samples.count > 25_000 {
+            persisted.samples = Array(persisted.samples.suffix(25_000))
         }
         saveJSON(persisted, to: targetURL)
     }

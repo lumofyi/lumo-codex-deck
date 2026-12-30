@@ -154,8 +154,8 @@ public static class QuotaHistoryService
             }
 
             if (!changed) return;
-            if (store.Samples.Count > 12000)
-                store.Samples = store.Samples.Skip(store.Samples.Count - 12000).ToList();
+            if (store.Samples.Count > 25000)
+                store.Samples = store.Samples.Skip(store.Samples.Count - 25000).ToList();
             SaveJson(store, path);
         }
     }

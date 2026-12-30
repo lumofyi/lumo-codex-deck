@@ -71,6 +71,7 @@ enum InsightsTab: String, CaseIterable {
 
 struct PopoverView: View {
     @ObservedObject var model: AppModel
+    var forceSettingsOnly: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.lumoSnapshotMode) private var snapshotMode
@@ -87,6 +88,8 @@ struct PopoverView: View {
     @State private var hoveredQuotaPoint: QuotaChartPoint?
     @State private var hoveredSection: String?
     @State private var showMoreSettings = false
+    @State private var popoverAccountQuery: String = ""
+    @State private var popoverOnlyAvailable: Bool = false
 
     private var insightsTab: InsightsTab {
         InsightsTab(rawValue: insightsTabRaw) ?? .usage
@@ -106,7 +109,9 @@ struct PopoverView: View {
 
     var body: some View {
         Group {
-            if let kind = model.loginKind {
+            if forceSettingsOnly {
+                settingsPage
+            } else if let kind = model.loginKind {
                 LoginFlowView(model: model, kind: kind)
             } else if model.showingSettings {
                 if model.rawMeasuredPanelHeight > 680 {
@@ -216,7 +221,7 @@ struct PopoverView: View {
                             .frame(width: 9, height: 9)
                     }
                     Text(statusText)
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.system(size: 10.5, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -224,7 +229,18 @@ struct PopoverView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Button(action: { model.openDashboardWindow() }) {
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.82))
+                        .frame(width: 26, height: 26)
+                        .appleGlassCircle()
+                }
+                .buttonStyle(.plain)
+                .instantTooltip("打开独立主窗口仪表盘", placement: .bottomTrailing)
+                .accessibilityLabel("打开独立主窗口")
+
                 Button(action: {
                     withAnimation(.easeOut(duration: 0.18)) {
                         model.showingSettings = true
@@ -352,6 +368,9 @@ struct PopoverView: View {
         }
         if model.isRefreshing { return "正在刷新额度…" }
         if let date = model.lastRefreshDate {
+            if let pool = model.poolSummaryCompactText {
+                return "\(AppFormat.time(date)) · \(pool)"
+            }
             return "更新于 \(AppFormat.time(date))"
         }
         return "正在读取本地额度…"
@@ -453,10 +472,81 @@ struct PopoverView: View {
                     .surfaceCard(cornerRadius: 14)
                 }
             } else {
-                ForEach(model.accounts, id: \.uniqueID) { account in
-                    AccountCardView(account: account, model: model)
+                if model.accounts.count > 4 {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                            TextField("搜索账号…", text: $popoverAccountQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 10.5))
+                            if !popoverAccountQuery.isEmpty {
+                                Button(action: { popoverAccountQuery = "" }) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
+
+                        Button(action: { popoverOnlyAvailable.toggle() }) {
+                            Text(popoverOnlyAvailable ? "仅可用 ✓" : "仅可用")
+                                .font(.system(size: 9.5, weight: popoverOnlyAvailable ? .semibold : .regular))
+                                .foregroundStyle(popoverOnlyAvailable ? Color.white : Color.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(popoverOnlyAvailable ? Color.green : Color.primary.opacity(0.055)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: { model.openDashboardWindow() }) {
+                            Text("全览")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(brandBlue)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(brandBlue.opacity(0.10)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                let shownAccounts = filteredPopoverAccounts
+                if shownAccounts.isEmpty {
+                    Text("没有匹配的账号")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .surfaceCard(cornerRadius: 14)
+                } else {
+                    LazyVStack(spacing: 8) {
+                        ForEach(shownAccounts, id: \.uniqueID) { account in
+                            AccountCardView(account: account, model: model)
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    private var filteredPopoverAccounts: [AccountInfo] {
+        guard model.accounts.count > 4 else { return model.accounts }
+        let q = popoverAccountQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return model.accounts.filter { acc in
+            if popoverOnlyAvailable && !SeamlessSwitchEngine.isHealthyWithQuota(acc, minRemaining: 1) {
+                return false
+            }
+            if !q.isEmpty {
+                let hay = "\(acc.displayName) \(acc.email) \(acc.alias ?? "") \(acc.planDisplay)".lowercased()
+                if !hay.contains(q) { return false }
+            }
+            return true
         }
     }
 
@@ -1601,35 +1691,61 @@ struct PopoverView: View {
     }
 
     private var seamlessHotSwitchSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             nativeSettingRow(
                 icon: "bolt.horizontal.circle",
                 title: "免重启无感切号",
                 subtitle: model.isSeamlessHotSwitchActive
-                    ? "已生效 · 切号不关窗口 · 触底空闲自动接力"
-                    : "首次开启将重启一次 Codex，之后零重启并自动接力",
+                    ? model.autoRelayStrategy.shortHint
+                    : "首次开启将重启一次 Codex，之后零重启并自动调度",
                 isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) })
             )
 
             if model.seamlessModeEnabled {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(model.isSeamlessHotSwitchActive ? Color.green : tiboAmber)
-                        .frame(width: 5.5, height: 5.5)
-                    Text(model.autoRelayStatusText
-                         ?? (model.isSeamlessHotSwitchActive
-                             ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 防风控限频守护中"
-                             : "未连接桌面端 · 点击右侧接入（会重启一次 Codex）"))
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if !model.isSeamlessHotSwitchActive {
-                        Button("立即接入") {
-                            model.setSeamlessModeEnabled(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    // 智能调度策略（零阈值，用完即切）
+                    HStack(spacing: 4) {
+                        Text("调度策略")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        ForEach(AutoRelayStrategy.allCases, id: \.self) { strat in
+                            let selected = model.autoRelayStrategy == strat
+                            Button(action: { model.setAutoRelayStrategy(strat) }) {
+                                Text(strat.title)
+                                    .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Capsule().fill(selected ? Color.green : Color.primary.opacity(0.06)))
+                            }
+                            .buttonStyle(.plain)
+                            .help(strat.shortHint)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                    }
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(model.isSeamlessHotSwitchActive ? Color.green : tiboAmber)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(model.autoRelayStatusText
+                             ?? (model.isSeamlessHotSwitchActive
+                                 ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 防风控限频守护中"
+                                 : "未连接桌面端 · 点击右侧接入（会重启一次 Codex）"))
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if !model.isSeamlessHotSwitchActive {
+                            Button("立即接入") {
+                                model.setSeamlessModeEnabled(true)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
                 .padding(.leading, 34)
@@ -1969,6 +2085,10 @@ struct AccountCardView: View {
 
     @ViewBuilder
     private var accountMenuItems: some View {
+        let isPreferred = model.preferredAccountKey == account.uniqueID
+        Button(isPreferred ? "取消优先消耗" : "★ 设为优先消耗") {
+            model.togglePreferredAccount(account)
+        }
         Button("重命名备注…") {
             model.promptRenameAccount(account)
         }
@@ -2004,10 +2124,22 @@ struct AccountCardView: View {
                         .lineLimit(1)
                     Text(account.planDisplay)
                         .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    if model.preferredAccountKey == account.uniqueID {
+                        Text("★ 优先")
+                            .font(.system(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(Color(red: 0.90, green: 0.54, blue: 0.10))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.orange.opacity(0.14)))
+                    }
                     if account.resetCredits > 0 {
                         Button(action: { model.promptRedeemResetCredit(account) }) {
                             HStack(spacing: 2) {
@@ -2015,6 +2147,8 @@ struct AccountCardView: View {
                                     .font(.system(size: 8.5))
                                 Text("重置卡×\(account.resetCredits)")
                                     .font(.system(size: 9, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                             .foregroundStyle(Color(red: 0.90, green: 0.54, blue: 0.10))
                             .padding(.horizontal, 5)
@@ -2022,6 +2156,7 @@ struct AccountCardView: View {
                             .background(Capsule().fill(Color.orange.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
+                        .fixedSize()
                         .help("点击使用重置卡立即回满额度")
                     }
                 }

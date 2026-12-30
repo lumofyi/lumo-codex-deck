@@ -191,6 +191,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var isWakingUp = false
     @Published private(set) var seamlessModeEnabled: Bool
     @Published private(set) var autoRelayEnabled: Bool
+    @Published private(set) var autoRelayStrategy: AutoRelayStrategy
+    @Published private(set) var preferredAccountKey: String?
     @Published private(set) var seamlessEngineState: SeamlessEngineState = .inactive
     @Published private(set) var autoRelayStatusText: String?
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
@@ -244,6 +246,8 @@ final class AppModel: ObservableObject {
     private let dailyWakeUpLastStatusKey = "dailyWakeUpLastStatus"
     private let seamlessModeEnabledKey = "seamlessModeEnabled"
     private let autoRelayEnabledKey = "autoRelayEnabled"
+    private let autoRelayStrategyKey = "autoRelayStrategy"
+    private let preferredAccountKeyDefaultsKey = "preferredAccountKey"
     private let autoRelayTimestampsKey = "autoRelayTimestamps"
     private let notifiedLowQuotaKeysKey = "notifiedLowQuotaKeys"
     private let autoCheckUpdatesKey = "autoCheckUpdates"
@@ -267,6 +271,7 @@ final class AppModel: ObservableObject {
     private var notifiedTiboKeys: [String] = []
     private var notifiedLowQuotaKeys: [String] = []
     var onGlobalHotkeyChanged: ((Bool) -> Void)?
+    var onOpenDashboardWindow: (() -> Void)?
     private var lastTiboFetch: Date?
     private var lastTokenStatsFetch: Date?
     private var lastQuotaHistoryFetch: Date?
@@ -298,6 +303,64 @@ final class AppModel: ObservableObject {
 
     var activeAccount: AccountInfo? {
         accounts.first(where: { $0.active })
+    }
+
+    /// 账号池总余量聚合（多账号时展示类似 `5h 100% · 周 171%`）
+    var poolQuotaTotals: (fiveHourSum: Int, fiveHourCount: Int, weeklySum: Int, weeklyCount: Int) {
+        let healthy = accounts.filter { !$0.needsRelogin }
+        var sum5h = 0, cnt5h = 0, sumWk = 0, cntWk = 0
+        for acc in healthy {
+            if let r5 = acc.fiveHourRemaining { sum5h += r5; cnt5h += 1 }
+            if let rw = acc.weeklyRemaining { sumWk += rw; cntWk += 1 }
+        }
+        return (sum5h, cnt5h, sumWk, cntWk)
+    }
+
+    var poolSummaryCompactText: String? {
+        guard accounts.count > 1 else { return nil }
+        let t = poolQuotaTotals
+        if t.fiveHourCount > 0 && t.weeklyCount > 0 {
+            return "池 5h \(t.fiveHourSum)% · 周 \(t.weeklySum)%"
+        }
+        if t.weeklyCount > 0 {
+            return "池周 \(t.weeklySum)%"
+        }
+        if t.fiveHourCount > 0 {
+            return "池 5h \(t.fiveHourSum)%"
+        }
+        return nil
+    }
+
+    func openDashboardWindow() {
+        onOpenDashboardWindow?()
+    }
+
+    func setAutoRelayStrategy(_ strategy: AutoRelayStrategy) {
+        autoRelayStrategy = strategy
+        defaults.set(strategy.rawValue, forKey: autoRelayStrategyKey)
+        autoRelayStatusText = nil
+        lastMessage = "调度策略已设为「\(strategy.title)」（\(strategy.shortHint)）"
+        lastMessageIsError = false
+        checkAutoRelayIfNeeded(now: Date())
+    }
+
+    func togglePreferredAccount(_ account: AccountInfo) {
+        if preferredAccountKey == account.uniqueID {
+            preferredAccountKey = nil
+            defaults.removeObject(forKey: preferredAccountKeyDefaultsKey)
+            lastMessage = "已取消 \(account.displayName) 的优先消耗标记"
+            lastMessageIsError = false
+        } else {
+            preferredAccountKey = account.uniqueID
+            defaults.set(account.uniqueID, forKey: preferredAccountKeyDefaultsKey)
+            if autoRelayStrategy != .priorityOrder {
+                autoRelayStrategy = .priorityOrder
+                defaults.set(AutoRelayStrategy.priorityOrder.rawValue, forKey: autoRelayStrategyKey)
+            }
+            lastMessage = "已设 \(account.displayName) 为优先消耗（顺位优先）"
+            lastMessageIsError = false
+            checkAutoRelayIfNeeded(now: Date())
+        }
     }
 
     /// 汇总 Tibo 官方确认的全员重置时间戳，用于校准电脑休眠/关机期间错过的真实回满时刻。
@@ -362,7 +425,8 @@ final class AppModel: ObservableObject {
             dailyWakeUpMinuteKey: 0,
             dailyWakeUpScopeKey: WakeUpTargetScope.activeOnly.rawValue,
             seamlessModeEnabledKey: false,
-            autoRelayEnabledKey: false
+            autoRelayEnabledKey: false,
+            autoRelayStrategyKey: AutoRelayStrategy.resetFirst.rawValue
         ])
         autoRestart = defaults.bool(forKey: autoRestartKey)
         usageMode = UsageMode(rawValue: defaults.string(forKey: usageModeKey) ?? "") ?? .desktop
@@ -378,6 +442,8 @@ final class AppModel: ObservableObject {
         dailyWakeUpLastStatus = defaults.string(forKey: dailyWakeUpLastStatusKey)
         seamlessModeEnabled = defaults.bool(forKey: seamlessModeEnabledKey)
         autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
+        autoRelayStrategy = AutoRelayStrategy(rawValue: defaults.string(forKey: autoRelayStrategyKey) ?? "") ?? .resetFirst
+        preferredAccountKey = defaults.string(forKey: preferredAccountKeyDefaultsKey)
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/com.zengdada.codexswitch.plist")
@@ -1191,7 +1257,9 @@ final class AppModel: ObservableObject {
             accounts: accounts,
             recentRelayTimestamps: autoRelayTimestamps,
             sessionBusy: busy,
-            now: now
+            now: now,
+            strategy: autoRelayStrategy,
+            preferredAccountKey: preferredAccountKey
         )
         switch decision {
         case .notNeeded:
