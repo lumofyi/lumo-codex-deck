@@ -954,6 +954,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private List<double> GetKnownGlobalResetTimestamps()
+    {
+        var list = _tiboHistory.Select(e => (double)e.Date.ToUnixTimeSeconds()).ToList();
+        if (_tiboStatus?.LastResetAt is DateTimeOffset lastAt)
+        {
+            double ts = lastAt.ToUnixTimeSeconds();
+            if (!list.Any(t => Math.Abs(t - ts) < 60))
+                list.Add(ts);
+        }
+        list.Sort();
+        return list;
+    }
+
     private void RenderQuotaTrend()
     {
         var available = QuotaHistoryService.AvailableMetrics(_quotaSamples, _quotaRange);
@@ -971,7 +984,11 @@ public sealed partial class MainWindow : Window
         QuotaMetric5hBtn.Style = effectiveMetric == QuotaWindowMetric.FiveHour ? accentStyle : null;
         QuotaMetricWeekBtn.Style = effectiveMetric == QuotaWindowMetric.Weekly ? accentStyle : null;
 
-        _currentQuotaSeries = QuotaHistoryService.BuildSeries(_quotaSamples, _quotaRange, effectiveMetric);
+        _currentQuotaSeries = QuotaHistoryService.BuildSeries(
+            _quotaSamples,
+            _quotaRange,
+            effectiveMetric,
+            knownResetTimestamps: GetKnownGlobalResetTimestamps());
         if (_currentQuotaSeries.IsEmpty)
         {
             QuotaEmptyText.Text = "正在持续记录额度变化，稍后将生成趋势曲线";
@@ -1020,10 +1037,27 @@ public sealed partial class MainWindow : Window
             QuotaSummaryRight.Text = _currentQuotaSeries.Resets.Count > 1
                 ? $"⚡ 重置 {_currentQuotaSeries.Resets.Count} 次（最近 {rTime}）"
                 : $"⚡ {rTime} 回满 {latestReset.ToRemaining}%";
+            var obsStr = latestReset.ObservedAt is double obsTs
+                ? (_quotaRange == QuotaTrendRange.Hours24
+                    ? AppFormat.Time(DateTimeOffset.FromUnixTimeSeconds((long)obsTs))
+                    : AppFormat.ShortResetDate(obsTs))
+                : null;
+            var tip = latestReset.Source switch
+            {
+                QuotaResetSource.TiboGlobal => obsStr is not null
+                    ? $"已按 Tibo 官方全员重置时间（{rTime}）校准；电脑唤醒后于 {obsStr} 首次观测"
+                    : $"已按 Tibo 官方全员重置时间（{rTime}）校准",
+                QuotaResetSource.ScheduledWindow => obsStr is not null
+                    ? $"已按官方周期重置时间（{rTime}）校准；电脑唤醒后于 {obsStr} 首次观测"
+                    : $"已按官方周期重置时间（{rTime}）校准",
+                _ => $"实时观测到额度回满 {latestReset.ToRemaining}%（{rTime}）"
+            };
+            ToolTipService.SetToolTip(QuotaSummaryRight, tip);
         }
         else
         {
             QuotaSummaryRight.Text = effectiveMetric == QuotaWindowMetric.FiveHour ? "5 小时窗口" : "周额度";
+            ToolTipService.SetToolTip(QuotaSummaryRight, null);
         }
 
         RenderQuotaHeaderAndCanvas();
@@ -1190,6 +1224,8 @@ public sealed partial class MainWindow : Window
                 ? null
                 : TiboService.FallbackChineseSummary(result.Status, rawQuote);
             RenderTibo();
+            // Tibo 官方重置时间线更新后，立刻重算电量趋势以校准休眠期间的回满时刻
+            if (_quotaSamples.Count > 0) RenderQuotaTrend();
 
             if (!string.IsNullOrEmpty(rawQuote) && !TiboService.ContainsMostlyChinese(rawQuote))
             {

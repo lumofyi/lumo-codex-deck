@@ -408,4 +408,47 @@ guardedEng.endTransition(extendGraceSeconds: 0)
 precondition(!guardedEng.isTransitioningOrInGracePeriod)
 precondition(!SeamlessSwitchEngine.isServerHTTPReady(port: 19999))
 
+// 12) 电脑休眠/关机期间跨过重置时刻的权威时间校准（Tibo 全员重置 + 官方 resets_at）
+let sleepNow = Date()
+let sleepEnd = sleepNow.timeIntervalSince1970
+// 场景 A：09:19 触底 0% 后合盖，09:37 Tibo 全员重置，10:03 开机观测到 100% -> 必须校准至 09:37 且保留 10:03 平顶
+let tPreSleep = sleepEnd - 4 * 3600           // 模拟 09:19
+let tTiboReset = sleepEnd - 4 * 3600 + 18*60  // 模拟 09:37（空窗内）
+let tWakeObs = sleepEnd - 4 * 3600 + 44*60    // 模拟 10:03（空窗 44 分钟）
+let sleepSamplesTibo: [QuotaSamplePoint] = [
+    QuotaSamplePoint(timestamp: tPreSleep - 1800, fiveHourRemaining: nil, weeklyRemaining: 5, accountKey: nil, weeklyResetsAt: sleepEnd + 5 * 86400),
+    QuotaSamplePoint(timestamp: tPreSleep, fiveHourRemaining: nil, weeklyRemaining: 0, accountKey: nil, weeklyResetsAt: sleepEnd + 5 * 86400),
+    QuotaSamplePoint(timestamp: tWakeObs, fiveHourRemaining: nil, weeklyRemaining: 100, accountKey: nil, weeklyResetsAt: sleepEnd + 7 * 86400),
+    QuotaSamplePoint(timestamp: tWakeObs + 1800, fiveHourRemaining: nil, weeklyRemaining: 92, accountKey: nil, weeklyResetsAt: sleepEnd + 7 * 86400)
+]
+let calTiboSer = QuotaHistoryService.buildSeries(from: sleepSamplesTibo, range: .hours24, metric: .weekly, now: sleepNow, knownResetTimestamps: [tTiboReset])
+precondition(calTiboSer.resets.count == 1)
+precondition(abs(calTiboSer.resets[0].timestamp - tTiboReset) < 2, "Expected Tibo calibrated reset time")
+precondition(calTiboSer.resets[0].source == .tiboGlobal && calTiboSer.resets[0].observedAt == tWakeObs)
+// 校验 09:37 -> 10:03 间形成完整 100% 平台（包含校准峰值点与唤醒观测点）
+precondition(calTiboSer.points.contains(where: { $0.isResetPeak && abs($0.timestamp - tTiboReset) < 2 && $0.remaining == 100 }))
+precondition(calTiboSer.points.contains(where: { !$0.isResetPeak && abs($0.timestamp - tWakeObs) < 2 && $0.remaining == 100 }))
+
+// 场景 B：自然周期重置（休眠前官方 resets_at = 03:15，09:30 开机观测到 100%）-> 必须校准至 03:15
+let tNatPre = sleepEnd - 9 * 3600
+let tNatReset = sleepEnd - 7 * 3600
+let tNatWake = sleepEnd - 2 * 3600
+let sleepSamplesNat: [QuotaSamplePoint] = [
+    QuotaSamplePoint(timestamp: tNatPre, fiveHourRemaining: 12, weeklyRemaining: 50, accountKey: nil, fiveHourResetsAt: tNatReset),
+    QuotaSamplePoint(timestamp: tNatWake, fiveHourRemaining: 100, weeklyRemaining: 50, accountKey: nil, fiveHourResetsAt: tNatWake + 5 * 3600)
+]
+let calNatSer = QuotaHistoryService.buildSeries(from: sleepSamplesNat, range: .hours24, metric: .fiveHour, now: sleepNow)
+precondition(calNatSer.resets.count == 1)
+precondition(abs(calNatSer.resets[0].timestamp - tNatReset) < 2 && calNatSer.resets[0].source == .scheduledWindow)
+
+// 场景 C：电脑在线实时观测（间隔仅 1 分钟）不应被更晚的 Tibo 时间篡改
+let tLivePre = sleepEnd - 3600
+let tLiveObs = sleepEnd - 3540
+let liveSamples: [QuotaSamplePoint] = [
+    QuotaSamplePoint(timestamp: tLivePre, fiveHourRemaining: nil, weeklyRemaining: 10, accountKey: nil),
+    QuotaSamplePoint(timestamp: tLiveObs, fiveHourRemaining: nil, weeklyRemaining: 100, accountKey: nil)
+]
+let liveSer = QuotaHistoryService.buildSeries(from: liveSamples, range: .hours24, metric: .weekly, now: sleepNow, knownResetTimestamps: [tLiveObs + 180])
+precondition(liveSer.resets.count == 1 && liveSer.resets[0].source == .observed && abs(liveSer.resets[0].timestamp - tLiveObs) < 2)
+
 print("Account regression tests passed")

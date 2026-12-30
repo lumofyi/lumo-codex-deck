@@ -476,7 +476,8 @@ struct PopoverView: View {
             from: model.quotaSamples,
             range: quotaRange,
             metric: effectiveMetric,
-            now: model.now
+            now: model.now,
+            knownResetTimestamps: model.knownGlobalResetTimestamps
         )
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -983,6 +984,7 @@ struct PopoverView: View {
                         let rTime = quotaRange == .hours24
                             ? AppFormat.time(Date(timeIntervalSince1970: latestReset.timestamp))
                             : AppFormat.shortResetDate(latestReset.timestamp)
+                        let resetTip = resetTooltipText(for: latestReset, displayTime: rTime)
                         HStack(spacing: 3) {
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 8.5, weight: .bold))
@@ -994,6 +996,7 @@ struct PopoverView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(Color.green)
                         }
+                        .instantTooltip(resetTip, placement: .topTrailing, maxWidth: 220)
                     } else {
                         Text("\(effectiveMetric == .fiveHour ? "5 小时窗口" : "周额度") · 暂无重置跃升")
                             .font(.system(size: 10))
@@ -1001,6 +1004,27 @@ struct PopoverView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func resetTooltipText(for jump: QuotaResetJump, displayTime: String) -> String {
+        let obsStr: String? = jump.observedAt.map { ts in
+            let date = Date(timeIntervalSince1970: ts)
+            return quotaRange == .hours24 ? AppFormat.time(date) : AppFormat.shortResetDate(ts)
+        }
+        switch jump.source {
+        case .tiboGlobal:
+            if let obsStr {
+                return "已按 Tibo 官方全员重置时间（\(displayTime)）校准；电脑唤醒后于 \(obsStr) 首次观测"
+            }
+            return "已按 Tibo 官方全员重置时间（\(displayTime)）校准"
+        case .scheduledWindow:
+            if let obsStr {
+                return "已按官方周期重置时间（\(displayTime)）校准；电脑唤醒后于 \(obsStr) 首次观测"
+            }
+            return "已按官方周期重置时间（\(displayTime)）校准"
+        case .observed:
+            return "实时观测到额度回满 \(jump.toRemaining)%（\(displayTime)）"
         }
     }
 

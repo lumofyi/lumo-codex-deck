@@ -295,6 +295,16 @@ final class AppModel: ObservableObject {
         accounts.first(where: { $0.active })
     }
 
+    /// 汇总 Tibo 官方确认的全员重置时间戳，用于校准电脑休眠/关机期间错过的真实回满时刻。
+    var knownGlobalResetTimestamps: [TimeInterval] {
+        var result: [TimeInterval] = tiboHistory.map { $0.date.timeIntervalSince1970 }
+        if let last = tibo?.lastResetAt?.timeIntervalSince1970,
+           !result.contains(where: { abs($0 - last) < 60 }) {
+            result.append(last)
+        }
+        return result.sorted()
+    }
+
     /// 当当前账号剩余额度 ≤ 10%（或 5h/周额度归零）时，智能推荐剩余额度最高且充裕（≥ 20%）的备用账号。
     var recommendedSwitchAccount: AccountInfo? {
         guard let active = activeAccount, !active.needsRelogin else { return nil }

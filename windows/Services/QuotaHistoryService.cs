@@ -9,7 +9,9 @@ public sealed record QuotaSamplePoint(
     double Timestamp,
     int? FiveHourRemaining,
     int? WeeklyRemaining,
-    string? AccountKey
+    string? AccountKey,
+    double? FiveHourResetsAt = null,
+    double? WeeklyResetsAt = null
 );
 
 public sealed record QuotaChartPoint(
@@ -19,10 +21,19 @@ public sealed record QuotaChartPoint(
     bool IsLowest
 );
 
+public enum QuotaResetSource
+{
+    Observed,
+    ScheduledWindow,
+    TiboGlobal
+}
+
 public sealed record QuotaResetJump(
     double Timestamp,
     int FromRemaining,
-    int ToRemaining
+    int ToRemaining,
+    QuotaResetSource Source = QuotaResetSource.Observed,
+    double? ObservedAt = null
 );
 
 public enum QuotaWindowMetric { FiveHour, Weekly }
@@ -88,7 +99,7 @@ public static class QuotaHistoryService
 
     private sealed class SessionRateCacheStore
     {
-        public int SchemaVersion { get; set; } = 1;
+        public int SchemaVersion { get; set; } = 2;
         public Dictionary<string, SessionRateCacheRecord> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -108,7 +119,13 @@ public static class QuotaHistoryService
         if (active is null || (active.FiveHourRemaining is null && active.WeeklyRemaining is null)) return;
 
         var ts = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
-        var sample = new QuotaSamplePoint(ts, active.FiveHourRemaining, active.WeeklyRemaining, active.UniqueId);
+        var sample = new QuotaSamplePoint(
+            ts,
+            active.FiveHourRemaining,
+            active.WeeklyRemaining,
+            active.UniqueId,
+            active.FiveHourResetsAt,
+            active.WeeklyResetsAt);
         var path = historyPath ?? DefaultHistoryPath;
 
         lock (StoreLock)
@@ -123,6 +140,8 @@ public static class QuotaHistoryService
                 if (last.AccountKey == sample.AccountKey
                     && last.FiveHourRemaining == sample.FiveHourRemaining
                     && last.WeeklyRemaining == sample.WeeklyRemaining
+                    && (last.FiveHourResetsAt is not null || sample.FiveHourResetsAt is null)
+                    && (last.WeeklyResetsAt is not null || sample.WeeklyResetsAt is null)
                     && Math.Abs(sample.Timestamp - last.Timestamp) < 240)
                 {
                     return;
@@ -185,27 +204,102 @@ public static class QuotaHistoryService
         List<QuotaSamplePoint> samples,
         QuotaTrendRange range,
         QuotaWindowMetric metric,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IEnumerable<double>? knownResetTimestamps = null)
     {
         var endAt = (double)(now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
         var duration = range == QuotaTrendRange.Hours24 ? 24 * 3600.0 : 7 * 86400.0;
         var bucketWidth = range == QuotaTrendRange.Hours24 ? 10 * 60.0 : 90 * 60.0;
         var startAt = endAt - duration;
 
-        var raw = new List<(double Ts, int Rem)>();
+        var raw = new List<(double Ts, int Rem, double? ResetsAt)>();
         foreach (var s in samples)
         {
             if (s.Timestamp < startAt || s.Timestamp > endAt + 60) continue;
             var v = metric == QuotaWindowMetric.FiveHour ? s.FiveHourRemaining : s.WeeklyRemaining;
+            var rAt = metric == QuotaWindowMetric.FiveHour ? s.FiveHourResetsAt : s.WeeklyResetsAt;
             if (v is int rem)
-                raw.Add((Math.Min(s.Timestamp, endAt), Math.Clamp(rem, 0, 100)));
+                raw.Add((Math.Min(s.Timestamp, endAt), Math.Clamp(rem, 0, 100), rAt));
         }
         raw.Sort((a, b) => a.Ts.CompareTo(b.Ts));
 
         if (raw.Count == 0)
             return new QuotaTrendSeries(range, metric, startAt, endAt, new(), new(), null, null);
 
-        var grouped = new SortedDictionary<int, List<(double Ts, int Rem)>>();
+        var sortedKnownResets = knownResetTimestamps is null
+            ? new List<double>()
+            : knownResetTimestamps.OrderBy(t => t).ToList();
+
+        (double Ts, int PeakRem, QuotaResetSource Source, double? ObservedAt) CalibrateJump(
+            double prevPointTs,
+            (double Ts, int Rem, double? ResetsAt) observedItem)
+        {
+            double observedTs = observedItem.Ts;
+            int highRem = observedItem.Rem;
+            if (highRem < 85) return (observedTs, highRem, QuotaResetSource.Observed, null);
+
+            double gapStart = prevPointTs;
+            for (int i = raw.Count - 1; i >= 0; i--)
+            {
+                if (raw[i].Ts < observedTs && raw[i].Rem <= highRem - 20)
+                {
+                    gapStart = Math.Max(prevPointTs, raw[i].Ts);
+                    break;
+                }
+            }
+            if (observedTs - gapStart < 3 * 60)
+                return (observedTs, highRem, QuotaResetSource.Observed, null);
+
+            double windowLow = gapStart - 120;
+            double windowHigh = observedTs - 60;
+            if (windowHigh <= windowLow)
+                return (observedTs, highRem, QuotaResetSource.Observed, null);
+
+            var candidates = new List<(double Ts, QuotaResetSource Source)>();
+
+            // 1. 休眠前官方返回的周期重置时间 resets_at
+            for (int i = raw.Count - 1; i >= 0; i--)
+            {
+                var r = raw[i];
+                if (r.Ts >= observedTs) continue;
+                if (r.Ts < gapStart - 6 * 3600) break;
+                if (r.Rem <= highRem - 20 && r.ResetsAt is double sched)
+                {
+                    if (sched > windowLow && sched < windowHigh)
+                        candidates.Add((sched, QuotaResetSource.ScheduledWindow));
+                    break;
+                }
+            }
+
+            // 2. Tibo 官方确认的全员重置时间线
+            foreach (var tiboTs in sortedKnownResets)
+            {
+                if (tiboTs > windowLow && tiboTs < windowHigh)
+                    candidates.Add((tiboTs, QuotaResetSource.TiboGlobal));
+            }
+
+            // 3. 兜底：已在其他设备率先消耗部分新额度（rem < 100）时反推新周期起点
+            if (candidates.Count == 0 && highRem < 100 && observedItem.ResetsAt is double nextReset)
+            {
+                double winSec = metric == QuotaWindowMetric.FiveHour ? 5 * 3600.0 : 7 * 86400.0;
+                double inferredStart = nextReset - winSec;
+                if (inferredStart > windowLow && inferredStart < windowHigh)
+                    candidates.Add((inferredStart, QuotaResetSource.ScheduledWindow));
+            }
+
+            if (candidates.Count == 0)
+                return (observedTs, highRem, QuotaResetSource.Observed, null);
+
+            var earliest = candidates.OrderBy(c => c.Ts).First();
+            double minAllowed = Math.Max(startAt, prevPointTs + 1);
+            double clamped = Math.Max(minAllowed, Math.Min(earliest.Ts, observedTs - 1));
+            if (clamped >= observedTs)
+                return (observedTs, highRem, QuotaResetSource.Observed, null);
+
+            return (clamped, Math.Max(highRem, 100), earliest.Source, observedTs);
+        }
+
+        var grouped = new SortedDictionary<int, List<(double Ts, int Rem, double? ResetsAt)>>();
         foreach (var item in raw)
         {
             int idx = (int)Math.Floor((item.Ts - startAt) / bucketWidth);
@@ -216,7 +310,7 @@ public static class QuotaHistoryService
 
         var clean = new List<(double Ts, int Rem, bool IsResetPeak)>();
         var resets = new List<QuotaResetJump>();
-        double lastResetTs = double.NegativeInfinity;
+        double lastResetObservedTs = double.NegativeInfinity;
         int? recentResetFloor = null;
 
         foreach (var kv in grouped)
@@ -228,7 +322,7 @@ public static class QuotaHistoryService
             var lastItem = items[^1];
 
             if (recentResetFloor is int floorVal
-                && lastItem.Ts - lastResetTs < 35 * 60
+                && lastItem.Ts - lastResetObservedTs < 35 * 60
                 && maxVal >= floorVal - 12
                 && minVal < floorVal - 25)
             {
@@ -239,7 +333,7 @@ public static class QuotaHistoryService
                     continue;
                 }
             }
-            else if (lastItem.Ts - lastResetTs >= 35 * 60)
+            else if (lastItem.Ts - lastResetObservedTs >= 35 * 60)
             {
                 recentResetFloor = null;
             }
@@ -257,13 +351,21 @@ public static class QuotaHistoryService
                 var prevVal = clean.Count > 0 ? clean[^1].Rem : lowItem.Rem;
                 if (clean.Count == 0 || clean[^1].Rem != lowItem.Rem)
                     clean.Add((lowItem.Ts, lowItem.Rem, false));
-                var isNewReset = (highItem.Ts - lastResetTs) > 45 * 60;
-                clean.Add((highItem.Ts, highItem.Rem, isNewReset));
+                double anchorPrevTs = clean.Count > 0 ? clean[^1].Ts : items[lastLowPos].Ts;
+                var isNewReset = (highItem.Ts - lastResetObservedTs) > 45 * 60;
                 if (isNewReset)
                 {
-                    resets.Add(new QuotaResetJump(highItem.Ts, Math.Min(prevVal, lowItem.Rem), highItem.Rem));
-                    lastResetTs = highItem.Ts;
-                    recentResetFloor = highItem.Rem;
+                    var cal = CalibrateJump(anchorPrevTs, highItem);
+                    clean.Add((cal.Ts, cal.PeakRem, true));
+                    if (cal.ObservedAt is double obsTs && obsTs - cal.Ts >= 60)
+                        clean.Add((obsTs, highItem.Rem, false));
+                    resets.Add(new QuotaResetJump(cal.Ts, Math.Min(prevVal, lowItem.Rem), cal.PeakRem, cal.Source, cal.ObservedAt));
+                    lastResetObservedTs = highItem.Ts;
+                    recentResetFloor = cal.PeakRem;
+                }
+                else
+                {
+                    clean.Add((highItem.Ts, highItem.Rem, false));
                 }
                 continue;
             }
@@ -271,14 +373,22 @@ public static class QuotaHistoryService
             if (clean.Count > 0 && maxVal - clean[^1].Rem >= 20)
             {
                 var highItem = items.First(x => x.Rem == maxVal);
-                var isNewReset = (highItem.Ts - lastResetTs) > 45 * 60;
+                var prev = clean[^1];
+                var isNewReset = (highItem.Ts - lastResetObservedTs) > 45 * 60;
                 if (isNewReset)
                 {
-                    resets.Add(new QuotaResetJump(highItem.Ts, clean[^1].Rem, highItem.Rem));
-                    lastResetTs = highItem.Ts;
-                    recentResetFloor = highItem.Rem;
+                    var cal = CalibrateJump(prev.Ts, highItem);
+                    clean.Add((cal.Ts, cal.PeakRem, true));
+                    if (cal.ObservedAt is double obsTs && obsTs - cal.Ts >= 60)
+                        clean.Add((obsTs, highItem.Rem, false));
+                    resets.Add(new QuotaResetJump(cal.Ts, prev.Rem, cal.PeakRem, cal.Source, cal.ObservedAt));
+                    lastResetObservedTs = highItem.Ts;
+                    recentResetFloor = cal.PeakRem;
                 }
-                clean.Add((highItem.Ts, highItem.Rem, isNewReset));
+                else
+                {
+                    clean.Add((highItem.Ts, highItem.Rem, false));
+                }
                 continue;
             }
 
@@ -461,6 +571,7 @@ public static class QuotaHistoryService
                 return;
 
             int? fiveH = null, weekly = null;
+            double? fiveHResets = null, weeklyResets = null;
             foreach (var key in new[] { "primary", "secondary" })
             {
                 if (!rl.TryGetProperty(key, out var win) || win.ValueKind != JsonValueKind.Object) continue;
@@ -469,7 +580,19 @@ public static class QuotaHistoryService
                 int mins = win.TryGetProperty("window_minutes", out var wm) && wm.ValueKind == JsonValueKind.Number
                     ? wm.GetInt32()
                     : (key == "secondary" ? 10080 : 300);
-                if (mins >= 1440) weekly = rem; else fiveH = rem;
+                double? resetAt = win.TryGetProperty("resets_at", out var ra) && ra.ValueKind == JsonValueKind.Number && ra.GetDouble() > 0
+                    ? ra.GetDouble()
+                    : null;
+                if (mins >= 1440)
+                {
+                    weekly = rem;
+                    if (resetAt is not null) weeklyResets = resetAt;
+                }
+                else
+                {
+                    fiveH = rem;
+                    if (resetAt is not null) fiveHResets = resetAt;
+                }
             }
             if (fiveH is null && weekly is null) return;
 
@@ -477,10 +600,14 @@ public static class QuotaHistoryService
             if (samples.Count > 0)
             {
                 var last = samples[^1];
-                if (last.FiveHourRemaining == fiveH && last.WeeklyRemaining == weekly && Math.Abs(ts - last.Timestamp) < 300)
+                if (last.FiveHourRemaining == fiveH
+                    && last.WeeklyRemaining == weekly
+                    && (last.FiveHourResetsAt is not null || fiveHResets is null)
+                    && (last.WeeklyResetsAt is not null || weeklyResets is null)
+                    && Math.Abs(ts - last.Timestamp) < 300)
                     return;
             }
-            samples.Add(new QuotaSamplePoint(ts, fiveH, weekly, null));
+            samples.Add(new QuotaSamplePoint(ts, fiveH, weekly, null, fiveHResets, weeklyResets));
         }
         catch { }
     }
@@ -506,7 +633,7 @@ public static class QuotaHistoryService
             if (File.Exists(path))
             {
                 var v = JsonSerializer.Deserialize<SessionRateCacheStore>(File.ReadAllText(path));
-                if (v is not null && v.SchemaVersion == 1) return v;
+                if (v is not null && v.SchemaVersion == 2) return v;
             }
         }
         catch { }

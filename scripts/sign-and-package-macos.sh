@@ -111,7 +111,7 @@ if [[ "$LOCAL_ONLY" -eq 1 ]]; then
   echo "==> 本机编译与正式签名部署目标: ${APP_BUNDLE}"
 
   TMP_BIN="$(mktemp /tmp/CodexSwitch-signed.XXXXXX)"
-  swiftc -O -swift-version 5 -sdk "$SDK" -target "arm64-apple-macosx13.0" Sources/*.swift \
+  xcrun swiftc -O -swift-version 5 -sdk "$SDK" -target "arm64-apple-macosx13.0" Sources/*.swift \
     -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon \
     -o "$TMP_BIN"
 
@@ -173,7 +173,7 @@ build_arch() {
   cp assets/AppIcon.icns "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
   cp assets/redesign/MenuBarIcon*.png "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
 
-  swiftc -O -swift-version 5 -sdk "$SDK" -target "$TARGET" Sources/*.swift \
+  xcrun swiftc -O -swift-version 5 -sdk "$SDK" -target "$TARGET" Sources/*.swift \
     -framework AppKit -framework SwiftUI -framework Combine -framework UserNotifications -framework CryptoKit -framework Carbon \
     -o "${APP_DIR}/Contents/MacOS/CodexSwitch"
 
@@ -183,18 +183,6 @@ build_arch() {
   file "${APP_DIR}/Contents/MacOS/CodexSwitch"
   file "${APP_DIR}/Contents/Helpers/codex-auth"
   codesign -dv --verbose=2 "$APP_DIR" 2>&1 | grep -E "Authority|TeamIdentifier|Timestamp|flags=" || true
-
-  local ZIP_PATH="${OUT_ROOT}/Lumo-CodexDeck-${VERSION}-macOS-${ARCH}.zip"
-  rm -f "$ZIP_PATH"
-  ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
-
-  if can_notarize; then
-    notarize_file "$ZIP_PATH"
-    xcrun stapler staple "$APP_DIR"
-    xcrun stapler validate "$APP_DIR"
-    rm -f "$ZIP_PATH"
-    ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
-  fi
 
   local DMG_STAGE
   DMG_STAGE="$(mktemp -d)"
@@ -211,10 +199,17 @@ build_arch() {
   codesign --verify --verbose=2 "$DMG_PATH"
 
   if can_notarize; then
+    # 公证 .dmg 会自动递归公证镜像内全部 Mach-O（.app 与 codex-auth），一次过审即可双双装订离线票据
     notarize_file "$DMG_PATH"
     xcrun stapler staple "$DMG_PATH"
     xcrun stapler validate "$DMG_PATH"
+    xcrun stapler staple "$APP_DIR"
+    xcrun stapler validate "$APP_DIR"
   fi
+
+  local ZIP_PATH="${OUT_ROOT}/Lumo-CodexDeck-${VERSION}-macOS-${ARCH}.zip"
+  rm -f "$ZIP_PATH"
+  ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
 
   rm -rf "$WORK_DIR"
 }

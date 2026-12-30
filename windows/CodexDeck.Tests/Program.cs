@@ -312,6 +312,40 @@ try
     guardedSeamless.EndTransition(0);
     Assert("Seamless guard clears cleanly", !guardedSeamless.IsTransitioningOrInGracePeriod);
     Assert("IsServerHttpReady false on closed port", !SeamlessSwitchEngine.IsServerHttpReady(19999));
+
+    // 9. Sleep-gap reset timestamp calibration (Tibo global reset & scheduled resets_at)
+    var calNow = DateTimeOffset.UtcNow;
+    double calEnd = calNow.ToUnixTimeSeconds();
+    double tPre = calEnd - 4 * 3600;
+    double tTibo = tPre + 18 * 60;
+    double tWake = tPre + 44 * 60;
+    var tiboSleepSamples = new List<QuotaSamplePoint>
+    {
+        new(tPre - 1800, null, 5, null, null, calEnd + 5 * 86400),
+        new(tPre, null, 0, null, null, calEnd + 5 * 86400),
+        new(tWake, null, 100, null, null, calEnd + 7 * 86400),
+        new(tWake + 1800, null, 92, null, null, calEnd + 7 * 86400)
+    };
+    var tiboCalSeries = QuotaHistoryService.BuildSeries(tiboSleepSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, calNow, new[] { tTibo });
+    Assert("QuotaHistory calibrates sleep-gap reset to exact Tibo timestamp",
+        tiboCalSeries.Resets.Count == 1
+        && Math.Abs(tiboCalSeries.Resets[0].Timestamp - tTibo) < 2
+        && tiboCalSeries.Resets[0].Source == QuotaResetSource.TiboGlobal
+        && tiboCalSeries.Resets[0].ObservedAt == tWake);
+
+    double tNatPre = calEnd - 9 * 3600;
+    double tNatSched = calEnd - 7 * 3600;
+    double tNatWake = calEnd - 2 * 3600;
+    var natSleepSamples = new List<QuotaSamplePoint>
+    {
+        new(tNatPre, 12, 50, null, tNatSched, null),
+        new(tNatWake, 100, 50, null, tNatWake + 5 * 3600, null)
+    };
+    var natCalSeries = QuotaHistoryService.BuildSeries(natSleepSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.FiveHour, calNow);
+    Assert("QuotaHistory calibrates sleep-gap natural reset to official resets_at",
+        natCalSeries.Resets.Count == 1
+        && Math.Abs(natCalSeries.Resets[0].Timestamp - tNatSched) < 2
+        && natCalSeries.Resets[0].Source == QuotaResetSource.ScheduledWindow);
 }
 finally
 {

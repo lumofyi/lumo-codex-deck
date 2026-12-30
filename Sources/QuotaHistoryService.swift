@@ -10,6 +10,26 @@ struct QuotaSamplePoint: Codable, Equatable, Identifiable {
     let weeklyRemaining: Int?
     /// 关联的账号标识（来自 App 定时采样时写入；来自本地会话日志时可能为 nil）
     let accountKey: String?
+    /// 采样当下官方返回的 5 小时窗口预计重置时间（Unix 秒），用于电脑休眠跨过重置时还原精准时刻
+    let fiveHourResetsAt: TimeInterval?
+    /// 采样当下官方返回的周额度预计重置时间（Unix 秒），用于电脑休眠跨过重置时还原精准时刻
+    let weeklyResetsAt: TimeInterval?
+
+    init(
+        timestamp: TimeInterval,
+        fiveHourRemaining: Int?,
+        weeklyRemaining: Int?,
+        accountKey: String?,
+        fiveHourResetsAt: TimeInterval? = nil,
+        weeklyResetsAt: TimeInterval? = nil
+    ) {
+        self.timestamp = timestamp
+        self.fiveHourRemaining = fiveHourRemaining
+        self.weeklyRemaining = weeklyRemaining
+        self.accountKey = accountKey
+        self.fiveHourResetsAt = fiveHourResetsAt
+        self.weeklyResetsAt = weeklyResetsAt
+    }
 
     var id: TimeInterval { timestamp }
 }
@@ -24,11 +44,35 @@ struct QuotaChartPoint: Equatable, Identifiable {
     var id: String { "\(Int(timestamp))|\(remaining)|\(isResetPeak)" }
 }
 
+/// 重置时刻的来源标注。
+enum QuotaResetSource: String, Equatable {
+    case observed        // 电脑开机实时观测
+    case scheduledWindow // 按休眠前官方 resets_at 周期时间校准
+    case tiboGlobal      // 按 Tibo 官方全员重置时间校准
+}
+
 /// 识别出的额度瞬间回满（重置）事件。
 struct QuotaResetJump: Equatable, Identifiable {
     let timestamp: TimeInterval
     let fromRemaining: Int
     let toRemaining: Int
+    let source: QuotaResetSource
+    /// 若经过休眠校准，保留电脑唤醒后首次观测到的本地时间（便于 tooltip 展示）
+    let observedAt: TimeInterval?
+
+    init(
+        timestamp: TimeInterval,
+        fromRemaining: Int,
+        toRemaining: Int,
+        source: QuotaResetSource = .observed,
+        observedAt: TimeInterval? = nil
+    ) {
+        self.timestamp = timestamp
+        self.fromRemaining = fromRemaining
+        self.toRemaining = toRemaining
+        self.source = source
+        self.observedAt = observedAt
+    }
 
     var id: TimeInterval { timestamp }
 }
@@ -117,7 +161,7 @@ final class QuotaHistoryService {
     }
 
     private struct SessionRateCacheStore: Codable {
-        var schemaVersion: Int = 1
+        var schemaVersion: Int = 2
         var files: [String: SessionRateCacheRecord] = [:]
     }
 
@@ -147,7 +191,9 @@ final class QuotaHistoryService {
             timestamp: ts,
             fiveHourRemaining: active.fiveHourRemaining,
             weeklyRemaining: active.weeklyRemaining,
-            accountKey: active.uniqueID
+            accountKey: active.uniqueID,
+            fiveHourResetsAt: active.fiveHourResetsAt,
+            weeklyResetsAt: active.weeklyResetsAt
         )
         let targetURL = historyURL ?? historyFileURL
 
@@ -157,11 +203,13 @@ final class QuotaHistoryService {
         let cutoff = ts - retentionSeconds
         persisted.samples.removeAll { $0.timestamp < cutoff }
 
-        // 若与最后一点同账号、值完全一致且间隔 < 4 分钟，跳过冗余写入；若发生数值变化则立刻记录
+        // 若与最后一点同账号、值完全一致且间隔 < 4 分钟，跳过冗余写入；若发生数值变化或首次补齐 resetsAt 则立刻记录
         if let last = persisted.samples.last,
            last.accountKey == sample.accountKey,
            last.fiveHourRemaining == sample.fiveHourRemaining,
            last.weeklyRemaining == sample.weeklyRemaining,
+           (last.fiveHourResetsAt != nil || sample.fiveHourResetsAt == nil),
+           (last.weeklyResetsAt != nil || sample.weeklyResetsAt == nil),
            abs(sample.timestamp - last.timestamp) < 240 {
             return
         }
@@ -199,22 +247,110 @@ final class QuotaHistoryService {
         return all
     }
 
-    /// 将原始采样点构建为干净的趋势曲线（抗并行抖动、保留最低点与重置跃升点）。
+    private struct RawQuotaPoint {
+        let ts: TimeInterval
+        let rem: Int
+        let resetsAt: TimeInterval?
+    }
+
+    private struct CalibratedReset {
+        let ts: TimeInterval
+        let peakRem: Int
+        let source: QuotaResetSource
+        let observedAt: TimeInterval?
+    }
+
+    /// 当电脑休眠/关机跨过重置（空窗 >= 3 分钟）时，按「休眠前官方 resets_at」与「Tibo 官方全员重置时间」还原真实回满时刻。
+    private static func calibrateJump(
+        prevPointTs: TimeInterval,
+        observedItem: RawQuotaPoint,
+        raw: [RawQuotaPoint],
+        metric: QuotaWindowMetric,
+        sortedKnownResets: [TimeInterval],
+        startAt: TimeInterval
+    ) -> CalibratedReset {
+        let observedTs = observedItem.ts
+        let highRem = observedItem.rem
+        guard highRem >= 85 else {
+            return CalibratedReset(ts: observedTs, peakRem: highRem, source: .observed, observedAt: nil)
+        }
+
+        // 找到跳变前最后一次真实低值采样，精确界定休眠/离线空窗 [gapStart, observedTs]
+        let preLow = raw.last(where: { $0.ts < observedTs && $0.rem <= highRem - 20 })
+        let gapStart = max(prevPointTs, preLow?.ts ?? prevPointTs)
+        let gapSeconds = observedTs - gapStart
+        guard gapSeconds >= 3 * 60 else {
+            return CalibratedReset(ts: observedTs, peakRem: highRem, source: .observed, observedAt: nil)
+        }
+
+        let windowLow = gapStart - 120
+        let windowHigh = observedTs - 60
+        guard windowHigh > windowLow else {
+            return CalibratedReset(ts: observedTs, peakRem: highRem, source: .observed, observedAt: nil)
+        }
+
+        var candidates: [(ts: TimeInterval, source: QuotaResetSource)] = []
+
+        // 源 1：休眠前官方返回的周期重置时间 resets_at（自然 5h / 周重置，精确到秒）
+        let lowerBound = gapStart - 6 * 3600
+        for item in raw.reversed() {
+            if item.ts >= observedTs { continue }
+            if item.ts < lowerBound { break }
+            if item.rem <= highRem - 20, let scheduled = item.resetsAt {
+                if scheduled > windowLow && scheduled < windowHigh {
+                    candidates.append((scheduled, .scheduledWindow))
+                }
+                break
+            }
+        }
+
+        // 源 2：Tibo 官方确认的全员重置时间线（全员回满，精确到秒）
+        for tiboTs in sortedKnownResets {
+            if tiboTs > windowLow && tiboTs < windowHigh {
+                candidates.append((tiboTs, .tiboGlobal))
+            }
+        }
+
+        // 源 3（兜底）：若在另一台设备已率先消耗部分新额度（rem < 100），新周期起点 = newResetsAt - windowDuration
+        if candidates.isEmpty, highRem < 100, let nextReset = observedItem.resetsAt {
+            let winSec: TimeInterval = (metric == .fiveHour) ? 5 * 3600 : 7 * 86400
+            let inferredStart = nextReset - winSec
+            if inferredStart > windowLow && inferredStart < windowHigh {
+                candidates.append((inferredStart, .scheduledWindow))
+            }
+        }
+
+        guard let earliest = candidates.min(by: { $0.ts < $1.ts }) else {
+            return CalibratedReset(ts: observedTs, peakRem: highRem, source: .observed, observedAt: nil)
+        }
+
+        let minAllowed = max(startAt, prevPointTs + 1)
+        let clamped = max(minAllowed, min(earliest.ts, observedTs - 1))
+        guard clamped < observedTs else {
+            return CalibratedReset(ts: observedTs, peakRem: highRem, source: .observed, observedAt: nil)
+        }
+        return CalibratedReset(ts: clamped, peakRem: max(highRem, 100), source: earliest.source, observedAt: observedTs)
+    }
+
+    /// 将原始采样点构建为干净的趋势曲线（抗并行抖动、保留最低点与重置跃升点，
+    /// 并在电脑休眠/关机跨过重置时，自动结合官方 `resets_at` 与 Tibo 全员重置时间线还原真实重置时刻）。
     static func buildSeries(
         from samples: [QuotaSamplePoint],
         range: QuotaTrendRange,
         metric: QuotaWindowMetric,
-        now: Date = Date()
+        now: Date = Date(),
+        knownResetTimestamps: [TimeInterval] = []
     ) -> QuotaTrendSeries {
         let endAt = now.timeIntervalSince1970
         let startAt = endAt - range.duration
 
-        // 1. 提取该时间段内对应指标的有效点
-        let raw: [(ts: TimeInterval, rem: Int)] = samples.compactMap { s in
+        // 1. 提取该时间段内对应指标的有效点（携带官方 resets_at 供休眠空窗校准）
+        let raw: [RawQuotaPoint] = samples.compactMap { s in
             guard s.timestamp >= startAt && s.timestamp <= endAt + 60 else { return nil }
             let val: Int? = (metric == .fiveHour) ? s.fiveHourRemaining : s.weeklyRemaining
+            let rAt: TimeInterval? = (metric == .fiveHour) ? s.fiveHourResetsAt : s.weeklyResetsAt
             guard let v = val else { return nil }
-            return (min(s.timestamp, endAt), max(0, min(100, v)))
+            return RawQuotaPoint(ts: min(s.timestamp, endAt), rem: max(0, min(100, v)), resetsAt: rAt)
         }.sorted { $0.ts < $1.ts }
 
         guard !raw.isEmpty else {
@@ -230,9 +366,11 @@ final class QuotaHistoryService {
             )
         }
 
+        let sortedKnownResets = knownResetTimestamps.sorted()
+
         // 2. 按时间桶归并，避免并发会话导致同一时刻在 27% 和 100% 间来回画锯齿
         let bucketWidth = range.bucketSeconds
-        var grouped: [Int: [(ts: TimeInterval, rem: Int)]] = [:]
+        var grouped: [Int: [RawQuotaPoint]] = [:]
         for item in raw {
             let idx = Int(floor((item.ts - startAt) / bucketWidth))
             grouped[idx, default: []].append(item)
@@ -241,7 +379,7 @@ final class QuotaHistoryService {
         let sortedIndices = grouped.keys.sorted()
         var cleanPoints: [(ts: TimeInterval, rem: Int, isResetPeak: Bool)] = []
         var resets: [QuotaResetJump] = []
-        var lastResetTs: TimeInterval = -.infinity
+        var lastResetObservedTs: TimeInterval = -.infinity
 
         // 记录当前处于“重置刚发生后的稳定期”（解决并发旧会话滞后 10 分钟仍汇报旧低值的锯齿问题）
         var recentResetFloor: Int? = nil
@@ -255,7 +393,7 @@ final class QuotaHistoryService {
 
             // 若刚经历过重置（30 分钟内），忽略并发旧会话残留的滞后低值，只保留新峰值段数据
             if let floorVal = recentResetFloor,
-               lastItem.ts - lastResetTs < 35 * 60,
+               lastItem.ts - lastResetObservedTs < 35 * 60,
                maxVal >= floorVal - 12,
                minVal < floorVal - 25 {
                 let freshVals = items.filter { $0.rem >= floorVal - 15 }
@@ -263,15 +401,15 @@ final class QuotaHistoryService {
                     cleanPoints.append((pick.ts, pick.rem, false))
                     continue
                 }
-            } else if lastItem.ts - lastResetTs >= 35 * 60 {
+            } else if lastItem.ts - lastResetObservedTs >= 35 * 60 {
                 recentResetFloor = nil
             }
 
-            // 桶内出现大幅正向跃升（例如 06:24 是 27%，06:32 突然变成 100%）
+            // 桶内出现大幅正向跃升（例如 06:24 是 27%，06:32 突然变成 100%；或 7 天桶内跨过休眠重置）
             let minPos = items.firstIndex(where: { $0.rem == minVal }) ?? 0
             let maxPos = items.lastIndex(where: { $0.rem == maxVal }) ?? (items.count - 1)
             if maxVal - minVal >= 20 && maxPos > minPos {
-                // 先保留低谷，再定位最后一个低值之后首次稳定达到峰值的精准重置时间（避免 7 天大桶漂移到后续满额时间）
+                // 先保留低谷，再定位最后一个低值之后首次稳定达到峰值的精准重置时间
                 let lowItem = items[minPos]
                 let lastLowPos = items.lastIndex(where: { $0.rem <= minVal + 2 && $0.rem < maxVal - 15 }) ?? minPos
                 let stableHighPos = items[lastLowPos...].firstIndex(where: { $0.rem == maxVal }) ?? maxPos
@@ -280,26 +418,65 @@ final class QuotaHistoryService {
                 if cleanPoints.last?.rem != lowItem.rem {
                     cleanPoints.append((lowItem.ts, lowItem.rem, false))
                 }
-                let isNewReset = (highItem.ts - lastResetTs) > 45 * 60
-                cleanPoints.append((highItem.ts, highItem.rem, isNewReset))
+                let anchorPrevTs = cleanPoints.last?.ts ?? items[lastLowPos].ts
+                let isNewReset = (highItem.ts - lastResetObservedTs) > 45 * 60
                 if isNewReset {
-                    resets.append(QuotaResetJump(timestamp: highItem.ts, fromRemaining: min(prevVal, lowItem.rem), toRemaining: highItem.rem))
-                    lastResetTs = highItem.ts
-                    recentResetFloor = highItem.rem
+                    let cal = calibrateJump(
+                        prevPointTs: anchorPrevTs,
+                        observedItem: highItem,
+                        raw: raw,
+                        metric: metric,
+                        sortedKnownResets: sortedKnownResets,
+                        startAt: startAt
+                    )
+                    cleanPoints.append((cal.ts, cal.peakRem, true))
+                    if let obsTs = cal.observedAt, obsTs - cal.ts >= 60 {
+                        cleanPoints.append((obsTs, highItem.rem, false))
+                    }
+                    resets.append(QuotaResetJump(
+                        timestamp: cal.ts,
+                        fromRemaining: min(prevVal, lowItem.rem),
+                        toRemaining: cal.peakRem,
+                        source: cal.source,
+                        observedAt: cal.observedAt
+                    ))
+                    lastResetObservedTs = highItem.ts
+                    recentResetFloor = cal.peakRem
+                } else {
+                    cleanPoints.append((highItem.ts, highItem.rem, false))
                 }
                 continue
             }
 
-            // 跨桶检测重置跃升（上一桶 27%，这一桶直接到了 100%）
+            // 跨桶检测重置跃升（上一桶 0% / 27%，休眠后这一桶直接到了 100%）
             if let prev = cleanPoints.last, maxVal - prev.rem >= 20 {
                 let highItem = items.first(where: { $0.rem == maxVal }) ?? firstItem
-                let isNewReset = (highItem.ts - lastResetTs) > 45 * 60
+                let isNewReset = (highItem.ts - lastResetObservedTs) > 45 * 60
                 if isNewReset {
-                    resets.append(QuotaResetJump(timestamp: highItem.ts, fromRemaining: prev.rem, toRemaining: highItem.rem))
-                    lastResetTs = highItem.ts
-                    recentResetFloor = highItem.rem
+                    let cal = calibrateJump(
+                        prevPointTs: prev.ts,
+                        observedItem: highItem,
+                        raw: raw,
+                        metric: metric,
+                        sortedKnownResets: sortedKnownResets,
+                        startAt: startAt
+                    )
+                    cleanPoints.append((cal.ts, cal.peakRem, true))
+                    if let obsTs = cal.observedAt, obsTs - cal.ts >= 60 {
+                        cleanPoints.append((obsTs, highItem.rem, false))
+                    }
+                    resets.append(QuotaResetJump(
+                        timestamp: cal.ts,
+                        fromRemaining: prev.rem,
+                        toRemaining: cal.peakRem,
+                        source: cal.source,
+                        observedAt: cal.observedAt
+                    ))
+                    lastResetObservedTs = highItem.ts
+                    recentResetFloor = cal.peakRem
+                } else {
+                    cleanPoints.append((highItem.ts, highItem.rem, false))
                 }
-                cleanPoints.append((highItem.ts, highItem.rem, isNewReset))
                 continue
             }
 
@@ -522,15 +699,20 @@ final class QuotaHistoryService {
 
             var fiveH: Int? = nil
             var weekly: Int? = nil
+            var fiveHResets: TimeInterval? = nil
+            var weeklyResets: TimeInterval? = nil
             for key in ["primary", "secondary"] {
                 guard let win = rl[key] as? [String: Any],
                       let used = (win["used_percent"] as? NSNumber)?.doubleValue else { continue }
                 let rem = max(0, min(100, Int((100.0 - used).rounded())))
                 let mins = (win["window_minutes"] as? NSNumber)?.intValue ?? (key == "secondary" ? 10080 : 300)
+                let resetVal = (win["resets_at"] as? NSNumber)?.doubleValue
                 if mins >= 1440 {
                     weekly = rem
+                    if let resetVal, resetVal > 0 { weeklyResets = resetVal }
                 } else {
                     fiveH = rem
+                    if let resetVal, resetVal > 0 { fiveHResets = resetVal }
                 }
             }
             guard fiveH != nil || weekly != nil else { continue }
@@ -540,10 +722,19 @@ final class QuotaHistoryService {
             if let last = samples.last,
                last.fiveHourRemaining == fiveH,
                last.weeklyRemaining == weekly,
+               (last.fiveHourResetsAt != nil || fiveHResets == nil),
+               (last.weeklyResetsAt != nil || weeklyResets == nil),
                abs(ts - last.timestamp) < 300 {
                 continue
             }
-            samples.append(QuotaSamplePoint(timestamp: ts, fiveHourRemaining: fiveH, weeklyRemaining: weekly, accountKey: nil))
+            samples.append(QuotaSamplePoint(
+                timestamp: ts,
+                fiveHourRemaining: fiveH,
+                weeklyRemaining: weekly,
+                accountKey: nil,
+                fiveHourResetsAt: fiveHResets,
+                weeklyResetsAt: weeklyResets
+            ))
         }
 
         return SessionRateCacheRecord(inode: inode, offset: safeOffset, samples: samples)
@@ -563,7 +754,7 @@ final class QuotaHistoryService {
     private static func loadSessionCache(from url: URL) -> SessionRateCacheStore {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(SessionRateCacheStore.self, from: data),
-              decoded.schemaVersion == 1 else {
+              decoded.schemaVersion == 2 else {
             return SessionRateCacheStore()
         }
         return decoded
