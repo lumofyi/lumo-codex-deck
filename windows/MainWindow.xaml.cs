@@ -655,6 +655,7 @@ public sealed partial class MainWindow : Window
     {
         _cliInfo = CodexService.DetectCodexCli();
         RefreshCliUI();
+        SettingsBackBtn.Visibility = _isWideMode ? Visibility.Collapsed : Visibility.Visible;
         HideAllRightViews();
         SettingsView.Visibility = Visibility.Visible;
     }

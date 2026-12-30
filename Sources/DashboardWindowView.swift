@@ -1802,12 +1802,6 @@ struct DashboardWindowView: View {
     }
 
     private var settingsPaneBody: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            PopoverView(model: model, forceSettingsOnly: true)
-                .frame(width: 460)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-        }
-        .frame(maxHeight: .infinity)
+        DesktopSettingsPaneView(model: model)
     }
 }

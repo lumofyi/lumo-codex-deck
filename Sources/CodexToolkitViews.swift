@@ -1298,3 +1298,549 @@ struct HealthCheckPaneView: View {
         .surfaceCard(cornerRadius: 12, highlighted: item.severity == .issue, tint: item.severity == .issue ? .red : nil)
     }
 }
+
+// MARK: - 5. 原生宽屏桌面端偏好设置页面（告别窄弹窗嵌套，铺满主窗口舒展排版）
+
+struct DesktopSettingsPaneView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+
+    private var accent: Color { model.themeSkin.accent }
+    private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
+
+    var body: some View {
+        Group {
+            if snapshotMode {
+                settingsContent
+                    .padding(16)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    settingsContent
+                        .padding(16)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var settingsContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. 外观与一键换肤（6 张主题预览卡片铺满横排）
+            appearanceAndSkinCard
+
+            // 2. 双列核心自动化卡片（免重启无感切号 + 每日定时自动唤醒）
+            HStack(alignment: .top, spacing: 12) {
+                seamlessAutomationCard
+                    .frame(maxWidth: .infinity, alignment: .top)
+                dailyWakeUpCard
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
+
+            // 3. 双列系统集成与提醒更新卡片（全部清晰展开，无需折叠隐藏）
+            HStack(alignment: .top, spacing: 12) {
+                systemAndCliCard
+                    .frame(maxWidth: .infinity, alignment: .top)
+                alertsAndUpdateCard
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    // MARK: Section 1 — Appearance & 6-Theme Gallery
+
+    private var appearanceAndSkinCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("外观与一键换肤")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("当前：\(model.themeSkin.title)（\(model.themeSkin.subtitle)）· 菜单栏与主窗口实时同步，零重启生效")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 2) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        let sel = model.appearanceMode == mode
+                        Button(action: { model.setAppearanceMode(mode) }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: mode.icon)
+                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                Text(mode.title)
+                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
+                            }
+                            .foregroundStyle(sel ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                Capsule().fill(sel
+                                    ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                    : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2.5)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .fixedSize()
+            }
+
+            HStack(spacing: 9) {
+                ForEach(AppThemeSkin.allCases) { skin in
+                    let sel = model.themeSkin == skin
+                    Button(action: {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            model.setThemeSkin(skin)
+                        }
+                    }) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ZStack(alignment: .topTrailing) {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(skin.swatchGradient)
+                                    .frame(height: 30)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6)
+                                    )
+                                if sel {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
+                                        .padding(4)
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(skin.title)
+                                    .font(.system(size: 11, weight: sel ? .bold : .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(skin.subtitle)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(sel
+                                    ? skin.accent.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(sel ? skin.accent : Color.primary.opacity(0.08), lineWidth: sel ? 1.5 : 0.6)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    // MARK: Section 2A — Seamless Hot Switch & Auto Relay
+
+    private var seamlessAutomationCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.horizontal.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(model.isSeamlessHotSwitchActive ? Color.green : accent)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill((model.isSeamlessHotSwitchActive ? Color.green : accent).opacity(0.14)))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("免重启无感切号")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("首次开启需重启一次 Codex，接入后零重启切号并支持自动调度")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 6)
+                settingsToggle(isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) }))
+            }
+
+            Divider().overlay(Color.primary.opacity(0.06))
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("调度策略")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    HStack(spacing: 3) {
+                        ForEach(AutoRelayStrategy.allCases, id: \.self) { strat in
+                            let sel = model.autoRelayStrategy == strat
+                            Button(action: { model.setAutoRelayStrategy(strat) }) {
+                                Text(strat.title)
+                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? Color.white : Color.primary.opacity(0.8))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(Capsule().fill(sel ? Color.green : Color.primary.opacity(0.065)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Text(model.autoRelayStrategy.shortHint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(model.isSeamlessHotSwitchActive ? Color.green : (model.seamlessModeEnabled ? amber : Color.secondary.opacity(0.4)))
+                        .frame(width: 6.5, height: 6.5)
+                    Text(model.autoRelayStatusText
+                         ?? (model.isSeamlessHotSwitchActive
+                             ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 防风控限频守护中"
+                             : (model.seamlessModeEnabled ? "尚未连接桌面端 · 点击右侧接入（会重启一次 Codex）" : "未开启无感通道，当前采用常规切号模式")))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    if model.seamlessModeEnabled && !model.isSeamlessHotSwitchActive {
+                        Button("立即接入") { model.setSeamlessModeEnabled(true) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(accent)
+                            .controlSize(.small)
+                    }
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
+            }
+            .opacity(model.seamlessModeEnabled ? 1.0 : 0.65)
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    // MARK: Section 2B — Daily Scheduled Wake-Up
+
+    private var dailyWakeUpCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "alarm.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(model.dailyWakeUpEnabled ? amber : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill((model.dailyWakeUpEnabled ? amber : Color.secondary).opacity(0.14)))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("每日定时自动唤醒")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(model.dailyWakeUpEnabled
+                         ? "每天 \(model.dailyWakeUpTimeFormatted) 轻触额度 · 下次 \(model.nextWakeUpLabel)"
+                         : "按设定时刻提前启动 5 小时窗口倒计时并提醒使用")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 6)
+                settingsToggle(isOn: Binding(get: { model.dailyWakeUpEnabled }, set: { model.setDailyWakeUpEnabled($0) }))
+            }
+
+            Divider().overlay(Color.primary.opacity(0.06))
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 5) {
+                    Text("唤醒时间")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    let presets: [(id: String, h: Int, m: Int)] = [("07:00", 7, 0), ("08:00", 8, 0), ("09:00", 9, 0)]
+                    ForEach(presets, id: \.id) { preset in
+                        let sel = model.dailyWakeUpHour == preset.h && model.dailyWakeUpMinute == preset.m
+                        Button(action: { model.setDailyWakeUpTime(hour: preset.h, minute: preset.m) }) {
+                            Text(preset.id)
+                                .font(.system(size: 10.5, weight: sel ? .semibold : .regular, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(sel ? Color.white : Color.primary.opacity(0.8))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(sel ? amber : Color.primary.opacity(0.065)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if snapshotMode {
+                        Text(model.dailyWakeUpTimeFormatted)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    } else {
+                        Menu {
+                            ForEach(0..<24, id: \.self) { hour in
+                                ForEach([0, 30], id: \.self) { minute in
+                                    let tLabel = String(format: "%02d:%02d", hour, minute)
+                                    Button(action: { model.setDailyWakeUpTime(hour: hour, minute: minute) }) {
+                                        Text(model.dailyWakeUpHour == hour && model.dailyWakeUpMinute == minute ? "✓ \(tLabel)" : tLabel)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(model.dailyWakeUpTimeFormatted)
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                    .monospacedDigit()
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    HStack(spacing: 2) {
+                        ForEach(WakeUpTargetScope.allCases, id: \.self) { scope in
+                            let sel = model.dailyWakeUpScope == scope
+                            Button(action: { model.setDailyWakeUpScope(scope) }) {
+                                Text(scope.shortLabel)
+                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3.5)
+                                    .background(Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                        : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                    Spacer()
+
+                    Button(action: { model.triggerWakeUpNow() }) {
+                        Label(model.isWakingUp ? "唤醒中…" : "立即唤醒", systemImage: "bolt.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(amber)
+                    .controlSize(.small)
+                    .disabled(model.isWakingUp || model.accounts.isEmpty)
+                }
+
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(model.dailyWakeUpEnabled ? amber : Color.secondary.opacity(0.4))
+                        .frame(width: 6.5, height: 6.5)
+                    Text(model.dailyWakeUpLastStatus.map { "最近记录：\($0)" } ?? "暂未执行唤醒 · 点击上方按钮可随时立即测试")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(9)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
+            }
+            .opacity(model.dailyWakeUpEnabled ? 1.0 : 0.65)
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    // MARK: Section 3A — System Integration & CLI
+
+    private var systemAndCliCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "macwindow")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("系统集成与终端")
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .padding(.bottom, 8)
+
+            desktopToggleRow(
+                icon: "power",
+                title: "登录时自动启动",
+                subtitle: "开机后静默常驻顶部菜单栏，持续守护号池与定时唤醒",
+                isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) })
+            )
+            rowDivider
+            desktopToggleRow(
+                icon: "command",
+                title: "全局快捷键 ⌘⇧C",
+                subtitle: "在任意应用界面一键呼出或收起账号面板",
+                isOn: Binding(get: { model.globalHotkeyEnabled }, set: { model.setGlobalHotkey($0) })
+            )
+            rowDivider
+            desktopToggleRow(
+                icon: "arrow.triangle.2.circlepath",
+                title: "普通模式切号后自动重启桌面端",
+                subtitle: "仅在未开启无感切号通道时生效，确保新凭据立即加载",
+                isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
+            )
+            rowDivider
+
+            HStack(spacing: 10) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("Codex CLI 终端环境")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(model.cliInfo.statusSummary)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Button(model.cliInfo.isInstalled ? "启动终端" : "安装指引") {
+                    model.openCodexCLI()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.top, 9)
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    // MARK: Section 3B — Alerts & Software Update
+
+    private var alertsAndUpdateCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(amber)
+                Text("通知提醒与软件更新")
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .padding(.bottom, 8)
+
+            desktopToggleRow(
+                icon: "sparkles",
+                title: "Tibo 全员重置提醒",
+                subtitle: "官方发布全员回满预告或正式生效时推送系统通知",
+                isOn: Binding(get: { model.tiboRemindersEnabled }, set: { model.setTiboReminders($0) })
+            )
+            rowDivider
+            desktopToggleRow(
+                icon: "exclamationmark.triangle",
+                title: "低额度切号提醒",
+                subtitle: "当前账号剩余 ≤ 10% 时发送通知并推荐充裕备用号",
+                isOn: Binding(get: { model.lowQuotaAlertsEnabled }, set: { model.setLowQuotaAlerts($0) })
+            )
+            rowDivider
+            desktopToggleRow(
+                icon: "arrow.down.circle",
+                title: "后台自动检查更新",
+                subtitle: "静默拉取并校验签名更新包，点击或下次启动自动升级",
+                isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
+            )
+            rowDivider
+
+            HStack(spacing: 10) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("软件版本 v\(UpdateService.currentVersion)")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(model.updateStatusText ?? (model.readyUpdateVersion.map { "v\($0) 已下载校验完成" } ?? "当前已是最新版本"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if model.readyUpdateVersion != nil {
+                    Button("立即更新") { model.installReadyUpdateIfAvailable() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .controlSize(.small)
+                } else {
+                    Button(model.isCheckingUpdate ? "检查中…" : "检查更新") {
+                        model.checkForUpdates(userInitiated: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.isCheckingUpdate || model.isDownloadingUpdate)
+                }
+            }
+            .padding(.top, 9)
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14)
+    }
+
+    // MARK: Shared Row Helpers
+
+    private func desktopToggleRow(icon: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            settingsToggle(isOn: isOn)
+        }
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func settingsToggle(isOn: Binding<Bool>) -> some View {
+        if snapshotMode {
+            Text(isOn.wrappedValue ? "开" : "关")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(isOn.wrappedValue ? Color.white : Color.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(isOn.wrappedValue ? accent : Color.primary.opacity(0.09)))
+        } else {
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+
+    private var rowDivider: some View {
+        Divider().overlay(Color.primary.opacity(0.06))
+    }
+}
+
