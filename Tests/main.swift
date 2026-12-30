@@ -524,9 +524,26 @@ loginPreserveModel.fetchAccounts = { _, _ in
 loginPreserveModel.restartChatGPT = { _ in fatalError("Restoring previous active account must NOT restart ChatGPT!") }
 loginPreserveModel.prepareLoginContext(for: .add)
 loginPreserveModel.finishLoginSuccess(kind: .add)
-waitUntil { loginPreserveModel.loginKind == nil && !loginPreserveModel.isRefreshing && !restoredSwitchKeys.isEmpty }
+waitUntil { loginPreserveModel.lastMessage != nil && !loginPreserveModel.isRefreshing && !restoredSwitchKeys.isEmpty }
 precondition(restoredSwitchKeys == ["account2"], "Expected automatic switch-back to account2, got \(restoredSwitchKeys)")
 precondition(loginPreserveModel.activeAccount?.accountKey == "acct-2", "Expected account2 to remain active!")
 precondition(loginPreserveModel.lastMessage?.contains("继续保持使用") == true)
+
+// 15) 桌面端实际运行账号感知（当未重启 Codex 导致 auth.json 停留在账号 1，而桌面会话仍在账号 2 写入时精准识别！）
+let liveDetectDir = tokenDir.appendingPathComponent("live-detect", isDirectory: true)
+try FileManager.default.createDirectory(at: liveDetectDir, withIntermediateDirectories: true)
+let fakeAuthFile = liveDetectDir.appendingPathComponent("auth.json")
+try Data("{}".utf8).write(to: fakeAuthFile)
+let oldAuthDate = Date().addingTimeInterval(-3600)
+try FileManager.default.setAttributes([.modificationDate: oldAuthDate], ofItemAtPath: fakeAuthFile.path)
+let liveSessFile = liveDetectDir.appendingPathComponent("rollout-live.jsonl")
+let liveMetaLine = "{\"timestamp\":\"2026-12-30T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}\n"
+try Data(liveMetaLine.utf8).write(to: liveSessFile)
+let detectedLiveKey = QuotaHistoryService.detectLiveDesktopAccountKey(now: Date(), authFileURL: fakeAuthFile, roots: [liveDetectDir])
+precondition(detectedLiveKey == "u-live::a-live", "Expected live desktop account detection, got \(detectedLiveKey ?? "nil")")
+// 若 auth.json 比会话更新（已切号并重启），不应误报旧会话账号
+try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)], ofItemAtPath: fakeAuthFile.path)
+let staleDetect = QuotaHistoryService.detectLiveDesktopAccountKey(now: Date(), authFileURL: fakeAuthFile, roots: [liveDetectDir])
+precondition(staleDetect == nil, "Must ignore sessions older than auth.json mtime")
 
 print("Account regression tests passed")

@@ -378,6 +378,20 @@ try
     Assert("QuotaHistory isolates acct-1 to its own samples", acct1Ser.Resets.Count == 0 && acct1Ser.LatestPoint?.Remaining == 100);
     var unfiltSer = QuotaHistoryService.BuildSeries(mixedAccountSamples, QuotaTrendRange.Hours24, QuotaWindowMetric.Weekly, calNow);
     Assert("QuotaHistory never counts cross-account jump as reset even unfiltered", unfiltSer.Resets.Count == 0);
+
+    // 11. Live desktop account detection (detects auth.json vs live Codex Desktop desync without false positives)
+    var liveDir = Path.Combine(tmpDir, "live-detect");
+    Directory.CreateDirectory(liveDir);
+    var fakeAuth = Path.Combine(liveDir, "auth.json");
+    File.WriteAllText(fakeAuth, "{}");
+    File.SetLastWriteTimeUtc(fakeAuth, DateTime.UtcNow.AddHours(-1));
+    var liveSess = Path.Combine(liveDir, "rollout-live.jsonl");
+    File.WriteAllText(liveSess, "{\"timestamp\":\"2026-12-30T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}\n");
+    Assert("DetectLiveDesktopAccountKey finds live desktop session newer than auth.json",
+        QuotaHistoryService.DetectLiveDesktopAccountKey(DateTimeOffset.UtcNow, fakeAuth, new[] { liveDir }) == "u-live::a-live");
+    File.SetLastWriteTimeUtc(fakeAuth, DateTime.UtcNow.AddSeconds(30));
+    Assert("DetectLiveDesktopAccountKey ignores sessions older than auth.json",
+        QuotaHistoryService.DetectLiveDesktopAccountKey(DateTimeOffset.UtcNow, fakeAuth, new[] { liveDir }) is null);
 }
 finally
 {

@@ -215,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         } else if let kind = model.loginKind {
             text = kind.isAdd ? "绑定账号…" : "重新登录…"
             color = .systemBlue
-        } else if let active = model.activeAccount {
+        } else if let active = model.effectiveActiveAccount {
             text = active.displayName
             if active.needsRelogin {
                 text += " · 需重新登录"
@@ -242,7 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         ]
         button.attributedTitle = NSAttributedString(string: text, attributes: attributes)
 
-        if let active = model.activeAccount {
+        if let active = model.effectiveActiveAccount {
             var tip = "\(active.displayName) · \(active.email)"
             if let remaining = active.fiveHourRemaining {
                 tip += "\n5 小时剩余 \(remaining)%"

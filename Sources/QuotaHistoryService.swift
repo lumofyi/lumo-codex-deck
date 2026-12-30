@@ -549,6 +549,63 @@ final class QuotaHistoryService {
         return list
     }
 
+    /// 极速探测当前桌面端 Codex 实际正在运行的账号标识（`creator_user_id::creator_account_id`）。
+    /// 仅当存在比 `auth.json` 更新时间晚 ≥15 秒、且近期活跃写入的 `Codex Desktop` 会话时返回该账号，
+    /// 用于精准识别“普通模式未重启 Codex 导致 `auth.json` 与桌面端实际运行账号不一致”的场景，绝不误报。
+    static func detectLiveDesktopAccountKey(
+        now: Date = Date(),
+        authFileURL: URL? = nil,
+        roots: [URL]? = nil,
+        maxSessionAgeSeconds: TimeInterval = 6 * 3600
+    ) -> String? {
+        let fm = FileManager.default
+        let authURL = authFileURL ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/auth.json")
+        let authMtime: Date = (try? fm.attributesOfItem(atPath: authURL.path)[.modificationDate] as? Date) ?? .distantPast
+        let cutoff = max(now.addingTimeInterval(-maxSessionAgeSeconds), authMtime.addingTimeInterval(15))
+
+        let scanRoots = roots ?? TokenStatsService.defaultSessionRoots
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+        var recentFiles: [(url: URL, mtime: Date)] = []
+
+        for root in scanRoots where fm.fileExists(atPath: root.path) {
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension == "jsonl" else { continue }
+                guard let vals = try? fileURL.resourceValues(forKeys: keys),
+                      vals.isRegularFile == true,
+                      let mtime = vals.contentModificationDate,
+                      mtime > cutoff else { continue }
+                recentFiles.append((fileURL, mtime))
+            }
+        }
+        guard !recentFiles.isEmpty else { return nil }
+        recentFiles.sort { $0.mtime > $1.mtime }
+
+        for item in recentFiles.prefix(8) {
+            guard let fp = fopen(item.url.path, "r") else { continue }
+            defer { fclose(fp) }
+            var linePtr: UnsafeMutablePointer<CChar>? = nil
+            var lineCap: Int = 0
+            defer { if let p = linePtr { free(p) } }
+            let len = getline(&linePtr, &lineCap, fp)
+            guard len > 0, let ptr = linePtr else { continue }
+            let data = Data(bytesNoCopy: ptr, count: len, deallocator: .none)
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let payload = obj["payload"] as? [String: Any],
+                  let uid = payload["creator_user_id"] as? String, !uid.isEmpty,
+                  let aid = payload["creator_account_id"] as? String, !aid.isEmpty else { continue }
+            let originator = (payload["originator"] as? String) ?? ""
+            if originator.isEmpty || originator.localizedCaseInsensitiveContains("desktop") {
+                return "\(uid)::\(aid)"
+            }
+        }
+        return nil
+    }
+
     // MARK: - Fast incremental session rate_limits scanner
 
     private struct ScanWorkItem {

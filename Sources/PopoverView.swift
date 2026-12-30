@@ -387,6 +387,27 @@ struct PopoverView: View {
             banner(model.lastMessage ?? "正在切换到 \(target)…", icon: "arrow.left.arrow.right", tint: .orange)
         } else if let error = model.refreshError {
             banner("刷新失败：\(error)", icon: "exclamationmark.triangle.fill", tint: .red)
+        } else if model.isDesktopAuthDesynced, let live = model.liveDesktopAccount, let authAcc = model.activeAccount {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text("桌面实际用 \(live.displayName)，凭据在 \(authAcc.displayName)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("同步凭据") {
+                    model.syncAuthToLiveDesktopAccount()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                .tint(tiboAmber)
+            }
+            .foregroundStyle(tiboAmber)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tiboAmber.opacity(0.11)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tiboAmber.opacity(0.24), lineWidth: 0.6))
         } else if let invalid = model.accounts.first(where: { $0.needsRelogin }) {
             banner("\(invalid.displayName) 登录已失效 · 点按卡片重登", icon: "exclamationmark.triangle.fill", tint: .red)
         } else if let rec = model.recommendedSwitchAccount {
@@ -553,7 +574,7 @@ struct PopoverView: View {
     // MARK: - Unified Insights Card (Tab: 用量费用 | 电量趋势)
 
     private var insightsCard: some View {
-        let activeAccountKey = model.activeAccount?.uniqueID
+        let activeAccountKey = model.effectiveActiveAccount?.uniqueID
         let availableMetrics = QuotaHistoryService.availableMetrics(
             in: model.quotaSamples,
             range: quotaRange,
@@ -562,7 +583,7 @@ struct PopoverView: View {
         )
         let effectiveMetric: QuotaWindowMetric = {
             if availableMetrics.contains(quotaMetric) { return quotaMetric }
-            if let active = model.activeAccount {
+            if let active = model.effectiveActiveAccount {
                 if active.fiveHourRemaining != nil && availableMetrics.contains(.fiveHour) { return .fiveHour }
                 if active.weeklyRemaining != nil && availableMetrics.contains(.weekly) { return .weekly }
             }
@@ -699,14 +720,17 @@ struct PopoverView: View {
                     .background(Capsule().fill(Color.primary.opacity(0.055)))
                 }
             }
-            .zIndex(30)
+            .zIndex(5)
 
-            // Tab 内容区
-            if insightsTab == .usage {
-                tokenUsageTabBody
-            } else {
-                quotaTrendTabBody(series: quotaSeries, effectiveMetric: effectiveMetric)
+            // Tab 内容区（层级高于顶部 Tab 栏，确保内容内悬浮气泡完整覆盖在最前不被裁切或遮挡）
+            Group {
+                if insightsTab == .usage {
+                    tokenUsageTabBody
+                } else {
+                    quotaTrendTabBody(series: quotaSeries, effectiveMetric: effectiveMetric)
+                }
             }
+            .zIndex(40)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1015,7 +1039,7 @@ struct PopoverView: View {
                     let rangeLabel = quotaRange == .hours24 ? "过去 24 小时" : "过去 7 天"
                     let metricLabel = effectiveMetric == .fiveHour ? "5h" : "周额度"
                     let accountPrefix: String = {
-                        if model.accounts.count > 1, let active = model.activeAccount {
+                        if model.accounts.count > 1, let active = model.effectiveActiveAccount {
                             return "\(active.displayName) · "
                         }
                         return ""
@@ -2048,6 +2072,16 @@ struct AccountCardView: View {
     private var switching: Bool { model.isSwitching && model.switchingTarget == account.switchKey }
     private var invalid: Bool { account.needsRelogin }
 
+    private var isLiveDesktopRunningAccount: Bool {
+        model.isDesktopAuthDesynced && model.liveDesktopAccount?.uniqueID == account.uniqueID
+    }
+    private var isPendingRestartAuthAccount: Bool {
+        model.isDesktopAuthDesynced && account.active
+    }
+    private var isVisuallyActive: Bool {
+        model.isDesktopAuthDesynced ? isLiveDesktopRunningAccount : account.active
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             topRow
@@ -2064,12 +2098,16 @@ struct AccountCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .surfaceCard(
             cornerRadius: 14,
-            highlighted: account.active || hovering || invalid,
-            tint: invalid ? .red : (account.active ? Color.green : nil)
+            highlighted: isVisuallyActive || isPendingRestartAuthAccount || hovering || invalid,
+            tint: invalid ? .red : (isVisuallyActive ? Color.green : (isPendingRestartAuthAccount ? Color(red: 0.92, green: 0.58, blue: 0.12) : nil))
         )
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture {
-            model.switchAccount(account)
+            if isLiveDesktopRunningAccount {
+                model.syncAuthToLiveDesktopAccount()
+            } else {
+                model.switchAccount(account)
+            }
         }
         .contextMenu {
             accountMenuItems
@@ -2110,10 +2148,10 @@ struct AccountCardView: View {
         HStack(spacing: 9) {
             ZStack {
                 Circle()
-                    .fill(account.active ? Color.green.opacity(0.16) : Color.primary.opacity(0.065))
+                    .fill(isVisuallyActive ? Color.green.opacity(0.16) : Color.primary.opacity(0.065))
                 Text("\(account.number)")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(account.active ? Color.green : Color.primary.opacity(0.75))
+                    .foregroundStyle(isVisuallyActive ? Color.green : Color.primary.opacity(0.75))
             }
             .frame(width: 28, height: 28)
 
@@ -2220,6 +2258,29 @@ struct AccountCardView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3.5)
                 .background(Capsule().fill(Color.red.opacity(hovering ? 0.20 : 0.12)))
+        } else if isLiveDesktopRunningAccount {
+            HStack(spacing: 4.5) {
+                PulsingDot(color: .green)
+                Text("桌面运行中")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(.green)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(Color.green.opacity(0.12)))
+            .help("Codex 桌面端实际正在使用此账号；点击可将本地凭据同步对齐回此账号")
+        } else if isPendingRestartAuthAccount {
+            Text("待重启生效")
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(Color(red: 0.90, green: 0.54, blue: 0.10))
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(Color.orange.opacity(0.13)))
+                .help("本地 auth.json 指向此账号，但当前运行的 Codex 桌面端尚未重启生效")
         } else if account.active {
             HStack(spacing: 4.5) {
                 PulsingDot(color: .green)

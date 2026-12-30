@@ -454,6 +454,25 @@ struct DashboardWindowView: View {
                     .surfaceCard(cornerRadius: 12, highlighted: true, tint: model.lastMessageIsError ? .orange : .green)
                 }
 
+                if model.isDesktopAuthDesynced, let live = model.liveDesktopAccount, let authAcc = model.activeAccount {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tiboAmber)
+                        Text("桌面实际运行 \(live.displayName)，本地凭据停在 \(authAcc.displayName)")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button("同步凭据") { model.syncAuthToLiveDesktopAccount() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(tiboAmber)
+                            .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .surfaceCard(cornerRadius: 12, highlighted: true, tint: tiboAmber)
+                }
+
                 if let recommended = model.recommendedSwitchAccount {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles")
@@ -844,11 +863,11 @@ struct DashboardWindowView: View {
     }
 
     private var quotaTrendWideCard: some View {
-        let activeKey = model.activeAccount?.uniqueID
+        let activeKey = model.effectiveActiveAccount?.uniqueID
         let available = QuotaHistoryService.availableMetrics(in: model.quotaSamples, range: quotaRange, now: model.now, accountKey: activeKey)
         let effectiveMetric: QuotaWindowMetric = {
             if available.contains(quotaMetric) { return quotaMetric }
-            if let active = model.activeAccount {
+            if let active = model.effectiveActiveAccount {
                 if active.fiveHourRemaining != nil && available.contains(.fiveHour) { return .fiveHour }
                 if active.weeklyRemaining != nil && available.contains(.weekly) { return .weekly }
             }
@@ -875,7 +894,7 @@ struct DashboardWindowView: View {
                         .monospacedDigit()
                         .foregroundStyle(pt.isResetPeak ? Color.green : (pt.remaining <= 15 ? Color.red : Color.primary))
                 } else {
-                    let acctName = model.activeAccount.map { "\($0.displayName) · " } ?? ""
+                    let acctName = model.effectiveActiveAccount.map { "\($0.displayName) · " } ?? ""
                     Text("电量趋势 · \(acctName)\(effectiveMetric == .fiveHour ? "5h 窗口" : "周额度")")
                         .font(.system(size: 12.5, weight: .semibold))
                 }

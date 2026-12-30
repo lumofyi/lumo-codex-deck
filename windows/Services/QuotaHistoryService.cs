@@ -212,6 +212,66 @@ public static class QuotaHistoryService
         return res;
     }
 
+    /// <summary>
+    /// 检测当前桌面端 Codex 实际正在运行的账号标识（需存在比 auth.json 更新晚 ≥15 秒的近期桌面会话）。
+    /// </summary>
+    public static string? DetectLiveDesktopAccountKey(
+        DateTimeOffset? now = null,
+        string? authFilePath = null,
+        IEnumerable<string>? sessionRoots = null,
+        double maxSessionAgeSeconds = 6 * 3600)
+    {
+        var refNow = (now ?? DateTimeOffset.UtcNow).UtcDateTime;
+        var authPath = authFilePath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "auth.json");
+        DateTime authMtime = File.Exists(authPath) ? File.GetLastWriteTimeUtc(authPath) : DateTime.MinValue;
+        var cutoff = refNow.AddSeconds(-maxSessionAgeSeconds);
+        if (authMtime != DateTime.MinValue && authMtime.AddSeconds(15) > cutoff)
+            cutoff = authMtime.AddSeconds(15);
+
+        var candidates = new List<(string Path, DateTime Mtime)>();
+        foreach (var root in sessionRoots ?? TokenStatsService.DefaultSessionRoots())
+        {
+            if (!Directory.Exists(root)) continue;
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories); }
+            catch { continue; }
+            foreach (var f in files)
+            {
+                try
+                {
+                    var mt = File.GetLastWriteTimeUtc(f);
+                    if (mt > cutoff) candidates.Add((f, mt));
+                }
+                catch { }
+            }
+        }
+        if (candidates.Count == 0) return null;
+        candidates.Sort((a, b) => b.Mtime.CompareTo(a.Mtime));
+
+        foreach (var item in candidates.Take(8))
+        {
+            try
+            {
+                using var fs = new FileStream(item.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var headBuf = new byte[64 * 1024];
+                int n = fs.Read(headBuf, 0, headBuf.Length);
+                if (n <= 0) continue;
+                int nl = Array.IndexOf(headBuf, (byte)'\n', 0, n);
+                using var doc = JsonDocument.Parse(headBuf.AsMemory(0, nl > 0 ? nl : n));
+                if (!doc.RootElement.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object) continue;
+                var uid = payload.TryGetProperty("creator_user_id", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                var aid = payload.TryGetProperty("creator_account_id", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
+                if (string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(aid)) continue;
+                var orig = payload.TryGetProperty("originator", out var o) && o.ValueKind == JsonValueKind.String ? (o.GetString() ?? "") : "";
+                if (string.IsNullOrEmpty(orig) || orig.Contains("desktop", StringComparison.OrdinalIgnoreCase))
+                    return $"{uid}::{aid}";
+            }
+            catch { }
+        }
+        return null;
+    }
+
     public static QuotaTrendSeries BuildSeries(
         List<QuotaSamplePoint> samples,
         QuotaTrendRange range,

@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
     private string _insightsTab = "usage"; // usage | quota
     private AccountInfo? _recommendedAccount;
     private List<AccountInfo> _accounts = new();
+    private string? _liveDesktopAccountKey;
     private bool _isWakingUp;
     private bool _isWideMode;
     private string _accountSearch = "";
@@ -425,11 +426,39 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private AccountInfo? EffectiveActiveAccount
+    {
+        get
+        {
+            if (_usageMode == UsageMode.Desktop && SeamlessSwitchEngine.IsDesktopAppRunning() && !string.IsNullOrEmpty(_liveDesktopAccountKey))
+            {
+                var live = _accounts.FirstOrDefault(a => a.UniqueId == _liveDesktopAccountKey);
+                if (live is not null) return live;
+            }
+            return _accounts.FirstOrDefault(a => a.Active);
+        }
+    }
+
+    private bool IsDesktopAuthDesynced =>
+        _usageMode == UsageMode.Desktop
+        && SeamlessSwitchEngine.IsDesktopAppRunning()
+        && !string.IsNullOrEmpty(_liveDesktopAccountKey)
+        && _accounts.FirstOrDefault(a => a.Active) is AccountInfo authAcc
+        && _accounts.Any(a => a.UniqueId == _liveDesktopAccountKey)
+        && authAcc.UniqueId != _liveDesktopAccountKey;
+
     private void RenderAccounts(List<AccountInfo> accounts)
     {
         _accounts = accounts;
+        _liveDesktopAccountKey = (_usageMode == UsageMode.Desktop && SeamlessSwitchEngine.IsDesktopAppRunning())
+            ? QuotaHistoryService.DetectLiveDesktopAccountKey()
+            : null;
         CheckScheduledWakeUp();
         CheckAutoRelayIfNeeded();
+        if (IsDesktopAuthDesynced && EffectiveActiveAccount is AccountInfo liveAcc && accounts.FirstOrDefault(a => a.Active) is AccountInfo authAcc)
+        {
+            ShowBanner($"桌面端实际运行 {liveAcc.DisplayName}，但本地凭据停在 {authAcc.DisplayName}（点击 {liveAcc.DisplayName} 卡片可静默对齐凭据）");
+        }
         _recommendedAccount = CodexService.RecommendSwitchTarget(accounts);
         if (_recommendedAccount is AccountInfo rec)
         {
@@ -557,6 +586,9 @@ public sealed partial class MainWindow : Window
 
     private UIElement BuildAccountCard(AccountInfo acc)
     {
+        bool isLiveRunning = IsDesktopAuthDesynced && acc.UniqueId == _liveDesktopAccountKey;
+        bool isPendingRestart = IsDesktopAuthDesynced && acc.Active;
+        bool isVisuallyActive = IsDesktopAuthDesynced ? isLiveRunning : acc.Active;
         var border = new Border
         {
             CornerRadius = new CornerRadius(8),
@@ -565,7 +597,9 @@ public sealed partial class MainWindow : Window
             Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
             BorderBrush = acc.NeedsRelogin
                 ? new SolidColorBrush(Colors.IndianRed)
-                : (Brush)Application.Current.Resources[acc.Active ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush"]
+                : (isPendingRestart
+                    ? new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                    : (Brush)Application.Current.Resources[isVisuallyActive ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush"])
         };
 
         var root = new StackPanel { Spacing = 8 };
@@ -640,6 +674,41 @@ public sealed partial class MainWindow : Window
             var reloginBtn = new Button { Content = "重新登录", Padding = new Thickness(10, 4, 10, 4) };
             reloginBtn.Click += (_, _) => OpenDeviceLoginForRelogin(acc);
             rightActions.Children.Add(reloginBtn);
+        }
+        else if (isLiveRunning)
+        {
+            var syncBtn = new Button
+            {
+                Content = "● 桌面运行中",
+                Padding = new Thickness(9, 4, 9, 4),
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74))
+            };
+            ToolTipService.SetToolTip(syncBtn, "桌面端实际运行此账号；点击静默将本地 auth.json 对齐回此账号");
+            syncBtn.Click += async (_, _) =>
+            {
+                await CodexService.SwitchAccountAsync(acc.SwitchKey);
+                await LoadAccountsAsync(refreshApi: false);
+                ShowBanner($"已静默将本地凭据对齐为 {acc.DisplayName}");
+            };
+            rightActions.Children.Add(syncBtn);
+        }
+        else if (isPendingRestart)
+        {
+            var pendingBadge = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(36, 224, 138, 30)),
+                Child = new TextBlock
+                {
+                    Text = "待重启生效",
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                }
+            };
+            rightActions.Children.Add(pendingBadge);
         }
         else if (acc.Active)
         {
@@ -1162,7 +1231,7 @@ public sealed partial class MainWindow : Window
 
     private void RenderQuotaTrend()
     {
-        var activeKey = _accounts.FirstOrDefault(a => a.Active)?.UniqueId;
+        var activeKey = EffectiveActiveAccount?.UniqueId;
         var available = QuotaHistoryService.AvailableMetrics(_quotaSamples, _quotaRange, accountKey: activeKey);
         var effectiveMetric = available.Contains(_quotaMetric)
             ? _quotaMetric
@@ -1271,7 +1340,7 @@ public sealed partial class MainWindow : Window
         {
             var rangeLabel = _quotaRange == QuotaTrendRange.Hours24 ? "过去 24 小时" : "过去 7 天";
             var metricLabel = _quotaMetric == QuotaWindowMetric.FiveHour ? "5h" : "周额度";
-            var activeAcc = _accounts.FirstOrDefault(a => a.Active);
+            var activeAcc = EffectiveActiveAccount;
             var accPrefix = (_accounts.Count > 1 && activeAcc is not null) ? $"{activeAcc.DisplayName} · " : "";
             QuotaTrendTitleText.Text = $"{rangeLabel} · {accPrefix}{metricLabel}";
         }

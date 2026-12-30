@@ -206,6 +206,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var updateStatusText: String?
     @Published private(set) var now = Date()
     @Published var isChatGPTRunning = false
+    /// 桌面端实际正在运行的账号标识（由近期活跃桌面会话检测，避免未重启时 `auth.json` 与桌面端实际运行账号错位）
+    @Published private(set) var liveDesktopAccountKey: String?
     @Published var tibo: TiboStatus?
     @Published var tiboTranslatedQuote: String?
     @Published var tiboHistory: [TiboResetEvent] = []
@@ -305,6 +307,56 @@ final class AppModel: ObservableObject {
         accounts.first(where: { $0.active })
     }
 
+    /// 当桌面端正在运行且检测到真实运行账号与 `auth.json` 不一致（例如普通模式切号或旧版重登后未重启 Codex）时返回桌面端实际运行的账号。
+    var liveDesktopAccount: AccountInfo? {
+        guard usageMode == .desktop, isChatGPTRunning, let key = liveDesktopAccountKey else { return nil }
+        return accounts.first(where: { $0.uniqueID == key })
+    }
+
+    /// `true` 表示桌面端实际运行的账号与本地 `auth.json` 当前记录的账号不一致。
+    var isDesktopAuthDesynced: Bool {
+        guard let live = liveDesktopAccount, let authActive = activeAccount else { return false }
+        return live.uniqueID != authActive.uniqueID
+    }
+
+    /// 面板、菜单栏与电量趋势图应展示的“当前真实生效账号”（桌面端优先取真实运行账号，避免把未重启生效的 `auth.json` 误标成“使用中”）。
+    var effectiveActiveAccount: AccountInfo? {
+        liveDesktopAccount ?? activeAccount
+    }
+
+    /// 一键将本地 `auth.json` 静默对齐回桌面端当前正在运行的账号（绝不重启或打断 Codex）。
+    func syncAuthToLiveDesktopAccount() {
+        guard let live = liveDesktopAccount, !isSwitching, loginKind == nil else { return }
+        let targetKey = live.switchKey
+        let targetName = live.displayName
+        invalidateAccountReads()
+        isSwitching = true
+        switchingTarget = targetKey
+        lastMessage = "正在将本地凭据对齐为 \(targetName)（不重启 Codex）…"
+        lastMessageIsError = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result = Result {
+                _ = try self.performSwitch(targetKey, 30)
+                return try self.fetchAccounts(false, 10)
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let fresh):
+                    self.applyAccounts(fresh, fromLiveAPI: false)
+                    self.liveDesktopAccountKey = live.uniqueID
+                    self.lastMessage = "已将本地凭据与当前运行的 \(targetName) 对齐（未重启桌面端）"
+                    self.lastMessageIsError = false
+                    self.showTransientTitle("已对齐 \(targetName)")
+                case .failure(let err):
+                    self.lastMessage = "对齐凭据失败：\(AppFormat.shortMessage(err.localizedDescription))"
+                    self.lastMessageIsError = true
+                }
+                self.finishAccountOperation()
+            }
+        }
+    }
+
     /// 账号池总余量聚合（多账号时展示类似 `5h 100% · 周 171%`）
     var poolQuotaTotals: (fiveHourSum: Int, fiveHourCount: Int, weeklySum: Int, weeklyCount: Int) {
         let healthy = accounts.filter { !$0.needsRelogin }
@@ -400,6 +452,7 @@ final class AppModel: ObservableObject {
     var showsStatusBanner: Bool {
         if isSwitching { return true }
         if refreshError != nil { return true }
+        if isDesktopAuthDesynced { return true }
         if accounts.contains(where: { $0.needsRelogin }) { return true }
         if recommendedSwitchAccount != nil { return true }
         if lastMessage != nil { return true }
@@ -602,6 +655,24 @@ final class AppModel: ObservableObject {
             }
         } else if seamlessEngineState != .inactive {
             seamlessEngineState = .inactive
+        }
+        if !running {
+            if liveDesktopAccountKey != nil { liveDesktopAccountKey = nil }
+        } else if usageMode == .desktop {
+            refreshLiveDesktopAccountAsync()
+        }
+    }
+
+    private func refreshLiveDesktopAccountAsync() {
+        guard persistQuotaSnapshots else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let detected = QuotaHistoryService.detectLiveDesktopAccountKey()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.liveDesktopAccountKey != detected {
+                    self.liveDesktopAccountKey = detected
+                }
+            }
         }
     }
 
