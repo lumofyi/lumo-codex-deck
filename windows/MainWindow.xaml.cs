@@ -658,40 +658,6 @@ public sealed partial class MainWindow : Window
     {
         _accountSearch = AccountSearchBox.Text?.Trim() ?? "";
         RenderAccountCardsOnly();
-        UpdateCockpitHero();
-    }
-
-    private void UpdateCockpitHero()
-    {
-        var active = EffectiveActiveAccount;
-        if (active is null)
-        {
-            CockpitHeroRing.Value = 0;
-            CockpitHeroPctText.Text = "--";
-            CockpitHeroTitleText.Text = "尚未绑定账号";
-            CockpitHeroSubText.Text = "点击右上角 + 按钮绑定账号";
-        }
-        else
-        {
-            int pct = active.HeadlineRemaining ?? 0;
-            CockpitHeroRing.Value = Math.Clamp(pct, 0, 100);
-            CockpitHeroPctText.Text = $"{pct}%";
-            CockpitHeroTitleText.Text = $"{active.DisplayName}  ·  {active.PlanDisplay}";
-            var wk = active.WeeklyRemaining is int w ? $"周余量 {w}%" : active.Email;
-            var h5 = active.FiveHourRemaining is int f ? $"5h 余量 {f}% · " : "";
-            CockpitHeroSubText.Text = $"{h5}{wk} · {(IsDesktopAuthDesynced ? "桌面实际运行中" : "当前活跃运行")}";
-        }
-        if (_tokenSummary is not null && _tokenSummary.Forecast.MonthForecastUsd > 0)
-            CockpitHeroForecastText.Text = $"本月预告 {TokenStatsService.FormatUsd(_tokenSummary.Forecast.MonthForecastUsd)} (≈Plus {_tokenSummary.Forecast.PlusValueMultiple:0}×)";
-        else
-            CockpitHeroForecastText.Text = "";
-        var strat = SeamlessSwitchEngine.ParseStrategy(_settings.AutoRelayStrategy);
-        CockpitHeroStrategyText.Text = strat switch
-        {
-            AutoRelayStrategy.PriorityOrder => "策略：顺位优先 · 零阈值无感接力",
-            AutoRelayStrategy.DepletedOnly => "策略：用完再切 · 零阈值无感接力",
-            _ => "策略：重置优先 · 零阈值无感接力"
-        };
     }
 
     private void OnFilterAllClicked(object sender, RoutedEventArgs e) { _accountFilter = "all"; RenderAccountCardsOnly(); }
