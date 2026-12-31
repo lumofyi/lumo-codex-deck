@@ -126,6 +126,7 @@ if [[ "$LOCAL_ONLY" -eq 1 ]]; then
 
   cp assets/Info.plist "${APP_BUNDLE}/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_BUNDLE}/Contents/Info.plist"
+  cp assets/Assets.car "${APP_BUNDLE}/Contents/Resources/" 2>/dev/null || true
   cp assets/AppIcon.icns "${APP_BUNDLE}/Contents/Resources/" 2>/dev/null || true
   cp assets/redesign/MenuBarIcon*.png "${APP_BUNDLE}/Contents/Resources/" 2>/dev/null || true
 
@@ -139,6 +140,9 @@ if [[ "$LOCAL_ONLY" -eq 1 ]]; then
   fi
 
   sign_app_bundle "$APP_BUNDLE"
+  # 刷新 LaunchServices 与 Finder/Dock 图标缓存，确保 macOS 立即加载新 Assets.car 液态玻璃图标
+  touch "$APP_BUNDLE"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" >/dev/null 2>&1 || true
   codesign -dv --verbose=2 "$APP_BUNDLE" 2>&1 | grep -E "Authority|TeamIdentifier|Timestamp|flags=|Identifier" || true
   open "$APP_BUNDLE"
   sleep 2
@@ -170,6 +174,7 @@ build_arch() {
 
   cp assets/Info.plist "${APP_DIR}/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_DIR}/Contents/Info.plist"
+  cp assets/Assets.car "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
   cp assets/AppIcon.icns "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
   cp assets/redesign/MenuBarIcon*.png "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
 

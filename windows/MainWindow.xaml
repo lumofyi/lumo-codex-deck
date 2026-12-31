@@ -23,7 +23,7 @@
         <!-- 系统托盘图标与右键菜单 -->
         <tb:TaskbarIcon
             x:Name="TrayIcon"
-            ToolTipText="Lumo CodexDeck · 账号切换"
+            ToolTipText="Lumo CodexDeck · Codex 智能驾驶舱"
             ContextMenuMode="PopupMenu"
             NoLeftClickDelay="True">
             <tb:TaskbarIcon.ContextFlyout>
@@ -123,8 +123,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <FontIcon Glyph="&#xE77B;" FontSize="22" VerticalAlignment="Center"
-                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Image x:Name="BrandHeaderIcon" Width="28" Height="28" VerticalAlignment="Center" Stretch="Uniform" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="Lumo CodexDeck" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <TextBlock x:Name="StatusText" Text="正在读取本地账号…"

@@ -1,52 +1,121 @@
 {
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.12500,0.25800,0.61500,1.00000",
+          "display-p3:0.04400,0.09400,0.27800,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.05600,0.09200,0.21500,1.00000",
+          "display-p3:0.01800,0.02800,0.07800,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.12500,0.19000,0.36000,1.00000",
+          "display-p3:0.04800,0.08000,0.16800,1.00000"
+        ]
+      }
+    }
+  ],
   "groups": [
     {
-      "layers": [
-        {
-          "image-name": "badge.png",
-          "name": "badge",
-          "glass": false,
-          "opacity": 1.0
-        },
-        {
-          "image-name": "cloud.png",
-          "name": "cloud",
-          "glass": false,
-          "opacity": 1.0
-        }
-      ],
+      "name": "HeroGlyph",
+      "lighting": "individual",
+      "specular": true,
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.4
+        "opacity": 0.42
       },
       "translucency": {
         "enabled": false,
         "value": 0.0
-      }
+      },
+      "layers": [
+        {
+          "image-name": "hero-glyph.svg",
+          "name": "hero-glyph",
+          "glass": true,
+          "opacity": 1.0
+        }
+      ]
+    },
+    {
+      "name": "DeckPod",
+      "lighting": "combined",
+      "specular": true,
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.55
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.32
+      },
+      "layers": [
+        {
+          "image-name": "deck-pod.svg",
+          "name": "deck-pod",
+          "glass": true,
+          "opacity": 0.92
+        }
+      ]
+    },
+    {
+      "name": "EnergyRing",
+      "lighting": "combined",
+      "specular": true,
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.52
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.22
+      },
+      "layers": [
+        {
+          "image-name": "energy-arc.svg",
+          "name": "energy-arc",
+          "glass": true,
+          "opacity": 1.0
+        }
+      ]
+    },
+    {
+      "name": "TrackRing",
+      "lighting": "combined",
+      "specular": false,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.45
+      },
+      "layers": [
+        {
+          "image-name": "track.svg",
+          "name": "track",
+          "glass": false,
+          "opacity": 0.85
+        }
+      ]
     }
   ],
   "supported-platforms": {
     "squares": [
       "macOS"
     ]
-  },
-  "fill-specializations": [
-    {
-      "value": {
-        "solid": "srgb:0.98000,0.98000,0.99000,1.00000"
-      }
-    },
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.98000,0.98000,0.99000,1.00000"
-      }
-    },
-    {
-      "appearance": "tinted",
-      "value": {
-        "solid": "srgb:0.98000,0.98000,0.99000,1.00000"
-      }
-    }
-  ]
+  }
 }

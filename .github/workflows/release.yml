@@ -86,6 +86,7 @@ jobs:
 
             cp assets/Info.plist "${APP_DIR}/Contents/Info.plist"
             /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_DIR}/Contents/Info.plist"
+            cp assets/Assets.car "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
             cp assets/AppIcon.icns "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
             cp assets/redesign/MenuBarIcon*.png "${APP_DIR}/Contents/Resources/" 2>/dev/null || true
 

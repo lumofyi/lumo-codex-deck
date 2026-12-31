@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
@@ -81,6 +82,25 @@ public sealed partial class MainWindow : Window
         // 严格遵循 Windows 11 Fluent 2 紧凑面板尺寸
         AppWindow.Resize(new SizeInt32(420, 740));
         ExtendsContentIntoTitleBar = true;
+
+        try
+        {
+            var icoPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (System.IO.File.Exists(icoPath))
+            {
+                AppWindow.SetIcon(icoPath);
+                TrayIcon.IconSource = new BitmapImage(new Uri(icoPath));
+            }
+            var pngPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png");
+            if (System.IO.File.Exists(pngPath))
+            {
+                BrandHeaderIcon.Source = new BitmapImage(new Uri(pngPath));
+            }
+        }
+        catch
+        {
+            // 非关键视觉资源异常不阻塞主窗口启动
+        }
 
         _settings = SettingsStore.Load();
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);

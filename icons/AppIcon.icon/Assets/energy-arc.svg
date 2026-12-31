@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="arcGrad" x1="780" y1="770" x2="290" y2="160" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B6BFF"/>
+      <stop offset="34%" stop-color="#4B7CFF"/>
+      <stop offset="72%" stop-color="#38C6FF"/>
+      <stop offset="100%" stop-color="#69FAFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M 900.76 525.58 A 389.00 389.00 0 1 1 498.42 123.24 A 37.00 37.00 0 0 1 501.01 197.19 A 315.00 315.00 0 1 0 826.81 522.99 A 37.00 37.00 0 0 1 900.76 525.58 Z" fill="url(#arcGrad)"/>
+</svg>

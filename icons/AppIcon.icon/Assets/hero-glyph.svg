@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="glyphWhite" x1="365" y1="380" x2="660" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E4F3FF"/>
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="695.7" y1="192.3" x2="831.7" y2="328.3" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#E8FCFF"/>
+      <stop offset="100%" stop-color="#7EEEFF"/>
+    </linearGradient>
+    <linearGradient id="pulseBarGrad" x1="520" y1="576" x2="654" y2="628" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8DF0FF"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <!-- Codex 精雕指令尖角 '>' -->
+  <path d="M 396 414 L 490 508 L 396 602"
+        fill="none" stroke="url(#glyphWhite)" stroke-width="52"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 能量脉冲基线 '_' -->
+  <rect x="520" y="576" width="134" height="52" rx="26" fill="url(#pulseBarGrad)"/>
+  <!-- 右上角缺口中的 Lumo 简光星芒 -->
+  <path d="M 759.23 170.77 Q 763.73 164.69 768.23 170.77 C 773.88 231.27, 792.73 250.12, 853.23 255.77 Q 859.31 260.27 853.23 264.77 C 792.73 270.42, 773.88 289.27, 768.23 349.77 Q 763.73 355.84 759.23 349.77 C 753.58 289.27, 734.73 270.42, 674.23 264.77 Q 668.16 260.27 674.23 255.77 C 734.73 250.12, 753.58 231.27, 759.23 170.77 Z" fill="url(#sparkGrad)"/>
+</svg>
