@@ -33,8 +33,8 @@ public sealed record ThemeSkinPalette(
 public sealed class SkinPackage
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "classic";
-    [JsonPropertyName("name")] public string Name { get; set; } = "经典蓝";
-    [JsonPropertyName("subtitle")] public string Subtitle { get; set; } = "原生液态玻璃";
+    [JsonPropertyName("name")] public string Name { get; set; } = "Codex 原生";
+    [JsonPropertyName("subtitle")] public string Subtitle { get; set; } = "OpenAI 原生极简黑白";
     [JsonPropertyName("category")] public string Category { get; set; } = "内置精选";
     [JsonPropertyName("author")] public string Author { get; set; } = "简光官方";
     [JsonPropertyName("version")] public string Version { get; set; } = "1.0.0";
@@ -70,7 +70,7 @@ public static class ThemeSkinCatalog
 {
     public static readonly ThemeSkinPalette[] All =
     {
-        new(AppThemeSkin.Classic, "classic", "经典蓝", "#0A7AFF", "#3DA8FF", false),
+        new(AppThemeSkin.Classic, "classic", "Codex 原生", "#181818", "#5D5D5D", false),
         new(AppThemeSkin.LumoCrimson, "lumoCrimson", "简光绯红", "#B83824", "#EB6B42", false),
         new(AppThemeSkin.AuroraPurple, "auroraPurple", "赛博极光", "#7C5CFF", "#33C2FA", false),
         new(AppThemeSkin.EmeraldMint, "emeraldMint", "森系薄荷", "#10AD7A", "#29CCAD", false),
@@ -108,7 +108,7 @@ public static class SkinStoreService
 
     public static readonly List<SkinPackage> BuiltInSkins = new()
     {
-        new() { Id = "classic", Name = "经典蓝", Subtitle = "原生液态玻璃", Category = "内置精选", Appearance = "system", AccentHex = "#0A7AFF", SecondaryHex = "#3DA8FF", WindowBgStartHex = "#F5F7FA", WindowBgMidHex = "#EEF2F8", WindowBgEndHex = "#F7F9FC", WindowBgOpacity = 0.0, SidebarTintHex = "#E8EDF5", SidebarOpacity = 0.0, PatternStyle = "none", BadgeText = "默认" },
+        new() { Id = "classic", Name = "Codex 原生", Subtitle = "OpenAI 原生极简黑白", Category = "内置精选", Appearance = "system", AccentHex = "#181818", SecondaryHex = "#5D5D5D", WindowBgStartHex = "#FFFFFF", WindowBgMidHex = "#FFFFFF", WindowBgEndHex = "#F7F7F7", WindowBgOpacity = 0.0, SidebarTintHex = "#F7F7F7", SidebarOpacity = 0.0, PatternStyle = "none", BadgeText = "默认" },
         new() { Id = "lumoCrimson", Name = "简光绯红", Subtitle = "品牌朱红 · 暖玉微光", Category = "内置精选", Appearance = "system", AccentHex = "#B83824", SecondaryHex = "#EB6B42", WindowBgStartHex = "#FFF4F1", WindowBgMidHex = "#FCE8E2", WindowBgEndHex = "#FDF7F5", WindowBgOpacity = 0.52, SidebarTintHex = "#F8D8CE", SidebarOpacity = 0.22, PatternStyle = "meshGlow", BadgeText = "品牌联名" },
         new() { Id = "auroraPurple", Name = "赛博极光", Subtitle = "幻彩紫蓝 · 极光流影", Category = "内置精选", Appearance = "system", AccentHex = "#7C5CFF", SecondaryHex = "#33C2FA", WindowBgStartHex = "#F2EEFF", WindowBgMidHex = "#EAE8FF", WindowBgEndHex = "#ECF8FF", WindowBgOpacity = 0.55, SidebarTintHex = "#DFD7FF", SidebarOpacity = 0.24, PatternStyle = "auroraWave", BadgeText = "极光流影" },
         new() { Id = "emeraldMint", Name = "森系薄荷", Subtitle = "翡翠护眼绿 · 清新柔光", Category = "内置精选", Appearance = "system", AccentHex = "#10AD7A", SecondaryHex = "#29CCAD", WindowBgStartHex = "#EDFBF5", WindowBgMidHex = "#E3F7EF", WindowBgEndHex = "#F2FCF9", WindowBgOpacity = 0.55, SidebarTintHex = "#CEEFE2", SidebarOpacity = 0.22, PatternStyle = "meshGlow", BadgeText = "清新护眼" },

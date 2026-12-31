@@ -14,12 +14,15 @@ struct SessionExplorerPaneView: View {
     @State private var sortOption: SessionSortOption = .recent
     @State private var showSubagents: Bool = false
     @State private var selectedSessionId: String?
+    @State private var detailToolTab: Int = 0 // 0 = 调用技能, 1 = MCP 与工具
     @State private var transcript: [SessionTranscriptMessage] = []
     @State private var transcriptLoading = false
     @State private var exportBanner: String?
 
-    private var accent: Color { model.activeSkin.accentColor }
-    private var secondAccent: Color { model.activeSkin.secondaryColor }
+    private var isCodexNative: Bool { model.activeSkin.id == "classic" }
+    private var accent: Color { isCodexNative ? CodexPalette.primaryInk(colorScheme) : model.activeSkin.accentColor }
+    private var onAccent: Color { isCodexNative ? CodexPalette.onPrimary(colorScheme) : Color.white }
+    private var secondAccent: Color { isCodexNative ? CodexPalette.mutedText(colorScheme) : model.activeSkin.secondaryColor }
     private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
     private var allProjects: [String] {
@@ -83,9 +86,9 @@ struct SessionExplorerPaneView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 18) {
                     sessionListColumn
-                        .frame(width: 312)
+                        .frame(width: 326)
                     if let cur = selectedSession {
                         sessionDetailColumn(cur)
                             .frame(minWidth: 0, maxWidth: .infinity)
@@ -94,9 +97,9 @@ struct SessionExplorerPaneView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 26)
+        .padding(.top, 16)
+        .padding(.bottom, 16)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             model.refreshSessionRecords()
@@ -114,193 +117,137 @@ struct SessionExplorerPaneView: View {
         let totalMcp = list.reduce(0) { $0 + $1.mcpServers.values.reduce(0, +) }
 
         return HStack(spacing: 14) {
-            miniStatTile(icon: "bubble.left.and.text.bubble.right.fill", title: "匹配会话", value: "\(list.count) 条", sub: "共 \(model.sessionRecords.count) 条索引", color: accent, index: 0)
-            miniStatTile(icon: "bolt.fill", title: "平均首响", value: avgFirst.map(SessionHistoryService.formatDuration) ?? "--", sub: "任务启动→首个输出/工具", color: Color.green, index: 1)
-            miniStatTile(icon: "gauge.with.dots.needle.67percent", title: "平均输出速度", value: SessionHistoryService.formatSpeed(avgSpeed), sub: "按有效生成窗口估算", color: secondAccent, index: 2)
-            miniStatTile(icon: "sparkles", title: "技能 / MCP 调用", value: "\(totalSkills) 技能 · \(totalMcp) MCP", sub: "自动识别 SKILL.md 与 mcp__", color: amber, index: 3)
+            miniStatTile(title: "匹配会话", value: "\(list.count) 条", index: 0)
+            miniStatTile(title: "平均首响", value: avgFirst.map(SessionHistoryService.formatDuration) ?? "--", index: 1)
+            miniStatTile(title: "平均输出速度", value: SessionHistoryService.formatSpeed(avgSpeed), index: 2)
+            miniStatTile(title: "技能 / MCP 调用", value: "\(totalSkills) 技能 · \(totalMcp) MCP", index: 3)
         }
     }
 
-    private func miniStatTile(icon: String, title: String, value: String, sub: String, color: Color, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
-                        .frame(width: 24, height: 24)
-                    Image(systemName: icon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(color)
-                }
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+    private func miniStatTile(title: String, value: String, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                .lineLimit(1)
             Text(value)
-                .font(.system(size: 19, weight: .heavy, design: .rounded))
+                .font(.system(size: 20, weight: .bold, design: .monospaced))
                 .monospacedDigit()
                 .lumoNumericRoll()
-                .foregroundStyle(color)
+                .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.76)
-            Text(sub)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 15, tint: color)
-        .lumoCardHover(cornerRadius: 15, tint: color)
+        .surfaceCard(cornerRadius: 14)
         .lumoStagger(index: index)
     }
 
     private var filterControlsRow: some View {
-        VStack(spacing: 7) {
-            // 第一行：弹性搜索框 + 项目筛选 + 审核开关 + 刷新（绝不超宽溢出！）
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    if snapshotMode {
-                        Text("全文检索提示词、项目、技能名或 MCP…")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    } else {
-                        TextField("全文检索提示词、项目、技能名或 MCP…", text: $searchText)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 11.5))
-                        if !searchText.isEmpty {
-                            Button(action: { searchText = "" }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6.5)
-                .frame(minWidth: 140, maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
-                        )
-                )
-
-                if !snapshotMode {
-                    Menu {
-                        ForEach(allProjects, id: \.self) { proj in
-                            Button(proj) { projectFilter = proj }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(accent)
-                            Text(projectFilter)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
-                                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
-                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-
-                Button(action: { showSubagents.toggle() }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: showSubagents ? "eye.fill" : "eye.slash")
-                            .font(.system(size: 9.5))
-                        Text(showSubagents ? "含子审核" : "隐藏审核")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(showSubagents ? accent : .secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(
-                        Capsule()
-                            .fill(showSubagents ? accent.opacity(0.14) : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)))
-                            .overlay(Capsule().strokeBorder((showSubagents ? accent : Color.primary).opacity(showSubagents ? 0.28 : 0.08), lineWidth: 0.7))
-                    )
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("切换是否显示 Guardian 自动审核等子任务线程")
-
-                Button(action: { model.refreshSessionRecords(force: true) }) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            Circle()
-                                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
-                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("重新扫描本地会话日志")
-            }
-
-            // 第二行：排序分段胶囊 + 实时匹配汇总（永远舒展不拥挤）
-            HStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    ForEach(SessionSortOption.allCases, id: \.self) { opt in
-                        let sel = sortOption == opt
-                        Button(action: { sortOption = opt }) {
-                            Text(opt.rawValue)
-                                .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .foregroundStyle(sel ? (colorScheme == .dark ? Color.white : accent) : Color.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule().fill(sel
-                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.98))
-                                        : Color.clear)
-                                    .shadow(color: sel ? accent.opacity(0.12) : .clear, radius: 3, y: 1)
-                                )
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                if snapshotMode {
+                    Text("全文检索提示词、项目、技能名或 MCP…")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(CodexPalette.subtleText(colorScheme))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                } else {
+                    TextField("全文检索提示词、项目、技能名或 MCP…", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !searchText.isEmpty {
+                        Button(action: { searchText = "" }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(CodexPalette.subtleText(colorScheme))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(2.5)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minWidth: 160, maxWidth: .infinity)
+            .background(
+                Capsule()
+                    .fill(CodexPalette.insetBg(colorScheme))
+                    .overlay(Capsule().strokeBorder(CodexPalette.border(colorScheme), lineWidth: 0.75))
+            )
+
+            if !snapshotMode {
+                Menu {
+                    ForEach(allProjects, id: \.self) { proj in
+                        Button(proj) { projectFilter = proj }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(projectFilter)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(CodexPalette.primaryInk(colorScheme))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6.5)
+                    .background(
+                        Capsule()
+                            .fill(CodexPalette.cardBg(colorScheme))
+                            .overlay(Capsule().strokeBorder(CodexPalette.border(colorScheme), lineWidth: 0.85))
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+
+            Button(action: { showSubagents.toggle() }) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(showSubagents ? CodexPalette.emerald(colorScheme) : CodexPalette.subtleText(colorScheme))
+                        .frame(width: 6, height: 6)
+                    Text(showSubagents ? "含子审核" : "隐藏审核")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6.5)
                 .background(
                     Capsule()
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.58))
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7))
+                        .fill(CodexPalette.cardBg(colorScheme))
+                        .overlay(Capsule().strokeBorder(CodexPalette.border(colorScheme), lineWidth: 0.85))
                 )
-                .fixedSize()
-
-                Spacer(minLength: 4)
-
-                Text("显示 \(filteredSessions.count) / \(model.sessionRecords.count) 条")
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("切换是否显示 Guardian 自动审核等子任务线程")
+
+            HStack(spacing: 2) {
+                ForEach(SessionSortOption.allCases, id: \.self) { opt in
+                    let sel = sortOption == opt
+                    Button(action: { sortOption = opt }) {
+                        Text(opt.rawValue)
+                            .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(sel ? onAccent : CodexPalette.mutedText(colorScheme))
+                            .padding(.horizontal, 9.5)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(sel ? accent : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Capsule().fill(CodexPalette.insetBg(colorScheme)))
+            .fixedSize()
         }
     }
 
@@ -329,89 +276,65 @@ struct SessionExplorerPaneView: View {
             selectedSessionId = s.id
             loadTranscriptFor(s)
         }) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
                     Text(s.title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(TokenStatsService.formatUSD(s.estimatedCostUSD))
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(isSelected ? accent : Color.primary)
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                 }
 
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text(s.projectName)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(accent.opacity(0.12)))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(CodexPalette.insetBg(colorScheme)))
                         .lineLimit(1)
                     Text(s.model)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(CodexPalette.mutedText(colorScheme))
                         .lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(AppFormat.shortResetDate(s.endedAt))
-                        .font(.system(size: 9))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                    if !s.skills.isEmpty || !s.mcpServers.isEmpty {
+                        Text("技能 \(s.skills.count) · MCP \(s.mcpServers.count)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                            .lineLimit(1)
+                    }
                 }
 
-                HStack(spacing: 8) {
-                    Text("\(TokenStatsService.formatTokens(s.totalTokens))")
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                Divider().overlay(CodexPalette.border(colorScheme))
+
+                HStack(spacing: 6) {
+                    Text(TokenStatsService.formatTokens(s.totalTokens))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CodexPalette.mutedText(colorScheme))
                     if let fr = s.avgFirstResponseSeconds {
-                        Text("首响 \(SessionHistoryService.formatDuration(fr))")
-                            .font(.system(size: 9.5, design: .rounded))
+                        Text("· 首响 \(SessionHistoryService.formatDuration(fr))")
+                            .font(.system(size: 10.5, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(CodexPalette.mutedText(colorScheme))
                     }
                     if let spd = s.outputTokensPerSecond {
-                        Text(SessionHistoryService.formatSpeed(spd))
-                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                        Text("· \(SessionHistoryService.formatSpeed(spd))")
+                            .font(.system(size: 10.5, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(Color.green)
+                            .foregroundStyle(CodexPalette.mutedText(colorScheme))
                     }
-                    Spacer(minLength: 2)
-                    if !s.skills.isEmpty {
-                        Text("技能 \(s.skills.count)")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Color.purple)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.purple.opacity(0.13)))
-                    }
-                    if !s.mcpServers.isEmpty {
-                        Text("MCP \(s.mcpServers.count)")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(amber)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(amber.opacity(0.14)))
-                    }
+                    Spacer(minLength: 0)
                 }
             }
-            .padding(.leading, isSelected ? 13 : 10)
-            .padding(.trailing, 10)
-            .padding(.vertical, 10)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(model.activeSkin.swatchGradient)
-                        .frame(width: 3.5)
-                        .padding(.vertical, 9)
-                        .padding(.leading, 4)
-                }
-            }
-            .surfaceCard(cornerRadius: 13, highlighted: isSelected, tint: isSelected ? accent : nil)
-            .lumoCardHover(cornerRadius: 13, tint: accent)
+            .surfaceCard(cornerRadius: 14, highlighted: isSelected)
         }
         .buttonStyle(.plain)
     }
@@ -431,274 +354,260 @@ struct SessionExplorerPaneView: View {
     }
 
     private func sessionDetailInner(_ s: SessionRecord, acctName: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // 标题 + 操作按钮（首行） + 完整元信息胶囊条（次行全宽，彻底杜绝 "📁 } · 账... · gp..." 乱码截断！）
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 8) {
+        // 单张完整统一的纯白/炭黑发丝线详情主卡（内部子格全部无框浅灰，彻底告别“框套框”拥挤感！）
+        VStack(alignment: .leading, spacing: 18) {
+            // 顶部标题 + 胶囊导出按钮 + 全宽元信息胶囊
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     Text(s.title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                         .lineLimit(2)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Button(action: { copyMarkdown(for: s, accountName: acctName) }) {
-                            Label("复制 MD", systemImage: "doc.on.doc")
-                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("复制 MD")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(CodexPalette.primaryInk(colorScheme))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule()
+                                        .fill(CodexPalette.cardBg(colorScheme))
+                                        .overlay(Capsule().strokeBorder(CodexPalette.border(colorScheme), lineWidth: 0.9))
+                                )
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
 
                         Button(action: { exportMarkdownFile(for: s, accountName: acctName) }) {
-                            Label("导出复盘", systemImage: "square.and.arrow.up")
-                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("导出复盘")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(onAccent)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(accent))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                     }
                     .fixedSize()
                 }
 
-                // 独立全宽元信息标签行：每个字段完整可读
                 HStack(spacing: 6) {
-                    metaChip(icon: "folder.fill", text: s.projectName, color: accent)
-                    metaChip(icon: "person.fill", text: acctName, color: secondAccent)
-                    metaChip(icon: "cpu", text: s.model, color: .purple)
+                    Text(s.projectName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(onAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(accent))
+                        .lineLimit(1)
+                    metaNeutralChip(acctName)
+                    metaNeutralChip(s.model, mono: true)
                     if !s.originator.isEmpty {
-                        metaChip(icon: "desktopcomputer", text: s.originator, color: .secondary)
+                        metaNeutralChip(s.originator)
                     }
                     Spacer(minLength: 0)
                 }
 
                 if let banner = exportBanner {
                     Text(banner)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.green)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(CodexPalette.emerald(colorScheme))
                 }
             }
-            .padding(16)
-            .surfaceCard(cornerRadius: 15, highlighted: true, tint: accent)
 
-            // 6 宫格核心效率指标（留白舒展）
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
+            // 6 枚无框浅灰子格（3×2 网格，零多余描边）
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
                     detailMetricBox(
-                        icon: "bolt.fill", title: "响应时间（首响）",
+                        title: "响应时间",
                         value: s.avgFirstResponseSeconds.map(SessionHistoryService.formatDuration) ?? "--",
-                        sub: s.minFirstResponseSeconds.map { "最快 \(SessionHistoryService.formatDuration($0)) · \(s.turnCount) 轮" } ?? "共 \(s.turnCount) 轮交互",
-                        color: Color.green
+                        sub: s.minFirstResponseSeconds.map { "最快 \(SessionHistoryService.formatDuration($0)) · \(s.turnCount) 轮" } ?? "共 \(s.turnCount) 轮"
                     )
                     detailMetricBox(
-                        icon: "timer", title: "单轮平均耗时",
+                        title: "单轮平均耗时",
                         value: s.avgTurnDurationSeconds.map(SessionHistoryService.formatDuration) ?? "--",
-                        sub: s.maxTurnDurationSeconds.map { "最长单轮 \(SessionHistoryService.formatDuration($0))" } ?? "含工具调用等待",
-                        color: accent
+                        sub: s.maxTurnDurationSeconds.map { "最长 \(SessionHistoryService.formatDuration($0))" } ?? "含工具等待"
                     )
                     detailMetricBox(
-                        icon: "clock.fill", title: "持续时间",
+                        title: "持续时间",
                         value: SessionHistoryService.formatDuration(s.activeDurationSeconds),
-                        sub: "总跨度 \(SessionHistoryService.formatDuration(s.wallDurationSeconds))",
-                        color: secondAccent
+                        sub: "总跨度 \(SessionHistoryService.formatDuration(s.wallDurationSeconds))"
                     )
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     detailMetricBox(
-                        icon: "gauge.with.dots.needle.67percent", title: "Token 速度",
+                        title: "Token 速度",
                         value: SessionHistoryService.formatSpeed(s.outputTokensPerSecond),
-                        sub: "总吞吐 \(SessionHistoryService.formatSpeed(s.totalTokensPerSecond))",
-                        color: Color.purple
+                        sub: "吞吐 \(SessionHistoryService.formatSpeed(s.totalTokensPerSecond))"
                     )
                     detailMetricBox(
-                        icon: "number.square.fill", title: "Token 消耗",
+                        title: "Token 消耗",
                         value: TokenStatsService.formatTokens(s.totalTokens),
-                        sub: "输出 \(TokenStatsService.formatTokens(s.outputTokens)) · 缓存 \(s.cacheHitRate.map { "\($0)%" } ?? "--")",
-                        color: accent
+                        sub: "输出 \(TokenStatsService.formatTokens(s.outputTokens)) · 缓存 \(s.cacheHitRate.map { "\($0)%" } ?? "--")"
                     )
                     detailMetricBox(
-                        icon: "dollarsign.circle.fill", title: "API 折算价值",
-                        value: "\(TokenStatsService.formatUSD(s.estimatedCostUSD))",
-                        sub: "\(TokenStatsService.formatCNY(s.estimatedCostUSD)) · 缓存省 \(TokenStatsService.formatUSD(s.cacheSavedUSD))",
-                        color: amber
+                        title: "API 折算价值",
+                        value: TokenStatsService.formatUSD(s.estimatedCostUSD),
+                        sub: "\(TokenStatsService.formatCNY(s.estimatedCostUSD)) · 省 \(TokenStatsService.formatUSD(s.cacheSavedUSD))"
                     )
                 }
             }
 
-            // 调用技能 + MCP + 高频工具
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color.purple)
-                        Text("调用技能")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if !s.sortedSkills.isEmpty {
-                            Text("\(s.sortedSkills.count) 项")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color.purple)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.purple.opacity(0.13)))
-                        }
+            // 合并式「调用技能 / MCP 与工具」分段 Tab（官方 Codex 技能紫克制微点缀）
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 2) {
+                    Button(action: { detailToolTab = 0 }) {
+                        Text("调用技能 (\(s.sortedSkills.count))")
+                            .font(.system(size: 11, weight: detailToolTab == 0 ? .semibold : .medium))
+                            .foregroundStyle(detailToolTab == 0 ? onAccent : CodexPalette.mutedText(colorScheme))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(detailToolTab == 0 ? accent : Color.clear))
                     }
+                    .buttonStyle(.plain)
+
+                    Button(action: { detailToolTab = 1 }) {
+                        Text("MCP 与工具 (\(s.totalToolCallCount))")
+                            .font(.system(size: 11, weight: detailToolTab == 1 ? .semibold : .medium))
+                            .foregroundStyle(detailToolTab == 1 ? onAccent : CodexPalette.mutedText(colorScheme))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(detailToolTab == 1 ? accent : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(3)
+                .background(Capsule().fill(CodexPalette.insetBg(colorScheme)))
+
+                if detailToolTab == 0 {
                     if s.sortedSkills.isEmpty {
                         Text("本会话未显式加载 SKILL.md")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(CodexPalette.subtleText(colorScheme))
                     } else {
-                        FlowTagsWrap(items: s.sortedSkills.map { "\($0.name) ×\($0.count)" }, color: .purple)
+                        FlowTagsWrap(
+                            items: s.sortedSkills.map { "• \($0.name) ×\($0.count)" },
+                            color: CodexPalette.skillViolet(colorScheme),
+                            bgColor: CodexPalette.skillVioletBg(colorScheme)
+                        )
+                    }
+                } else {
+                    if s.sortedMcpServers.isEmpty && s.sortedToolCalls.isEmpty {
+                        Text("无 MCP 与工具调用记录")
+                            .font(.system(size: 11))
+                            .foregroundStyle(CodexPalette.subtleText(colorScheme))
+                    } else {
+                        let mcpItems = s.sortedMcpServers.map { "MCP:\($0.name) ×\($0.count)" }
+                        let toolItems = s.sortedToolCalls.prefix(10).map { "\($0.name) ×\($0.count)" }
+                        FlowTagsWrap(
+                            items: mcpItems + toolItems,
+                            color: CodexPalette.primaryInk(colorScheme),
+                            bgColor: CodexPalette.insetBg(colorScheme)
+                        )
                     }
                 }
-                .padding(12)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .surfaceCard(cornerRadius: 13, tint: .purple)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "puzzlepiece.extension.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(amber)
-                        Text("MCP 与工具")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(s.totalToolCallCount) 次")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(amber)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(amber.opacity(0.15)))
-                    }
-                    if !s.sortedMcpServers.isEmpty {
-                        FlowTagsWrap(items: s.sortedMcpServers.map { "MCP:\($0.name) ×\($0.count)" }, color: amber)
-                    }
-                    if s.sortedToolCalls.isEmpty {
-                        Text("无工具调用记录")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        let toolLabels = s.sortedToolCalls.prefix(8).map { "\($0.name) ×\($0.count)" }
-                        FlowTagsWrap(items: toolLabels, color: accent)
-                    }
-                }
-                .padding(12)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .surfaceCard(cornerRadius: 13, tint: amber)
             }
 
-            // 对话摘录预览
-            VStack(alignment: .leading, spacing: 7) {
+            // 对话内容预览（极简浅灰内嵌框）
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("对话内容预览")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                     Spacer()
                     Text("日志体积 \(CodexCleanerService.formatBytes(s.fileSizeBytes))")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(CodexPalette.subtleText(colorScheme))
                 }
 
-                if transcriptLoading {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text("正在流式提取对话内容…")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                } else if transcript.isEmpty {
-                    Text(s.firstUserPrompt.isEmpty ? "暂无可预览的文本对话（可能是纯工具或系统审核线程）" : s.firstUserPrompt)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(transcript.prefix(snapshotMode ? 4 : 24))) { msg in
+                VStack(alignment: .leading, spacing: 10) {
+                    if transcriptLoading {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("正在流式提取对话内容…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                        }
+                    } else if transcript.isEmpty {
+                        Text(s.firstUserPrompt.isEmpty ? "暂无可预览的文本对话（可能是纯工具或系统审核线程）" : s.firstUserPrompt)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                    } else {
+                        ForEach(Array(transcript.prefix(snapshotMode ? 4 : 20))) { msg in
                             let isUser = msg.role == "user"
-                            VStack(alignment: .leading, spacing: 2.5) {
-                                HStack(spacing: 5) {
-                                    Text(isUser ? "用户" : "Codex")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(isUser ? accent : Color.green)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(isUser ? "开发者指令" : "Codex 响应摘要")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(isUser ? CodexPalette.primaryInk(colorScheme) : CodexPalette.mutedText(colorScheme))
                                     if let ts = msg.timestamp {
                                         Text(AppFormat.time(Date(timeIntervalSince1970: ts)))
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.tertiary)
+                                            .font(.system(size: 9.5, design: .monospaced))
+                                            .foregroundStyle(CodexPalette.subtleText(colorScheme))
                                     }
                                 }
                                 Text(msg.text)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.primary.opacity(0.9))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(CodexPalette.primaryInk(colorScheme).opacity(0.88))
                                     .lineLimit(snapshotMode ? 3 : 8)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-                                isUser ? accent.opacity(colorScheme == .dark ? 0.14 : 0.08) : Color.primary.opacity(0.04)
-                            ))
+                            if msg.id != transcript.prefix(snapshotMode ? 4 : 20).last?.id {
+                                Divider().overlay(CodexPalette.border(colorScheme))
+                            }
                         }
                     }
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(CodexPalette.insetBg(colorScheme))
+                )
             }
-            .padding(12)
-            .surfaceCard(cornerRadius: 12)
         }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 16)
     }
 
-    private func metaChip(icon: String, text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(color)
-            Text(text)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(color == .secondary ? Color.secondary : color)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 3)
-        .background(
-            Capsule()
-                .fill(color.opacity(colorScheme == .dark ? 0.16 : 0.10))
-                .overlay(Capsule().strokeBorder(color.opacity(0.18), lineWidth: 0.6))
-        )
+    private func metaNeutralChip(_ text: String, mono: Bool = false) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium, design: mono ? .monospaced : .default))
+            .foregroundStyle(CodexPalette.mutedText(colorScheme))
+            .lineLimit(1)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(CodexPalette.insetBg(colorScheme)))
     }
 
-    private func detailMetricBox(icon: String, title: String, value: String, sub: String, color: Color) -> some View {
+    private func detailMetricBox(title: String, value: String, sub: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5.5) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
-                        .frame(width: 20, height: 20)
-                    Image(systemName: icon)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(color)
-                }
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(CodexPalette.mutedText(colorScheme))
+                .lineLimit(1)
             Text(value)
-                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                .font(.system(size: 18, weight: .bold, design: .monospaced))
                 .monospacedDigit()
                 .lumoNumericRoll()
-                .foregroundStyle(.primary)
+                .foregroundStyle(CodexPalette.primaryInk(colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(sub)
-                .font(.system(size: 9.5))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(CodexPalette.subtleText(colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 14, tint: color)
-        .lumoCardHover(cornerRadius: 14, tint: color)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(CodexPalette.insetBg(colorScheme))
+        )
     }
 
     private func loadTranscriptFor(_ s: SessionRecord) {
@@ -751,18 +660,19 @@ struct SessionExplorerPaneView: View {
 private struct FlowTagsWrap: View {
     let items: [String]
     let color: Color
+    var bgColor: Color? = nil
 
     var body: some View {
-        let cols = [GridItem(.adaptive(minimum: 86, maximum: 180), spacing: 5, alignment: .leading)]
-        LazyVGrid(columns: cols, alignment: .leading, spacing: 5) {
+        let cols = [GridItem(.adaptive(minimum: 110, maximum: 220), spacing: 6, alignment: .leading)]
+        LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
             ForEach(items, id: \.self) { label in
                 Text(label)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(color)
                     .lineLimit(1)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(color.opacity(0.12)))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(bgColor ?? color.opacity(0.12)))
             }
         }
     }

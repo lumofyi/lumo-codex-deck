@@ -57,9 +57,63 @@ private struct VisualEffectRepresentable: NSViewRepresentable {
     }
 }
 
-/// 面板内内容卡片材质（3.0 Liquid Cockpit 精雕版）：
-/// - 在柔和液态氛围画布上浮起清晰高对比度磨砂白/深蓝玻璃面；
-/// - 顶部 1px 折光高光边（Specular Top Rim）+ 柔和景深双层投影，彻底告别平面灰框。
+/// OpenAI Codex Desktop 原生同源设计令牌（严格对齐 Stitch `DESIGN.md` 浅色画廊白 & 深色丝绒炭黑双态规范）
+enum CodexPalette {
+    static func canvasBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.094, green: 0.094, blue: 0.094) : Color.white // #181818 / #FFFFFF
+    }
+    static func sidebarBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.078, green: 0.078, blue: 0.078) : Color(red: 0.969, green: 0.969, blue: 0.969) // #141414 / #F7F7F7
+    }
+    static func sidebarSelectedBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.141, green: 0.141, blue: 0.141) : Color(red: 0.918, green: 0.918, blue: 0.918) // #242424 / #EAEAEA
+    }
+    static func cardBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.141, green: 0.141, blue: 0.141) : Color.white // #242424 / #FFFFFF
+    }
+    static func insetBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.118, green: 0.118, blue: 0.118) : Color(red: 0.961, green: 0.961, blue: 0.961) // #1E1E1E / #F5F5F5
+    }
+    static func border(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.085)
+    }
+    static func primaryInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white : Color(red: 0.051, green: 0.051, blue: 0.051) // #FFFFFF / #0D0D0D
+    }
+    static func onPrimary(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.051, green: 0.051, blue: 0.051) : Color.white // #0D0D0D / #FFFFFF
+    }
+    static func mutedText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.62, green: 0.62, blue: 0.62) : Color(red: 0.365, green: 0.365, blue: 0.365) // #9E9E9E / #5D5D5D
+    }
+    static func subtleText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.45, green: 0.45, blue: 0.45) : Color(red: 0.56, green: 0.56, blue: 0.56)
+    }
+    static func emerald(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.251, green: 0.788, blue: 0.467) : Color(red: 0.000, green: 0.635, blue: 0.251) // #40C977 / #00A240
+    }
+    static func emeraldBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.251, green: 0.788, blue: 0.467).opacity(0.14) : Color(red: 0.910, green: 0.969, blue: 0.933) // #E8F7EE
+    }
+    static func crimson(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.980, green: 0.259, blue: 0.243) : Color(red: 0.729, green: 0.149, blue: 0.137) // #FA423E / #BA2623
+    }
+    static func crimsonBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.980, green: 0.259, blue: 0.243).opacity(0.15) : Color(red: 0.992, green: 0.925, blue: 0.925) // #FDECEC
+    }
+    static func skillViolet(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.678, green: 0.482, blue: 0.976) : Color(red: 0.573, green: 0.310, blue: 0.969) // #AD7BF9 / #924FF7
+    }
+    static func skillVioletBg(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.678, green: 0.482, blue: 0.976).opacity(0.16) : Color(red: 0.953, green: 0.925, blue: 0.996) // #F3ECFE
+    }
+    static let skyLink = Color(red: 0.200, green: 0.612, blue: 1.000) // #339CFF
+}
+
+/// 面板内内容卡片材质（Codex 原生同源极简发丝线卡片）：
+/// - 浅色纯净画廊白 `#FFFFFF` + 1px 极淡中性发丝线 `rgba(0,0,0,0.085)`，零厚重阴影；
+/// - 深色中性丝绒炭黑 `#242424` + 1px `rgba(255,255,255,0.09)`，无蓝紫赛博偏色；
+/// - 选中态采用极简 `1.35pt` 主墨色描边（或极淡语义色边），克制干脆。
 struct SurfaceCardModifier: ViewModifier {
     var cornerRadius: CGFloat
     var highlighted: Bool
@@ -68,46 +122,31 @@ struct SurfaceCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
-            ? Color(red: 0.11, green: 0.13, blue: 0.20).opacity(highlighted ? 0.86 : 0.72)
-            : Color.white.opacity(highlighted ? 0.96 : 0.88)
-        let topRim: Color = {
-            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.72 : 0.52) }
-            return colorScheme == .dark ? Color.white.opacity(0.22) : Color.white.opacity(1.0)
-        }()
-        let bottomEdge: Color = {
-            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.36 : 0.24) }
-            return colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.085)
+        let baseFill = CodexPalette.cardBg(colorScheme)
+        let borderColor: Color = {
+            if highlighted {
+                if let tint { return tint.opacity(colorScheme == .dark ? 0.55 : 0.45) }
+                return CodexPalette.primaryInk(colorScheme).opacity(colorScheme == .dark ? 0.85 : 0.82)
+            }
+            return CodexPalette.border(colorScheme)
         }()
 
         content
             .background(
                 ZStack {
                     shape.fill(baseFill)
-                    if let tint {
-                        shape.fill(
-                            LinearGradient(
-                                colors: [
-                                    tint.opacity(colorScheme == .dark ? (highlighted ? 0.20 : 0.10) : (highlighted ? 0.11 : 0.055)),
-                                    tint.opacity(colorScheme == .dark ? 0.04 : 0.015)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                    if let tint, highlighted {
+                        shape.fill(tint.opacity(colorScheme == .dark ? 0.08 : 0.04))
                     }
                 }
             )
             .overlay(
-                shape.strokeBorder(
-                    LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
-                    lineWidth: highlighted ? 1.15 : 0.85
-                )
+                shape.strokeBorder(borderColor, lineWidth: highlighted ? 1.25 : 0.85)
             )
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.34 : 0.20) : (highlighted ? 0.095 : 0.052)),
-                radius: highlighted ? 16 : 8,
-                y: highlighted ? 6 : 3
+                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.22 : 0.0) : (highlighted ? 0.04 : 0.015)),
+                radius: highlighted ? 8 : 3,
+                y: highlighted ? 2 : 1
             )
     }
 }
@@ -332,50 +371,26 @@ struct RadarSweepRing: View {
     }
 }
 
-/// 方案 A 悬浮内嵌圆角毛玻璃侧栏浮岛材质（四边独立圆角悬浮 + 顶部折光亮边 + 景深浮起投影）
+/// Codex 原生同源极简侧栏材质（浅色 `#F7F7F7` / 深色 `#141414` 贴边全高 + 右侧 1px 发丝线）
 struct InsetSidebarSurfaceModifier: ViewModifier {
     let skin: SkinPackage
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let baseFill: Color = colorScheme == .dark
-            ? Color(red: 0.095, green: 0.115, blue: 0.185).opacity(0.84)
-            : Color.white.opacity(0.86)
-        let topRim: Color = colorScheme == .dark ? Color.white.opacity(0.22) : Color.white.opacity(1.0)
-        let bottomEdge: Color = colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.095)
-
         content
             .background(
                 ZStack {
-                    shape.fill(baseFill)
-                    shape.fill(
-                        LinearGradient(
-                            colors: [
-                                skin.accentColor.opacity(colorScheme == .dark ? 0.08 : 0.045),
-                                Color.clear
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    CodexPalette.sidebarBg(colorScheme)
                     if skin.id != "classic" && skin.sidebarOpacity > 0.01 {
-                        shape.fill(skin.sidebarTintColor.opacity(min(0.32, skin.sidebarOpacity)))
+                        skin.sidebarTintColor.opacity(min(0.26, skin.sidebarOpacity))
                     }
                 }
             )
-            .clipShape(shape)
-            .overlay(
-                shape.strokeBorder(
-                    LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1.0
-                )
-            )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.085),
-                radius: 18,
-                y: 6
-            )
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(CodexPalette.border(colorScheme))
+                    .frame(width: 1)
+            }
     }
 }
 

@@ -80,7 +80,7 @@
                             CornerRadius="8" Padding="8,7">
                         <StackPanel Spacing="6">
                             <Grid>
-                                <TextBlock x:Name="SidebarSkinLabel" Text="经典蓝" FontSize="10" FontWeight="SemiBold"
+                                <TextBlock x:Name="SidebarSkinLabel" Text="Codex 原生" FontSize="10" FontWeight="SemiBold"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 <Button x:Name="SidebarAppearanceBtn" Content="◐" Click="OnCycleAppearanceClicked"
                                         HorizontalAlignment="Right" Padding="6,1" FontSize="10" CornerRadius="8"
@@ -849,7 +849,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="3">
-                        <TextBlock x:Name="SkinCenterCurrentTitle" Text="皮肤中心 · 当前：经典蓝" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="SkinCenterCurrentTitle" Text="皮肤中心 · 当前：Codex 原生" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <TextBlock x:Name="SkinCenterStatusText" Text="内置 6 套皮肤 + 8 套云端精选免费皮肤包，支持一键下载安装与零重启切换"
                                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
@@ -1004,7 +1004,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="一键换肤" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock x:Name="SettingsSkinSubtitleText" Text="经典蓝 · 原生液态玻璃"
+                                    <TextBlock x:Name="SettingsSkinSubtitleText" Text="Codex 原生 · OpenAI 原生极简黑白"
                                                Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>

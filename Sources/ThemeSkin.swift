@@ -360,12 +360,12 @@ enum SkinStoreService {
     /// 6 套内置开箱即用皮肤（已升级为完整氛围渐变 + 矢量质感）
     static let builtInSkins: [SkinPackage] = [
         SkinPackage(
-            id: "classic", name: "经典蓝", subtitle: "原生液态玻璃", category: "内置精选",
+            id: "classic", name: "Codex 原生", subtitle: "OpenAI 原生极简黑白", category: "内置精选",
             author: "简光官方", version: "1.0.0", appearance: "system",
-            accentHex: "#0A7AFF", secondaryHex: "#3DA8FF",
-            windowBgStartHex: "#F5F7FA", windowBgMidHex: "#EEF2F8", windowBgEndHex: "#F7F9FC",
-            windowBgOpacity: 0.0, sidebarTintHex: "#E8EDF5", sidebarOpacity: 0.0,
-            cardSurfaceHex: "#FFFFFF", cardSurfaceOpacity: 0.0, cardBorderHex: "#0A7AFF",
+            accentHex: "#0D0D0D", secondaryHex: "#525252",
+            windowBgStartHex: "#FFFFFF", windowBgMidHex: "#FFFFFF", windowBgEndHex: "#F7F7F7",
+            windowBgOpacity: 0.0, sidebarTintHex: "#F7F7F7", sidebarOpacity: 0.0,
+            cardSurfaceHex: "#FFFFFF", cardSurfaceOpacity: 0.0, cardBorderHex: "#181818",
             patternStyle: "none", badgeText: "默认", downloadUrl: nil
         ),
         SkinPackage(
