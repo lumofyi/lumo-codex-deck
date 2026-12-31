@@ -203,6 +203,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var customWallpaperPath: String?
     @Published private(set) var wallpaperOpacity: Double
     @Published private(set) var appearanceMode: AppAppearanceMode
+
+    // GPT Codex 官方桌面端皮肤商店状态
+    @Published private(set) var codexDesktopTheme: CurrentCodexDesktopTheme = CodexThemeService.readCurrentDesktopTheme()
+    @Published private(set) var installedCodexPacks: [CodexThemePack] = []
+    @Published private(set) var storeCodexPacks: [CodexThemePack] = CodexThemeService.bundledStorePacks
+    @Published private(set) var downloadingCodexPackId: String?
+    @Published private(set) var codexSkinCatalogLoading = false
+    @Published var codexSkinStatus: String?
     @Published private(set) var seamlessEngineState: SeamlessEngineState = .inactive
     @Published private(set) var autoRelayStatusText: String?
     @Published private(set) var cliInfo = CodexService.detectCodexCLI()
@@ -517,6 +525,125 @@ final class AppModel: ObservableObject {
         defaults.set(clamped, forKey: wallpaperOpacityKey)
     }
 
+    // MARK: - Official GPT Codex Desktop Skin Store & Applier
+
+    var allInstalledCodexPacks: [CodexThemePack] {
+        CodexThemeService.builtInPacks + installedCodexPacks
+    }
+
+    func isCodexPackInstalled(_ id: String) -> Bool {
+        CodexThemeService.builtInIds.contains(id) || installedCodexPacks.contains(where: { $0.id == id })
+    }
+
+    func refreshCodexSkinStore() {
+        if codexSkinCatalogLoading { return }
+        codexSkinCatalogLoading = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let installed = CodexThemeService.loadInstalledCustomPacks()
+            let res = CodexThemeService.fetchMergedCatalog()
+            let cur = CodexThemeService.readCurrentDesktopTheme(installedPacks: CodexThemeService.builtInPacks + installed)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.installedCodexPacks = installed
+                self.storeCodexPacks = res.packs
+                self.codexDesktopTheme = cur
+                self.codexSkinCatalogLoading = false
+            }
+        }
+    }
+
+    func downloadAndApplyCodexPack(_ pack: CodexThemePack, applyNow: Bool = true) {
+        guard downloadingCodexPackId == nil else { return }
+        downloadingCodexPackId = pack.id
+        codexSkinStatus = "正在下载安装 Codex 皮肤「\(pack.name)」…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = CodexThemeService.downloadAndInstallPack(pack)
+            let updatedInstalled = CodexThemeService.loadInstalledCustomPacks()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.downloadingCodexPackId = nil
+                self.installedCodexPacks = updatedInstalled
+                if applyNow {
+                    self.applyCodexDesktopPack(result.pack, fromCloudDownload: result.fromCloud)
+                } else {
+                    self.codexSkinStatus = "已下载安装 Codex 皮肤「\(result.pack.name)」"
+                }
+            }
+        }
+    }
+
+    func applyCodexDesktopPack(_ pack: CodexThemePack, fromCloudDownload: Bool? = nil) {
+        do {
+            try CodexThemeService.applyToCodexDesktop(pack)
+            codexDesktopTheme = CodexThemeService.readCurrentDesktopTheme(installedPacks: allInstalledCodexPacks)
+            // 同时把官方 codex-theme-v1 导入口令放入剪贴板，方便用户不重启 Codex 时直接粘贴零重启生效
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(pack.codexThemeV1String, forType: .string)
+            let prefix = fromCloudDownload == true ? "已从云端下载并写入" : "已写入"
+            codexSkinStatus = "\(prefix) Codex 官方配置「\(pack.name)」（已备份 config.toml.codexdeck.bak）。重启 Codex 生效，或直接去 Codex「设置 → 外观 → 导入」粘贴口令零重启生效！"
+        } catch {
+            codexSkinStatus = "写入 Codex 皮肤失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func copyCodexThemeV1String(_ pack: CodexThemePack) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(pack.codexThemeV1String, forType: .string)
+        codexSkinStatus = "已复制「\(pack.name)」官方主题口令（codex-theme-v1），在 Codex「设置 → 外观 → 导入」粘贴即可零重启换肤！"
+    }
+
+    func importCodexThemeV1String(_ raw: String, customName: String? = nil) {
+        guard let pack = CodexThemeService.parseCodexThemeV1String(raw, customName: customName) else {
+            codexSkinStatus = "无效的口令格式，请粘贴以 codex-theme-v1: 开头的完整官方主题字符串"
+            return
+        }
+        do {
+            try CodexThemeService.saveInstalledPack(pack)
+            installedCodexPacks = CodexThemeService.loadInstalledCustomPacks()
+            applyCodexDesktopPack(pack)
+        } catch {
+            codexSkinStatus = "保存导入皮肤失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func uninstallCodexCustomPack(_ pack: CodexThemePack) {
+        guard !pack.isBuiltIn else { return }
+        CodexThemeService.uninstallPack(id: pack.id)
+        installedCodexPacks = CodexThemeService.loadInstalledCustomPacks()
+        codexSkinStatus = "已卸载 Codex 皮肤「\(pack.name)」"
+    }
+
+    func resetCodexDesktopThemeToDefault() {
+        do {
+            try CodexThemeService.resetCodexDesktopToDefault()
+            codexDesktopTheme = CodexThemeService.readCurrentDesktopTheme(installedPacks: allInstalledCodexPacks)
+            codexSkinStatus = "已恢复 Codex 桌面端为官方原生默认外观（重启 Codex 后生效）"
+        } catch {
+            codexSkinStatus = "恢复失败：\(AppFormat.shortMessage(error.localizedDescription))"
+        }
+    }
+
+    func restartCodexDesktopForSkin() {
+        if seamlessModeEnabled && isSeamlessHotSwitchActive {
+            // 无感模式下通过重启桌面端并自动连回无感通道，不丢本地配置
+            activateSeamlessDesktopChannel(restartIfAlreadyRunning: true)
+            codexSkinStatus = "正在重启 Codex 桌面端并重连无感通道，新皮肤马上生效…"
+            return
+        }
+        codexSkinStatus = "正在重启 ChatGPT / Codex 桌面端以加载新皮肤…"
+        restartChatGPT { [weak self] ok, err in
+            DispatchQueue.main.async {
+                if ok {
+                    self?.codexSkinStatus = "Codex 桌面端已重启，新皮肤已正式生效！"
+                } else {
+                    self?.codexSkinStatus = "重启提示：\(err?.localizedDescription ?? "请手动重启 ChatGPT / Codex 应用")"
+                }
+            }
+        }
+    }
+
     func setAppearanceMode(_ mode: AppAppearanceMode) {
         guard appearanceMode != mode else { return }
         appearanceMode = mode
@@ -665,6 +792,9 @@ final class AppModel: ObservableObject {
         customWallpaperPath = defaults.string(forKey: customWallpaperPathKey)
         let rawWpOp = defaults.double(forKey: wallpaperOpacityKey)
         wallpaperOpacity = rawWpOp > 0.05 ? min(0.60, rawWpOp) : 0.28
+        let savedCodexPacks = CodexThemeService.loadInstalledCustomPacks()
+        installedCodexPacks = savedCodexPacks
+        codexDesktopTheme = CodexThemeService.readCurrentDesktopTheme(installedPacks: CodexThemeService.builtInPacks + savedCodexPacks)
         appearanceMode = AppAppearanceMode(rawValue: defaults.string(forKey: appearanceModeKey) ?? "") ?? .system
         autoRelayTimestamps = (defaults.array(forKey: autoRelayTimestampsKey) as? [TimeInterval]) ?? []
         let initialPlist = FileManager.default.homeDirectoryForCurrentUser

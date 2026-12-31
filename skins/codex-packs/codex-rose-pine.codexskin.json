@@ -1,0 +1,19 @@
+{
+  "id": "codex-rose-pine",
+  "name": "玫瑰松林 · Rosé Pine",
+  "subtitle": "暗紫丝绒夜色 · 珊瑚粉点缀与薰衣草技能色",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "dark",
+  "codeThemeId": "rose-pine",
+  "accent": "#EB6F92",
+  "surface": "#191724",
+  "ink": "#E0DEF4",
+  "contrast": 58,
+  "opaqueWindows": false,
+  "diffAdded": "#9CCFD8",
+  "diffRemoved": "#EB6F92",
+  "skill": "#C4A7E7",
+  "badgeText": "设计师最爱"
+}

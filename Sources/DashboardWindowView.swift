@@ -198,7 +198,7 @@ struct DashboardWindowView: View {
                 sidebarNavItem(.cleaner, badge: nil)
                 sidebarNavItem(.config, badge: nil)
                 sidebarNavItem(.health, badge: (model.healthReport?.issueCount ?? 0) > 0 ? "\(model.healthReport?.issueCount ?? 0)" : nil)
-                sidebarNavItem(.skins, badge: "\(model.allInstalledSkins.count)")
+                sidebarNavItem(.skins, badge: "\(model.allInstalledCodexPacks.count)")
                 sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
             }
             .padding(.horizontal, 10)

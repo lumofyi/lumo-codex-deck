@@ -1862,7 +1862,11 @@ struct SkinCenterPaneView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
+    @State private var activeTab: Int = 0 // 0 = GPT Codex 官方皮肤（默认首屏）, 1 = 本工具外观皮肤
     @State private var selectedCategory: String = "全部"
+    @State private var showImportV1Sheet: Bool = false
+    @State private var importV1Name: String = ""
+    @State private var importV1Code: String = ""
 
     private var accent: Color { model.activeSkin.accentColor }
     private let categories = ["全部", "极客暗黑", "治愈浅色", "国风雅韵"]
@@ -1873,22 +1877,377 @@ struct SkinCenterPaneView: View {
         }
     }
 
+    private var filteredCodexStorePacks: [CodexThemePack] {
+        model.storeCodexPacks.filter { p in
+            selectedCategory == "全部" || p.category == selectedCategory
+        }
+    }
+
     var body: some View {
         Group {
             if snapshotMode {
-                skinCenterContent.padding(16)
+                VStack(alignment: .leading, spacing: 12) {
+                    skinModeSwitcherBar
+                    if activeTab == 0 {
+                        codexSkinsCenterContent
+                    } else {
+                        skinCenterContent
+                    }
+                }
+                .padding(16)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
-                    skinCenterContent.padding(16)
+                    VStack(alignment: .leading, spacing: 12) {
+                        skinModeSwitcherBar
+                        if activeTab == 0 {
+                            codexSkinsCenterContent
+                        } else {
+                            skinCenterContent
+                        }
+                    }
+                    .padding(16)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             if !snapshotMode {
+                model.refreshCodexSkinStore()
                 model.refreshSkinCatalog()
             }
         }
+    }
+
+    private var skinModeSwitcherBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 3) {
+                Button(action: { activeTab = 0 }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles.rectangle.stack.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("GPT Codex 官方皮肤")
+                            .font(.system(size: 11.5, weight: activeTab == 0 ? .semibold : .medium))
+                    }
+                    .foregroundStyle(activeTab == 0 ? Color.white : Color.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(activeTab == 0 ? accent : Color.clear))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: { activeTab = 1 }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "macwindow")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("本工具外观皮肤")
+                            .font(.system(size: 11.5, weight: activeTab == 1 ? .semibold : .medium))
+                    }
+                    .foregroundStyle(activeTab == 1 ? Color.white : Color.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(activeTab == 1 ? accent : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(3)
+            .background(Capsule().fill(Color.primary.opacity(0.065)))
+
+            Spacer()
+
+            Text(activeTab == 0
+                 ? "官方 config.toml [desktop] + codex-theme-v1 协议 · 零改包、零封号风险"
+                 : "支持自选毛玻璃壁纸与 .lumoskin.json 皮肤包")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: - Tab 0: Official GPT Codex Desktop Skins Store
+
+    private var codexSkinsCenterContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            codexCurrentThemeHeroCard
+
+            if showImportV1Sheet {
+                codexImportV1Card
+            }
+
+            if let status = model.codexSkinStatus {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.green)
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .surfaceCard(cornerRadius: 10, highlighted: true, tint: .green)
+            }
+
+            // 已安装 Codex 皮肤（内置 6 套 + 已下载/导入）
+            VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                    Label("已安装 Codex 皮肤（\(model.allInstalledCodexPacks.count) 套）", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("点「应用到 Codex」写入官方配置，或点「口令」在 Codex 设置→外观→导入直接粘贴")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+
+                let cols = [GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 10)]
+                LazyVGrid(columns: cols, spacing: 10) {
+                    ForEach(model.allInstalledCodexPacks) { pack in
+                        codexThemePackCard(pack: pack, isStoreCard: false)
+                    }
+                }
+            }
+
+            // 云端精选 Codex 皮肤商店（免费下载安装）
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Label("GPT Codex 精选皮肤商店（免费下载安装）", systemImage: "bag.fill")
+                        .font(.system(size: 13, weight: .semibold))
+
+                    HStack(spacing: 2) {
+                        ForEach(categories, id: \.self) { cat in
+                            let sel = selectedCategory == cat
+                            Button(action: { selectedCategory = cat }) {
+                                Text(cat)
+                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
+                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
+                                        : Color.clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                    Spacer(minLength: 4)
+
+                    Button(action: { model.refreshCodexSkinStore() }) {
+                        Label(model.codexSkinCatalogLoading ? "同步中…" : "同步云端商店", systemImage: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.codexSkinCatalogLoading)
+                }
+
+                let storeCols = [GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 10)]
+                LazyVGrid(columns: storeCols, spacing: 10) {
+                    ForEach(filteredCodexStorePacks) { pack in
+                        codexThemePackCard(pack: pack, isStoreCard: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private var codexCurrentThemeHeroCard: some View {
+        let cur = model.codexDesktopTheme
+        let curPack = cur.matchedPackId.flatMap { id in model.allInstalledCodexPacks.first(where: { $0.id == id }) }
+            ?? CodexThemePack(
+                id: "current", name: cur.matchedPackName ?? "当前 Codex 外观", subtitle: "",
+                category: "", author: "", version: "1.0",
+                variant: cur.appearanceTheme == "light" ? "light" : "dark",
+                codeThemeId: cur.codeThemeId,
+                accent: cur.accent ?? "#339CFF",
+                surface: cur.surface ?? (cur.appearanceTheme == "light" ? "#FFFFFF" : "#181818"),
+                ink: cur.ink ?? (cur.appearanceTheme == "light" ? "#1A1C1F" : "#FFFFFF"),
+                contrast: 58, opaqueWindows: true,
+                diffAdded: "#40C977", diffRemoved: "#FA423E", skill: "#AD7BF9",
+                badgeText: nil, downloadUrl: nil
+            )
+
+        return HStack(spacing: 14) {
+            MiniCodexPreview(pack: curPack)
+                .frame(width: 152, height: 90)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(cur.matchedPackName ?? "Codex 官方当前配置")
+                        .font(.system(size: 15.5, weight: .bold))
+                    Text("代码高亮: \(cur.codeThemeId)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(accent.opacity(0.14)))
+                    Text(cur.appearanceTheme == "light" ? "浅色" : (cur.appearanceTheme == "dark" ? "暗黑" : "跟随系统"))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+
+                Text("直接管理你本机 ChatGPT / Codex 桌面端的官方界面与代码配色（~/.codex/config.toml），写前自动备份。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button(action: { model.restartCodexDesktopForSkin() }) {
+                        Label("重启 Codex 立即生效", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.small)
+
+                    Button(action: { withAnimation(.easeOut(duration: 0.15)) { showImportV1Sheet.toggle() } }) {
+                        Label("导入 codex-theme-v1 口令", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("恢复官方默认") { model.resetCodexDesktopThemeToDefault() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(.top, 2)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .surfaceCard(cornerRadius: 14, highlighted: true, tint: accent)
+    }
+
+    private var codexImportV1Card: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("粘贴官方 codex-theme-v1 主题口令", systemImage: "doc.on.clipboard")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button("关闭") { showImportV1Sheet = false }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                TextField("自定义名称（可选，如 赛博蓝）", text: $importV1Name)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .frame(width: 210)
+                TextField("粘贴 codex-theme-v1:{\"codeThemeId\":...}", text: $importV1Code)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                Button("安装并应用") {
+                    model.importCodexThemeV1String(importV1Code, customName: importV1Name)
+                    importV1Code = ""
+                    importV1Name = ""
+                    showImportV1Sheet = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(importV1Code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12)
+        .surfaceCard(cornerRadius: 12)
+    }
+
+    private func codexThemePackCard(pack: CodexThemePack, isStoreCard: Bool) -> some View {
+        let isApplied = model.codexDesktopTheme.matchedPackId == pack.id
+        let isInstalled = model.isCodexPackInstalled(pack.id)
+        let isDownloading = model.downloadingCodexPackId == pack.id
+
+        return VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                MiniCodexPreview(pack: pack)
+                    .frame(height: 88)
+                if isApplied {
+                    Label("Codex 已应用", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(pack.accentColor))
+                        .padding(6)
+                } else if let badge = pack.badgeText {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.black.opacity(0.50)))
+                        .padding(6)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(pack.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(pack.isDark ? "暗黑" : "浅色")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+                Text(pack.subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 5) {
+                if isInstalled {
+                    Button(action: { model.applyCodexDesktopPack(pack) }) {
+                        Text(isApplied ? "重新写入 Codex" : "应用到 Codex")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(pack.accentColor)
+                    .controlSize(.small)
+                } else {
+                    Button(action: { model.downloadAndApplyCodexPack(pack, applyNow: true) }) {
+                        Label(isDownloading ? "下载中…" : "下载并安装", systemImage: "arrow.down.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(pack.accentColor)
+                    .controlSize(.small)
+                    .disabled(isDownloading)
+                }
+
+                Button(action: { model.copyCodexThemeV1String(pack) }) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("复制官方 codex-theme-v1 口令（在 Codex 设置→外观→导入直接粘贴，零重启生效）")
+
+                if !isStoreCard && !pack.isBuiltIn {
+                    Button(action: { model.uninstallCodexCustomPack(pack) }) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("卸载该已下载皮肤包")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13, highlighted: isApplied, tint: isApplied ? pack.accentColor : nil)
     }
 
     private var skinCenterContent: some View {
@@ -2278,6 +2637,76 @@ private struct MiniWindowPreview: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(skin.cardBorderColor.opacity(0.35), lineWidth: 0.8)
+        )
+    }
+}
+
+/// 真实还原 GPT Codex 桌面端效果的迷你预览图（展示 surface 底色、ink 文字色、accent 高亮按钮、diffAdded/diffRemoved 代码差异与 skill 技能标签色）
+private struct MiniCodexPreview: View {
+    let pack: CodexThemePack
+
+    var body: some View {
+        ZStack {
+            pack.surfaceColor
+            HStack(spacing: 5) {
+                // 模拟 Codex 左侧线程列表
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 2.5) {
+                        Circle().fill(Color.red.opacity(0.8)).frame(width: 4, height: 4)
+                        Circle().fill(Color.yellow.opacity(0.8)).frame(width: 4, height: 4)
+                        Circle().fill(Color.green.opacity(0.8)).frame(width: 4, height: 4)
+                    }
+                    RoundedRectangle(cornerRadius: 2).fill(pack.accentColor.opacity(0.85)).frame(height: 5.5)
+                    RoundedRectangle(cornerRadius: 2).fill(pack.inkColor.opacity(0.22)).frame(height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(pack.inkColor.opacity(0.15)).frame(height: 4)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 2).fill(pack.skillColor.opacity(0.7)).frame(width: 22, height: 4)
+                }
+                .padding(5)
+                .frame(width: 38)
+                .background(pack.inkColor.opacity(pack.isDark ? 0.05 : 0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                // 模拟 Codex 对话 + 代码 Diff + Skill 徽标
+                VStack(alignment: .leading, spacing: 4.5) {
+                    // 用户气泡与技能标签
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 3).fill(pack.inkColor.opacity(0.75)).frame(width: 42, height: 5)
+                        RoundedRectangle(cornerRadius: 3).fill(pack.skillColor.opacity(0.85)).frame(width: 24, height: 5)
+                        Spacer()
+                    }
+                    // 代码块 + Diff 绿增红删
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffAddedColor).frame(width: 6, height: 4)
+                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffAddedColor.opacity(0.45)).frame(height: 4)
+                        }
+                        HStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffRemovedColor).frame(width: 6, height: 4)
+                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffRemovedColor.opacity(0.40)).frame(width: 56, height: 4)
+                        }
+                        RoundedRectangle(cornerRadius: 1.5).fill(pack.inkColor.opacity(0.24)).frame(width: 68, height: 3.5)
+                    }
+                    .padding(5)
+                    .background(pack.inkColor.opacity(pack.isDark ? 0.06 : 0.045))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                    Spacer(minLength: 0)
+
+                    // 底部输入框与发送高亮按钮
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 3).fill(pack.inkColor.opacity(0.10)).frame(height: 11)
+                        RoundedRectangle(cornerRadius: 3).fill(pack.accentColor).frame(width: 18, height: 11)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .padding(6)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(pack.accentColor.opacity(0.38), lineWidth: 0.9)
         )
     }
 }

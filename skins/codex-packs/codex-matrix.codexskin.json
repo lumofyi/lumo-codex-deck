@@ -1,0 +1,19 @@
+{
+  "id": "codex-matrix",
+  "name": "黑客矩阵 · Matrix",
+  "subtitle": "纯黑终端绿 · 极客代码高亮与高对比度护眼",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "dark",
+  "codeThemeId": "matrix",
+  "accent": "#22C55E",
+  "surface": "#070F0A",
+  "ink": "#E6FBE9",
+  "contrast": 64,
+  "opaqueWindows": true,
+  "diffAdded": "#4ADE80",
+  "diffRemoved": "#F87171",
+  "skill": "#2DD4BF",
+  "badgeText": "极客必装"
+}

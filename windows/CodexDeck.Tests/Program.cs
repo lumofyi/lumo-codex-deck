@@ -510,6 +510,22 @@ try
     Assert("SkinStoreService resolves active installed skin", SkinStoreService.ResolveActiveSkin("sakura-breeze", skinDir).Name == "樱花物语");
     SkinStoreService.UninstallSkin("sakura-breeze", skinDir);
     Assert("SkinStoreService uninstalls custom skin cleanly", SkinStoreService.LoadInstalledCustomSkins(skinDir).Count == 0);
+
+    // 15. CodexThemeService: official config.toml [desktop] patching, readback, codex-theme-v1 round-trip & reset
+    var codexThemeHome = Path.Combine(tmpDir, "codex-theme-home");
+    Directory.CreateDirectory(codexThemeHome);
+    File.WriteAllText(Path.Combine(codexThemeHome, "config.toml"), "model = \"gpt-6.3-astra\"\n\n[desktop]\nlocaleOverride = \"zh-CN\"\n\n[tui]\nscreen_reader_detection_done = true\n");
+    var cyberPack = CodexThemeService.BundledStorePacks.First(x => x.Id == "codex-cyberpunk");
+    CodexThemeService.ApplyToCodexDesktop(cyberPack, codexThemeHome);
+    var rb = CodexThemeService.ReadCurrentDesktopTheme(codexThemeHome, CodexThemeService.BuiltInPacks.Append(cyberPack).ToList());
+    Assert("CodexThemeService applies & reads back dark desktop theme", rb.AppearanceTheme == "dark" && rb.CodeThemeId == "dracula" && rb.MatchedPackId == "codex-cyberpunk");
+    var rawPatched = File.ReadAllText(Path.Combine(codexThemeHome, "config.toml"));
+    Assert("CodexThemeService preserves unrelated [desktop] & [tui] keys", rawPatched.Contains("localeOverride = \"zh-CN\"") && rawPatched.Contains("screen_reader_detection_done = true"));
+    var parsedV1 = CodexThemeService.ParseCodexThemeV1String(cyberPack.CodexThemeV1String, "测试赛博");
+    Assert("CodexThemeService codex-theme-v1 round-trip matches", parsedV1 is not null && parsedV1.Accent == cyberPack.Accent && parsedV1.Surface == cyberPack.Surface && parsedV1.CodeThemeId == "dracula");
+    CodexThemeService.ResetCodexDesktopToDefault(codexThemeHome);
+    var rawReset = File.ReadAllText(Path.Combine(codexThemeHome, "config.toml"));
+    Assert("CodexThemeService resets to official system default", !rawReset.Contains("[desktop.appearanceDarkChromeTheme]") && rawReset.Contains("appearanceTheme = \"system\""));
 }
 finally
 {

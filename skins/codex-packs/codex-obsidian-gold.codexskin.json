@@ -1,0 +1,19 @@
+{
+  "id": "codex-obsidian-gold",
+  "name": "极客黑金 · Obsidian",
+  "subtitle": "黑曜石质感底色 · 香槟流金高亮与琥珀代码主题",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "dark",
+  "codeThemeId": "oscurange",
+  "accent": "#E5B54F",
+  "surface": "#111115",
+  "ink": "#F7F3E8",
+  "contrast": 60,
+  "opaqueWindows": true,
+  "diffAdded": "#4ADE80",
+  "diffRemoved": "#F87171",
+  "skill": "#F59E0B",
+  "badgeText": "黑金旗舰"
+}

@@ -685,4 +685,35 @@ precondition(loadedCustom.count == 1 && loadedCustom[0].id == "sakura-breeze" &&
 SkinStoreService.uninstallSkin(id: "sakura-breeze", directory: skinDir)
 precondition(SkinStoreService.loadInstalledCustomSkins(directory: skinDir).isEmpty)
 
+// 19) CodexThemeService: 官方 config.toml [desktop] 皮肤写入/读取/恢复 + codex-theme-v1 序列化与口令导入校验
+let codexSkinHome = tokenDir.appendingPathComponent("codex-theme-home", isDirectory: true)
+try FileManager.default.createDirectory(at: codexSkinHome, withIntermediateDirectories: true)
+let baseCfg = """
+model = "gpt-6.3-astra"
+
+[desktop]
+localeOverride = "zh-CN"
+toys-confetti-enabled = true
+
+[tui]
+screen_reader_detection_done = true
+"""
+try baseCfg.write(to: codexSkinHome.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+let cyberPack = CodexThemeService.bundledStorePacks.first(where: { $0.id == "codex-cyberpunk" })!
+try CodexThemeService.applyToCodexDesktop(cyberPack, codexHome: codexSkinHome)
+let readBack = CodexThemeService.readCurrentDesktopTheme(codexHome: codexSkinHome, installedPacks: CodexThemeService.builtInPacks + [cyberPack])
+precondition(readBack.appearanceTheme == "dark" && readBack.codeThemeId == "dracula" && readBack.matchedPackId == "codex-cyberpunk", "Unexpected readBack: \(readBack)")
+let afterRaw = try String(contentsOf: codexSkinHome.appendingPathComponent("config.toml"), encoding: .utf8)
+precondition(afterRaw.contains("localeOverride = \"zh-CN\"") && afterRaw.contains("screen_reader_detection_done = true"), "Must preserve unrelated [desktop] & [tui] keys!")
+precondition(afterRaw.contains("[desktop.appearanceDarkChromeTheme]") && afterRaw.contains("[desktop.appearanceDarkChromeTheme.semanticColors]"))
+// codex-theme-v1 双向 round-trip
+let v1Str = cyberPack.codexThemeV1String
+precondition(v1Str.hasPrefix("codex-theme-v1:{"))
+let parsedV1 = CodexThemeService.parseCodexThemeV1String(v1Str, customName: "测试赛博")
+precondition(parsedV1 != nil && parsedV1?.accent == cyberPack.accent && parsedV1?.surface == cyberPack.surface && parsedV1?.codeThemeId == "dracula")
+// 恢复官方默认
+try CodexThemeService.resetCodexDesktopToDefault(codexHome: codexSkinHome)
+let resetRaw = try String(contentsOf: codexSkinHome.appendingPathComponent("config.toml"), encoding: .utf8)
+precondition(!resetRaw.contains("[desktop.appearanceDarkChromeTheme]") && resetRaw.contains("appearanceTheme = \"system\""))
+
 print("Account regression tests passed")

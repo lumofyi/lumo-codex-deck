@@ -1,0 +1,19 @@
+{
+  "id": "codex-ink-bamboo",
+  "name": "水墨江南 · 宣纸青黛",
+  "subtitle": "东方宣纸米白底色 · 青黛主色与温润阅读体验",
+  "category": "国风雅韵",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "light",
+  "codeThemeId": "notion",
+  "accent": "#2C6B74",
+  "surface": "#F5F4EE",
+  "ink": "#1F2626",
+  "contrast": 46,
+  "opaqueWindows": true,
+  "diffAdded": "#1E7F5C",
+  "diffRemoved": "#C0392B",
+  "skill": "#6D5CAE",
+  "badgeText": "国风限定"
+}

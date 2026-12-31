@@ -460,92 +460,109 @@ public sealed partial class MainWindow
         await RunHealthCheckAsync();
     }
 
-    // MARK: - Skin Center & Downloadable Skin Store
+    // MARK: - Skin Center & Official GPT Codex Desktop Skin Store
+
+    private List<CodexThemePack> _installedCodexPacks = new();
+    private List<CodexThemePack> _storeCodexPacks = CodexThemeService.BundledStorePacks.ToList();
+    private CurrentCodexDesktopTheme _currentCodexTheme = CodexThemeService.ReadCurrentDesktopTheme();
 
     private void OnRefreshSkinStoreClicked(object sender, RoutedEventArgs e) => _ = RefreshSkinStoreAsync();
 
     private async Task RefreshSkinStoreAsync()
     {
-        SkinCenterStatusText.Text = "正在同步云端精选皮肤商店…";
-        var (skins, fromCloud) = await SkinStoreService.FetchMergedCatalogAsync();
-        _storeCatalogSkins = skins;
+        SkinCenterStatusText.Text = "正在同步云端 GPT Codex 皮肤商店…";
+        var (codexPacks, codexFromCloud) = await CodexThemeService.FetchMergedCatalogAsync();
+        _storeCodexPacks = codexPacks;
+        _installedCodexPacks = CodexThemeService.LoadInstalledCustomPacks();
+        _currentCodexTheme = CodexThemeService.ReadCurrentDesktopTheme(installedPacks: CodexThemeService.BuiltInPacks.Concat(_installedCodexPacks).ToList());
+
+        var (deckSkins, _) = await SkinStoreService.FetchMergedCatalogAsync();
+        _storeCatalogSkins = deckSkins;
         _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
-        SkinCenterStatusText.Text = fromCloud
-            ? $"已同步云端皮肤商店（共 {skins.Count} 套免费精选皮肤包）"
-            : $"已加载本地内置皮肤商店（共 {skins.Count} 套免费精选皮肤包）";
+
+        SkinCenterStatusText.Text = codexFromCloud
+            ? $"已同步云端 GPT Codex 皮肤商店（{codexPacks.Count} 套免费下载包 · 直接写入官方 config.toml）"
+            : $"已加载本地 GPT Codex 皮肤商店（{codexPacks.Count} 套免费皮肤包 · 直接写入官方 config.toml）";
         RenderSkinCenter();
         RefreshWideSidebarSelection();
     }
 
     private void RenderSkinCenter()
     {
-        var allInstalled = SkinStoreService.BuiltInSkins.Concat(_installedCustomSkins).ToList();
-        SkinCenterCurrentTitle.Text = $"皮肤中心 · 当前：{_activeSkin.Name}";
-        SkinInstalledHeader.Text = $"我的皮肤（已安装 {allInstalled.Count} 套）";
+        var allCodexInstalled = CodexThemeService.BuiltInPacks.Concat(_installedCodexPacks).ToList();
+        SkinCenterCurrentTitle.Text = $"GPT Codex 皮肤中心 · 当前：{_currentCodexTheme.MatchedPackName ?? _currentCodexTheme.CodeThemeId}";
+        SkinInstalledHeader.Text = $"已安装 GPT Codex 官方皮肤（{allCodexInstalled.Count} 套 · 写前自动备份 config.toml）";
 
         SkinInstalledListPanel.Children.Clear();
-        foreach (var sk in allInstalled)
-            SkinInstalledListPanel.Children.Add(BuildSkinStoreRow(sk, isStoreSection: false));
+        foreach (var pack in allCodexInstalled)
+            SkinInstalledListPanel.Children.Add(BuildCodexPackRow(pack, isStoreSection: false));
 
         SkinStoreListPanel.Children.Clear();
-        foreach (var sk in _storeCatalogSkins)
-            SkinStoreListPanel.Children.Add(BuildSkinStoreRow(sk, isStoreSection: true));
+        foreach (var pack in _storeCodexPacks)
+            SkinStoreListPanel.Children.Add(BuildCodexPackRow(pack, isStoreSection: true));
     }
 
-    private UIElement BuildSkinStoreRow(SkinPackage skinItem, bool isStoreSection)
+    private UIElement BuildCodexPackRow(CodexThemePack pack, bool isStoreSection)
     {
-        bool isActive = string.Equals(skinItem.Id, _activeSkin.Id, StringComparison.OrdinalIgnoreCase);
-        bool isInstalled = skinItem.IsBuiltIn || _installedCustomSkins.Any(x => string.Equals(x.Id, skinItem.Id, StringComparison.OrdinalIgnoreCase));
+        bool isApplied = string.Equals(_currentCodexTheme.MatchedPackId, pack.Id, StringComparison.OrdinalIgnoreCase);
+        bool isInstalled = pack.IsBuiltIn || _installedCodexPacks.Any(x => string.Equals(x.Id, pack.Id, StringComparison.OrdinalIgnoreCase));
 
         var border = new Border
         {
             Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = isActive ? new SolidColorBrush(ParseHexColor(skinItem.AccentHex)) : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            BorderThickness = new Thickness(isActive ? 1.5 : 1),
+            BorderBrush = isApplied ? new SolidColorBrush(ParseHexColor(pack.Accent)) : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            BorderThickness = new Thickness(isApplied ? 1.5 : 1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(11)
         };
         var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var swatch = new Border
         {
-            Width = 42,
+            Width = 46,
             Height = 32,
             CornerRadius = new CornerRadius(7),
-            Background = new LinearGradientBrush
+            Background = new SolidColorBrush(ParseHexColor(pack.Surface)),
+            BorderBrush = new SolidColorBrush(ParseHexColor(pack.Accent)),
+            BorderThickness = new Thickness(2),
+            Child = new Border
             {
-                StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(1, 1),
-                GradientStops =
-                {
-                    new GradientStop { Color = ParseHexColor(skinItem.AccentHex), Offset = 0 },
-                    new GradientStop { Color = ParseHexColor(skinItem.SecondaryHex), Offset = 1 }
-                }
+                Width = 18,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(ParseHexColor(pack.Accent)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             }
         };
         Grid.SetColumn(swatch, 0);
         grid.Children.Add(swatch);
 
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var modeTag = skinItem.ForceDark ? "暗黑" : (skinItem.ForceLight ? "浅色" : "自适应");
-        info.Children.Add(new TextBlock { Text = $"{skinItem.Name}  ·  {modeTag}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        info.Children.Add(new TextBlock { Text = skinItem.Subtitle, FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        var modeTag = pack.IsDark ? "暗黑" : "浅色";
+        info.Children.Add(new TextBlock { Text = $"{pack.Name}  ·  {modeTag} · {pack.CodeThemeId}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        info.Children.Add(new TextBlock { Text = pack.Subtitle, FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         Grid.SetColumn(info, 1);
         grid.Children.Add(info);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var captured = skinItem;
-        if (isActive)
+        var captured = pack;
+        if (isInstalled)
         {
-            actions.Children.Add(new Button { Content = "当前使用中", IsEnabled = false, Padding = new Thickness(10, 4, 10, 4), FontSize = 11 });
-        }
-        else if (isInstalled)
-        {
-            var applyBtn = new Button { Content = "立即换肤", Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 4, 10, 4), FontSize = 11 };
-            applyBtn.Click += (_, _) => SelectSkinPackage(captured);
+            var applyBtn = new Button { Content = isApplied ? "已应用" : "应用到 Codex", Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(10, 4, 10, 4), FontSize = 11 };
+            applyBtn.Click += (_, _) =>
+            {
+                CodexThemeService.ApplyToCodexDesktop(captured);
+                _currentCodexTheme = CodexThemeService.ReadCurrentDesktopTheme(installedPacks: CodexThemeService.BuiltInPacks.Concat(_installedCodexPacks).ToList());
+                var pkg = new DataPackage();
+                pkg.SetText(captured.CodexThemeV1String);
+                Clipboard.SetContent(pkg);
+                SkinCenterStatusText.Text = $"已写入 Codex 官方配置「{captured.Name}」并复制口令（重启 Codex 或在 Codex 外观→导入粘贴即可生效）";
+                RenderSkinCenter();
+            };
             actions.Children.Add(applyBtn);
         }
         else
@@ -555,28 +572,38 @@ public sealed partial class MainWindow
             {
                 dlBtn.IsEnabled = false;
                 dlBtn.Content = "下载中…";
-                var (installedPack, fromCloud) = await SkinStoreService.DownloadAndInstallSkinAsync(captured);
-                _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
-                SelectSkinPackage(installedPack);
+                var (installedPack, fromCloud) = await CodexThemeService.DownloadAndInstallPackAsync(captured);
+                _installedCodexPacks = CodexThemeService.LoadInstalledCustomPacks();
+                CodexThemeService.ApplyToCodexDesktop(installedPack);
+                _currentCodexTheme = CodexThemeService.ReadCurrentDesktopTheme(installedPacks: CodexThemeService.BuiltInPacks.Concat(_installedCodexPacks).ToList());
                 SkinCenterStatusText.Text = fromCloud
-                    ? $"已从云端下载并启用皮肤「{installedPack.Name}」"
-                    : $"已安装并启用皮肤「{installedPack.Name}」";
+                    ? $"已从云端下载并写入 Codex 皮肤「{installedPack.Name}」（重启 Codex 生效）"
+                    : $"已安装并写入 Codex 皮肤「{installedPack.Name}」（重启 Codex 生效）";
+                RenderSkinCenter();
                 RefreshWideSidebarSelection();
             };
             actions.Children.Add(dlBtn);
         }
 
-        if (!isStoreSection && !skinItem.IsBuiltIn)
+        var copyCodeBtn = new Button { Content = "口令", Padding = new Thickness(8, 4, 8, 4), FontSize = 11 };
+        ToolTipService.SetToolTip(copyCodeBtn, "复制官方 codex-theme-v1 导入口令（在 Codex 设置→外观→导入直接粘贴，零重启生效）");
+        copyCodeBtn.Click += (_, _) =>
+        {
+            var pkg = new DataPackage();
+            pkg.SetText(captured.CodexThemeV1String);
+            Clipboard.SetContent(pkg);
+            SkinCenterStatusText.Text = $"已复制「{captured.Name}」官方主题口令（codex-theme-v1），在 Codex 设置→外观→导入粘贴即可零重启换肤";
+        };
+        actions.Children.Add(copyCodeBtn);
+
+        if (!isStoreSection && !pack.IsBuiltIn)
         {
             var delBtn = new Button { Content = "卸载", Padding = new Thickness(8, 4, 8, 4), FontSize = 11 };
             delBtn.Click += (_, _) =>
             {
-                SkinStoreService.UninstallSkin(captured.Id);
-                _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
-                if (string.Equals(_activeSkin.Id, captured.Id, StringComparison.OrdinalIgnoreCase))
-                    SelectSkinPackage(SkinStoreService.BuiltInSkins[0]);
-                else
-                    RenderSkinCenter();
+                CodexThemeService.UninstallPack(captured.Id);
+                _installedCodexPacks = CodexThemeService.LoadInstalledCustomPacks();
+                RenderSkinCenter();
                 RefreshWideSidebarSelection();
             };
             actions.Children.Add(delBtn);

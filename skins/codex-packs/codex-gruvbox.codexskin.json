@@ -1,0 +1,19 @@
+{
+  "id": "codex-gruvbox",
+  "name": "暖调复古 · Gruvbox",
+  "subtitle": "经典温暖暗褐底色 · 琥珀橘高亮与护眼低蓝光",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "dark",
+  "codeThemeId": "gruvbox",
+  "accent": "#FE8019",
+  "surface": "#1D2021",
+  "ink": "#EBDBB2",
+  "contrast": 58,
+  "opaqueWindows": true,
+  "diffAdded": "#B8BB26",
+  "diffRemoved": "#FB4934",
+  "skill": "#D3869B",
+  "badgeText": "经典护眼"
+}

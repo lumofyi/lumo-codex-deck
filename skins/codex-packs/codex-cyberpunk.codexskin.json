@@ -1,0 +1,19 @@
+{
+  "id": "codex-cyberpunk",
+  "name": "霓虹夜城 2077",
+  "subtitle": "深空紫黑底色 · 赛博洋红高亮与荧光青技能色",
+  "category": "极客暗黑",
+  "author": "简光官方",
+  "version": "1.0.0",
+  "variant": "dark",
+  "codeThemeId": "dracula",
+  "accent": "#FF2E93",
+  "surface": "#0E0A1D",
+  "ink": "#F4F1FF",
+  "contrast": 62,
+  "opaqueWindows": true,
+  "diffAdded": "#00E5A0",
+  "diffRemoved": "#FF4D6D",
+  "skill": "#00E5FF",
+  "badgeText": "赛博炫酷"
+}
