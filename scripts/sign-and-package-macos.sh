@@ -157,11 +157,12 @@ build_arch() {
   local ARCH="$1"
   local TARGET="$2"
   local NPM_PKG="$3"
-  local WORK_DIR="${OUT_ROOT}/work-${ARCH}"
+  # 始终在本地 APFS /tmp 中暂存签名，规避 iCloud Documents 的 fpfs 扩展属性导致 codesign detritus 报错
+  local WORK_DIR
+  WORK_DIR="$(mktemp -d "/tmp/lumo-codexdeck-${ARCH}.XXXXXX")"
   local APP_DIR="${WORK_DIR}/Lumo CodexDeck.app"
 
   echo "==> 开始构建并签名 macOS (${ARCH}) ..."
-  rm -rf "$WORK_DIR"
   mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Helpers" "${APP_DIR}/Contents/Resources"
 
   local TMP_NPM
