@@ -228,11 +228,13 @@ final class QuotaHistoryService {
     }
 
     /// 融合「App 持久化采样」与「本地 `~/.codex/sessions` 历史 `rate_limits`」，返回全部按时间排序的原始点（近 7 天）。
+    /// 当提供 `accounts` 时，自动按 `resets_at` 与窗口结构指纹纠正“在旧账号创建的老线程中切号续写”导致的跨号采样污染。
     static func loadMergedSamples(
         now: Date = Date(),
         historyURL: URL? = nil,
         sessionRoots: [URL]? = nil,
-        sessionCacheURL: URL? = nil
+        sessionCacheURL: URL? = nil,
+        accounts: [AccountInfo] = []
     ) -> [QuotaSamplePoint] {
         let nowTs = now.timeIntervalSince1970
         let cutoffTs = nowTs - 7.5 * 86400
@@ -243,15 +245,107 @@ final class QuotaHistoryService {
             .filter { $0.timestamp >= cutoffTs && $0.timestamp <= nowTs + 60 }
         storeLock.unlock()
 
-        let sessionSamples = loadSessionRateLimits(
+        let rawSessionSamples = loadSessionRateLimits(
             cutoffDate: Date(timeIntervalSince1970: cutoffTs),
             roots: sessionRoots ?? TokenStatsService.defaultSessionRoots,
             cacheURL: sessionCacheURL ?? self.sessionCacheURL
         ).filter { $0.timestamp >= cutoffTs && $0.timestamp <= nowTs + 60 }
 
+        let sessionSamples: [QuotaSamplePoint] = accounts.isEmpty ? rawSessionSamples : rawSessionSamples.map { s in
+            let resolvedKey = resolveSampleAccountKey(
+                originalAccountKey: s.accountKey,
+                hasFiveHourWindow: s.fiveHourRemaining != nil,
+                fiveHourResetsAt: s.fiveHourResetsAt,
+                weeklyResetsAt: s.weeklyResetsAt,
+                accounts: accounts
+            )
+            if resolvedKey == s.accountKey { return s }
+            return QuotaSamplePoint(
+                timestamp: s.timestamp,
+                fiveHourRemaining: s.fiveHourRemaining,
+                weeklyRemaining: s.weeklyRemaining,
+                accountKey: resolvedKey,
+                fiveHourResetsAt: s.fiveHourResetsAt,
+                weeklyResetsAt: s.weeklyResetsAt
+            )
+        }
+
         var all = appSamples + sessionSamples
         all.sort { $0.timestamp < $1.timestamp }
         return all
+    }
+
+    /// 通过 `weeklyResetsAt` / `fiveHourResetsAt` 周期指纹与窗口结构（是否含 5h 窗口），
+    /// 精准纠正「在旧账号创建的对话线程中切到新账号续写」引起的跨号归属错误。
+    static func resolveSampleAccountKey(
+        originalAccountKey: String?,
+        hasFiveHourWindow: Bool,
+        fiveHourResetsAt: TimeInterval?,
+        weeklyResetsAt: TimeInterval?,
+        accounts: [AccountInfo]
+    ) -> String? {
+        guard !accounts.isEmpty else { return originalAccountKey }
+        let matched = matchAccountKeyByRateLimitFingerprint(
+            hasFiveHourWindow: hasFiveHourWindow,
+            fiveHourResetsAt: fiveHourResetsAt,
+            weeklyResetsAt: weeklyResetsAt,
+            accounts: accounts
+        )
+        if let matched { return matched }
+
+        // 若未唯一命中 resets_at，但原归属账号明确不含 5h 窗口（如 Pro Lite）而该采样点带 5h 窗口，绝不能污染原账号
+        if hasFiveHourWindow,
+           let origKey = originalAccountKey,
+           let origAcc = accounts.first(where: { $0.uniqueID == origKey || $0.accountKey == origKey }),
+           origAcc.fiveHourRemaining == nil && origAcc.weeklyRemaining != nil {
+            let plusLike = accounts.filter { $0.fiveHourRemaining != nil }
+            if plusLike.count == 1 { return plusLike[0].uniqueID }
+            return nil
+        }
+        return originalAccountKey
+    }
+
+    /// 根据 `rate_limits` 中的 `weeklyResetsAt` / `fiveHourResetsAt` 精确匹配所属账号（容差 ±3 分钟，兼容 7 天周期同余）。
+    static func matchAccountKeyByRateLimitFingerprint(
+        hasFiveHourWindow: Bool,
+        fiveHourResetsAt: TimeInterval?,
+        weeklyResetsAt: TimeInterval?,
+        accounts: [AccountInfo]
+    ) -> String? {
+        guard !accounts.isEmpty else { return nil }
+        let tolerance: TimeInterval = 180
+        let weekPeriod: TimeInterval = 7 * 86400
+
+        if let sWk = weeklyResetsAt, sWk > 0 {
+            let exactMatches = accounts.filter { acc in
+                guard let aWk = acc.weeklyResetsAt, aWk > 0 else { return false }
+                let diff = abs(sWk - aWk)
+                if diff <= tolerance { return true }
+                // 兼容前一周/后一周整 7 天同余相位（如 7 天窗口自然跨周）
+                let mod = diff.truncatingRemainder(dividingBy: weekPeriod)
+                return min(mod, weekPeriod - mod) <= tolerance
+            }
+            if exactMatches.count == 1 { return exactMatches[0].uniqueID }
+            if exactMatches.count > 1 {
+                let winFiltered = exactMatches.filter { ($0.fiveHourRemaining != nil) == hasFiveHourWindow }
+                if winFiltered.count == 1 { return winFiltered[0].uniqueID }
+            }
+        }
+
+        if let s5h = fiveHourResetsAt, s5h > 0 {
+            let exact5h = accounts.filter { acc in
+                guard let a5h = acc.fiveHourResetsAt, a5h > 0 else { return false }
+                return abs(s5h - a5h) <= tolerance
+            }
+            if exact5h.count == 1 { return exact5h[0].uniqueID }
+        }
+
+        // 若采样带 5h 窗口且号池中只有 1 个账号含 5h 窗口，或采样不含 5h 窗口且只有 1 个纯周额度账号
+        let windowMatches = accounts.filter { ($0.fiveHourRemaining != nil) == hasFiveHourWindow }
+        if windowMatches.count == 1 {
+            return windowMatches[0].uniqueID
+        }
+        return nil
     }
 
     private struct RawQuotaPoint {
@@ -550,13 +644,16 @@ final class QuotaHistoryService {
     }
 
     /// 极速探测当前桌面端 Codex 实际正在运行的账号标识（`creator_user_id::creator_account_id`）。
-    /// 仅当存在比 `auth.json` 更新时间晚 ≥15 秒、且近期活跃写入的 `Codex Desktop` 会话时返回该账号，
-    /// 用于精准识别“普通模式未重启 Codex 导致 `auth.json` 与桌面端实际运行账号不一致”的场景，绝不误报。
+    /// 彻底解决“在旧账号创建的老线程里切到新账号续写”引起的误报：
+    /// 1. 优先读取活跃会话尾部最新 `codex` `rate_limits`（`resets_at` 与窗口结构指纹）精准匹配当前真实账号；
+    /// 2. 仅当该会话本身是晚于 `auth.json` 修改时间**新创建**的线程时，才使用首行 `session_meta.creator_account_id` 兜底；
+    ///    绝不拿数天前老账号创建的旧线程首行去否定今天新切的账号！
     static func detectLiveDesktopAccountKey(
         now: Date = Date(),
         authFileURL: URL? = nil,
         roots: [URL]? = nil,
-        maxSessionAgeSeconds: TimeInterval = 6 * 3600
+        maxSessionAgeSeconds: TimeInterval = 6 * 3600,
+        accounts: [AccountInfo] = []
     ) -> String? {
         let fm = FileManager.default
         let authURL = authFileURL ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/auth.json")
@@ -599,8 +696,66 @@ final class QuotaHistoryService {
                   let uid = payload["creator_user_id"] as? String, !uid.isEmpty,
                   let aid = payload["creator_account_id"] as? String, !aid.isEmpty else { continue }
             let originator = (payload["originator"] as? String) ?? ""
-            if originator.isEmpty || originator.localizedCaseInsensitiveContains("desktop") {
-                return "\(uid)::\(aid)"
+            guard originator.isEmpty || originator.localizedCaseInsensitiveContains("desktop") else { continue }
+
+            // 1. 若有已绑定账号列表，优先用尾部最新 `codex` `rate_limits` 指纹识别真正正在消耗的账号（跨号续写老线程同样 100% 精准！）
+            if !accounts.isEmpty, let tailRL = readLatestTailRateLimit(fileURL: item.url) {
+                if let matched = matchAccountKeyByRateLimitFingerprint(
+                    hasFiveHourWindow: tailRL.has5h,
+                    fiveHourResetsAt: tailRL.fiveHourResetsAt,
+                    weeklyResetsAt: tailRL.weeklyResetsAt,
+                    accounts: accounts
+                ) {
+                    return matched
+                }
+            }
+
+            // 2. 兜底采用首行 `creator_account_id` 前，必须验证该线程确实是晚于 `auth.json` 之后创建的（防止老线程的创建者误导！）
+            let createdAt = TiboService.parseDate(obj["timestamp"]) ?? TiboService.parseDate(payload["timestamp"])
+            if authMtime != .distantPast, let createdAt, createdAt < authMtime.addingTimeInterval(-30) {
+                continue
+            }
+            return "\(uid)::\(aid)"
+        }
+        return nil
+    }
+
+    private static func readLatestTailRateLimit(fileURL: URL) -> (has5h: Bool, fiveHourResetsAt: TimeInterval?, weeklyResetsAt: TimeInterval?)? {
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? fh.close() }
+        let fileSize = (try? fh.seekToEnd()) ?? 0
+        guard fileSize > 0 else { return nil }
+        let maxRead: UInt64 = 32_768
+        let start = fileSize > maxRead ? fileSize - maxRead : 0
+        try? fh.seek(toOffset: start)
+        guard let data = try? fh.readToEnd(),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.components(separatedBy: "\n")
+        if start > 0 && !lines.isEmpty { lines.removeFirst() }
+
+        for line in lines.reversed() {
+            guard line.contains("\"token_count\""), line.contains("\"rate_limits\"") else { continue }
+            guard let ld = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: ld) as? [String: Any],
+                  (obj["type"] as? String) == "event_msg",
+                  let payload = obj["payload"] as? [String: Any],
+                  (payload["type"] as? String) == "token_count",
+                  let rl = payload["rate_limits"] as? [String: Any],
+                  (rl["limit_id"] as? String ?? "codex") == "codex" else { continue }
+            let primary = rl["primary"] as? [String: Any]
+            let secondary = rl["secondary"] as? [String: Any]
+            let pWin = (primary?["window_minutes"] as? NSNumber)?.intValue
+            let sWin = (secondary?["window_minutes"] as? NSNumber)?.intValue
+            let pReset = (primary?["resets_at"] as? NSNumber)?.doubleValue
+            let sReset = (secondary?["resets_at"] as? NSNumber)?.doubleValue
+
+            let isPrimary5h = primary != nil && ((pWin ?? 300) <= 600)
+            let isPrimaryWeek = primary != nil && ((pWin ?? 0) >= 1440)
+            let isSecondaryWeek = secondary != nil && ((sWin ?? 10080) >= 1440)
+            let r5h = isPrimary5h ? pReset : nil
+            let rWk = isSecondaryWeek ? sReset : (isPrimaryWeek ? pReset : nil)
+            if isPrimary5h || rWk != nil {
+                return (isPrimary5h, r5h, rWk)
             }
         }
         return nil

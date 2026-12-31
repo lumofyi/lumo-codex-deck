@@ -634,7 +634,8 @@ public sealed class SeamlessSwitchEngine : IDisposable
     public static LocalExhaustionSignal? DetectRecentExhaustionSignal(
         double withinSeconds = 180,
         DateTimeOffset? now = null,
-        IEnumerable<string>? roots = null)
+        IEnumerable<string>? roots = null,
+        IReadOnlyList<AccountInfo>? accounts = null)
     {
         var refNow = now ?? DateTimeOffset.UtcNow;
         var thresholdUtc = refNow.UtcDateTime.AddSeconds(-withinSeconds);
@@ -666,7 +667,8 @@ public sealed class SeamlessSwitchEngine : IDisposable
         {
             var lines = ReadTailLines(item.Path, 24_576);
             if (lines is null) continue;
-            bool hitPrimary = false, hitSecondary = false;
+            bool hitPrimary = false, hitSecondary = false, hitHas5h = false;
+            double? hit5hReset = null, hitWkReset = null;
             string? errMsg = null;
             double eventTs = 0;
 
@@ -709,8 +711,21 @@ public sealed class SeamlessSwitchEngine : IDisposable
                         if (limId != "codex") continue;
                         double pUsed = TryGetUsedPercent(rl, "primary");
                         double sUsed = TryGetUsedPercent(rl, "secondary");
-                        if (pUsed >= 100.0) { hitPrimary = true; eventTs = Math.Max(eventTs, ts); }
-                        if (sUsed >= 100.0) { hitSecondary = true; eventTs = Math.Max(eventTs, ts); }
+                        if (pUsed >= 100.0 || sUsed >= 100.0)
+                        {
+                            if (pUsed >= 100.0) hitPrimary = true;
+                            if (sUsed >= 100.0) hitSecondary = true;
+                            bool hasP = rl.TryGetProperty("primary", out var pri) && pri.ValueKind == JsonValueKind.Object;
+                            bool hasS = rl.TryGetProperty("secondary", out var sec) && sec.ValueKind == JsonValueKind.Object;
+                            int pWin = hasP && pri.TryGetProperty("window_minutes", out var pw) && pw.TryGetInt32(out var pwv) ? pwv : 300;
+                            int sWin = hasS && sec.TryGetProperty("window_minutes", out var sw) && sw.TryGetInt32(out var swv) ? swv : 10080;
+                            hitHas5h = hasP && pWin <= 600;
+                            hit5hReset = hitHas5h && pri.TryGetProperty("resets_at", out var pr) && pr.TryGetDouble(out var prv) ? prv : null;
+                            double? sReset = hasS && sWin >= 1440 && sec.TryGetProperty("resets_at", out var sr) && sr.TryGetDouble(out var srv) ? srv : null;
+                            double? pWkReset = hasP && pWin >= 1440 && pri.TryGetProperty("resets_at", out var pwr) && pwr.TryGetDouble(out var pwrv) ? pwrv : null;
+                            hitWkReset = sReset ?? pWkReset;
+                            eventTs = Math.Max(eventTs, ts);
+                        }
                         if (pUsed < 100.0 && sUsed < 100.0 && errMsg is null) break;
                     }
                 }
@@ -719,9 +734,12 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
             if (hitPrimary || hitSecondary || errMsg is not null)
             {
-                var acctKey = ReadSessionAccountKey(item.Path);
+                var rawKey = ReadSessionAccountKey(item.Path);
+                var resolvedKey = accounts is { Count: > 0 }
+                    ? QuotaHistoryService.ResolveSampleAccountKey(rawKey, hitHas5h, hit5hReset, hitWkReset, accounts)
+                    : rawKey;
                 return new LocalExhaustionSignal(
-                    acctKey,
+                    resolvedKey,
                     item.Path,
                     eventTs > 0 ? eventTs : new DateTimeOffset(item.MtimeUtc, TimeSpan.Zero).ToUnixTimeSeconds(),
                     hitPrimary || errMsg is not null,

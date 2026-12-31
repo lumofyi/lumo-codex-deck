@@ -386,7 +386,8 @@ try
     File.WriteAllText(fakeAuth, "{}");
     File.SetLastWriteTimeUtc(fakeAuth, DateTime.UtcNow.AddHours(-1));
     var liveSess = Path.Combine(liveDir, "rollout-live.jsonl");
-    File.WriteAllText(liveSess, "{\"timestamp\":\"2026-12-30T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}\n");
+    var liveNowIso = DateTimeOffset.UtcNow.ToString("O");
+    File.WriteAllText(liveSess, $"{{\"timestamp\":\"{liveNowIso}\",\"type\":\"session_meta\",\"payload\":{{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}}}\n");
     Assert("DetectLiveDesktopAccountKey finds live desktop session newer than auth.json",
         QuotaHistoryService.DetectLiveDesktopAccountKey(DateTimeOffset.UtcNow, fakeAuth, new[] { liveDir }) == "u-live::a-live");
     File.SetLastWriteTimeUtc(fakeAuth, DateTime.UtcNow.AddSeconds(30));
@@ -550,6 +551,28 @@ try
         $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"custom_tool_call\",\"name\":\"exec\"}}}}\n");
     Assert("IsAnySessionBusy still detects actively running tool session",
         SeamlessSwitchEngine.IsAnySessionBusy(45, DateTimeOffset.UtcNow, new[] { busyDir }));
+
+    // 17. Cross-account resumed old thread must resolve active running account via rate_limits fingerprint, NOT stale Line-0 creator!
+    var crossDir = Path.Combine(tmpDir, "cross-resume");
+    Directory.CreateDirectory(crossDir);
+    var crossAuth = Path.Combine(crossDir, "auth.json");
+    File.WriteAllText(crossAuth, "{}");
+    File.SetLastWriteTimeUtc(crossAuth, DateTime.UtcNow.AddMinutes(-2));
+    var oldCreated = DateTimeOffset.UtcNow.AddDays(-10).ToString("O");
+    double wk1 = DateTimeOffset.UtcNow.AddDays(6).ToUnixTimeSeconds();
+    double wk2 = DateTimeOffset.UtcNow.AddDays(5).ToUnixTimeSeconds();
+    double h5_1 = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+    var accPlus1 = new AccountInfo(1, "u1::a1", "account1", "p1@x.invalid", "plus", true, 56, h5_1, 9, wk1);
+    var accPro2 = new AccountInfo(2, "u2::a2", "account2", "p2@x.invalid", "prolite", false, null, null, 100, wk2);
+    File.WriteAllText(Path.Combine(crossDir, "rollout-old-resumed.jsonl"), string.Join("\n", new[]
+    {
+        $"{{\"timestamp\":\"{oldCreated}\",\"type\":\"session_meta\",\"payload\":{{\"creator_user_id\":\"u2\",\"creator_account_id\":\"a2\",\"originator\":\"Codex Desktop\"}}}}",
+        $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"limit_id\":\"codex\",\"primary\":{{\"used_percent\":56.0,\"window_minutes\":300,\"resets_at\":{(long)h5_1}}},\"secondary\":{{\"used_percent\":9.0,\"window_minutes\":10080,\"resets_at\":{(long)wk1}}}}}}}}}"
+    }) + "\n");
+    var liveResolved = QuotaHistoryService.DetectLiveDesktopAccountKey(DateTimeOffset.UtcNow, crossAuth, new[] { crossDir }, accounts: new[] { accPlus1, accPro2 });
+    Assert("DetectLiveDesktopAccountKey resolves resumed old thread to real active account u1::a1", liveResolved == "u1::a1");
+    var reassigned = QuotaHistoryService.ResolveSampleAccountKey("u2::a2", true, h5_1, wk1, new[] { accPlus1, accPro2 });
+    Assert("ResolveSampleAccountKey reassigns resumed sample from u2::a2 to u1::a1", reassigned == "u1::a1");
 }
 finally
 {

@@ -720,7 +720,8 @@ final class SeamlessSwitchEngine {
     static func detectRecentExhaustionSignal(
         withinSeconds: TimeInterval = 180,
         now: Date = Date(),
-        roots: [URL]? = nil
+        roots: [URL]? = nil,
+        accounts: [AccountInfo] = []
     ) -> LocalExhaustionSignal? {
         let fm = FileManager.default
         let scanRoots = roots ?? TokenStatsService.defaultSessionRoots
@@ -751,6 +752,9 @@ final class SeamlessSwitchEngine {
             guard let lines = readTailLines(fileURL: item.url, maxBytes: 24_576) else { continue }
             var hitPrimary = false
             var hitSecondary = false
+            var hitHas5h = false
+            var hit5hReset: TimeInterval?
+            var hitWkReset: TimeInterval?
             var errMsg: String?
             var eventTs: TimeInterval = 0
 
@@ -784,10 +788,23 @@ final class SeamlessSwitchEngine {
                 } else if pt == "token_count",
                           let rl = payload["rate_limits"] as? [String: Any],
                           (rl["limit_id"] as? String ?? "codex") == "codex" {
-                    let pUsed = (rl["primary"] as? [String: Any])?["used_percent"] as? Double ?? 0
-                    let sUsed = (rl["secondary"] as? [String: Any])?["used_percent"] as? Double ?? 0
-                    if pUsed >= 100.0 { hitPrimary = true; eventTs = max(eventTs, ts) }
-                    if sUsed >= 100.0 { hitSecondary = true; eventTs = max(eventTs, ts) }
+                    let pDict = rl["primary"] as? [String: Any]
+                    let sDict = rl["secondary"] as? [String: Any]
+                    let pUsed = (pDict?["used_percent"] as? Double) ?? 0
+                    let sUsed = (sDict?["used_percent"] as? Double) ?? 0
+                    let pWin = (pDict?["window_minutes"] as? NSNumber)?.intValue
+                    let sWin = (sDict?["window_minutes"] as? NSNumber)?.intValue
+                    let isP5h = pDict != nil && ((pWin ?? 300) <= 600)
+                    let isPWk = pDict != nil && ((pWin ?? 0) >= 1440)
+                    let isSWk = sDict != nil && ((sWin ?? 10080) >= 1440)
+                    if pUsed >= 100.0 || sUsed >= 100.0 {
+                        if pUsed >= 100.0 { hitPrimary = true }
+                        if sUsed >= 100.0 { hitSecondary = true }
+                        hitHas5h = isP5h
+                        hit5hReset = isP5h ? (pDict?["resets_at"] as? NSNumber)?.doubleValue : nil
+                        hitWkReset = isSWk ? (sDict?["resets_at"] as? NSNumber)?.doubleValue : (isPWk ? (pDict?["resets_at"] as? NSNumber)?.doubleValue : nil)
+                        eventTs = max(eventTs, ts)
+                    }
                     // 如果在最新一条 codex rate_limits 里发现尚未触顶且没有后续报错，则该会话正常
                     if pUsed < 100.0 && sUsed < 100.0 && errMsg == nil {
                         break
@@ -796,9 +813,18 @@ final class SeamlessSwitchEngine {
             }
 
             if hitPrimary || hitSecondary || errMsg != nil {
-                let acctKey = readSessionAccountKey(fileURL: item.url)
+                let rawKey = readSessionAccountKey(fileURL: item.url)
+                let resolvedKey = accounts.isEmpty
+                    ? rawKey
+                    : QuotaHistoryService.resolveSampleAccountKey(
+                        originalAccountKey: rawKey,
+                        hasFiveHourWindow: hitHas5h,
+                        fiveHourResetsAt: hit5hReset,
+                        weeklyResetsAt: hitWkReset,
+                        accounts: accounts
+                    )
                 return LocalExhaustionSignal(
-                    accountKey: acctKey,
+                    accountKey: resolvedKey,
                     filePath: item.url.path,
                     occurredAt: eventTs > 0 ? eventTs : item.mtime.timeIntervalSince1970,
                     hitPrimary: hitPrimary || errMsg != nil,

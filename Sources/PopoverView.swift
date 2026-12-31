@@ -2199,7 +2199,15 @@ struct AccountCardView: View {
             accountMenuItems
         }
         .allowsHitTesting(!model.isSwitching)
-        .help(invalid ? "登录已失效，点按重新登录 \(account.displayName)" : (account.active ? "当前正在使用 \(account.displayName)（右键可管理）" : "点按切换到 \(account.displayName)（右键可管理）"))
+        .help(invalid
+            ? "登录已失效，点按重新登录 \(account.displayName)"
+            : (isPendingRestartAuthAccount
+                ? "本地凭据已指向 \(account.displayName)，重启桌面端即可生效（右键可管理）"
+                : (isLiveDesktopRunningAccount
+                    ? "桌面端实际正在使用 \(account.displayName)，点按可静默对齐本地凭据（右键可管理）"
+                    : (account.active
+                        ? "当前正在使用 \(account.displayName)（右键可管理）"
+                        : "点按切换到 \(account.displayName)（右键可管理）"))))
         .onHover { inside in
             let interactive = !account.active || account.needsRelogin
             model.setHover(account.uniqueID, inside: inside && interactive && !model.isSwitching)

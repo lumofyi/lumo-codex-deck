@@ -935,10 +935,11 @@ final class AppModel: ObservableObject {
               !isSwitching,
               !isWakingUp,
               loginKind == nil else { return }
+        let currentAccounts = accounts
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             let now = Date()
-            guard let signal = SeamlessSwitchEngine.detectRecentExhaustionSignal(withinSeconds: 180, now: now) else {
+            guard let signal = SeamlessSwitchEngine.detectRecentExhaustionSignal(withinSeconds: 180, now: now, accounts: currentAccounts) else {
                 return
             }
             DispatchQueue.main.async {
@@ -1052,12 +1053,19 @@ final class AppModel: ObservableObject {
 
     private func refreshLiveDesktopAccountAsync() {
         guard persistQuotaSnapshots else { return }
+        // 已接入无感通道时，桌面端直连托管热重载后端，切号后立即加载最新 auth.json，不存在“待重启生效”错位
+        if isSeamlessHotSwitchActive {
+            if liveDesktopAccountKey != nil { liveDesktopAccountKey = nil }
+            return
+        }
+        let currentAccounts = accounts
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let detected = QuotaHistoryService.detectLiveDesktopAccountKey()
+            let detected = QuotaHistoryService.detectLiveDesktopAccountKey(accounts: currentAccounts)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if self.liveDesktopAccountKey != detected {
-                    self.liveDesktopAccountKey = detected
+                let resolved = self.isSeamlessHotSwitchActive ? nil : detected
+                if self.liveDesktopAccountKey != resolved {
+                    self.liveDesktopAccountKey = resolved
                 }
             }
         }
@@ -1157,8 +1165,9 @@ final class AppModel: ObservableObject {
         if !force, let last = lastQuotaHistoryFetch, Date().timeIntervalSince(last) < 20 { return }
         quotaHistoryLoading = true
         lastQuotaHistoryFetch = Date()
+        let currentAccounts = accounts
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let samples = QuotaHistoryService.loadMergedSamples()
+            let samples = QuotaHistoryService.loadMergedSamples(accounts: currentAccounts)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.quotaHistoryLoading = false

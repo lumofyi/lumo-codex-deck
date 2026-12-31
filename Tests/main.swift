@@ -537,7 +537,8 @@ try Data("{}".utf8).write(to: fakeAuthFile)
 let oldAuthDate = Date().addingTimeInterval(-3600)
 try FileManager.default.setAttributes([.modificationDate: oldAuthDate], ofItemAtPath: fakeAuthFile.path)
 let liveSessFile = liveDetectDir.appendingPathComponent("rollout-live.jsonl")
-let liveMetaLine = "{\"timestamp\":\"2026-12-30T10:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}\n"
+let liveCreatedIso = ISO8601DateFormatter().string(from: Date())
+let liveMetaLine = "{\"timestamp\":\"\(liveCreatedIso)\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-live\",\"creator_account_id\":\"a-live\",\"originator\":\"Codex Desktop\"}}\n"
 try Data(liveMetaLine.utf8).write(to: liveSessFile)
 let detectedLiveKey = QuotaHistoryService.detectLiveDesktopAccountKey(now: Date(), authFileURL: fakeAuthFile, roots: [liveDetectDir])
 precondition(detectedLiveKey == "u-live::a-live", "Expected live desktop account detection, got \(detectedLiveKey ?? "nil")")
@@ -744,5 +745,32 @@ try FileManager.default.createDirectory(at: activeBusyDir, withIntermediateDirec
 let busySess = activeBusyDir.appendingPathComponent("rollout-busy.jsonl")
 try Data("{\"timestamp\":\"\(nowIso)\",\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\"}}\n".utf8).write(to: busySess)
 precondition(SeamlessSwitchEngine.isAnySessionBusy(quietSeconds: 45, now: Date(), roots: [activeBusyDir]), "Actively running session must still be detected as busy!")
+
+// 21) 旧线程换号续写防误报：账号 2 在 10 天前创建的线程，今天切到账号 1（Plus）重启后继续往同一文件追加 Plus 5h+周额度，
+//     必须精准识别当前运行的是「账号 1」且将新采样归还给「账号 1」（彻底消除误报「待重启生效」与账号 2 电量图假重置！）
+let crossDir = tokenDir.appendingPathComponent("cross-resume", isDirectory: true)
+try FileManager.default.createDirectory(at: crossDir, withIntermediateDirectories: true)
+let crossAuth = crossDir.appendingPathComponent("auth.json")
+try Data("{}".utf8).write(to: crossAuth)
+try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-120)], ofItemAtPath: crossAuth.path)
+let oldCreatedIso = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-10 * 86400))
+let wkReset1 = Date().timeIntervalSince1970 + 6 * 86400
+let wkReset2 = Date().timeIntervalSince1970 + 5 * 86400
+let accPlus1 = AccountInfo(number: 1, accountKey: "u1::a1", alias: "account1", email: "p1@x.invalid", plan: "plus", active: true,
+                           primaryUsedPercent: 56, primaryResetsAt: Date().timeIntervalSince1970 + 3600, primaryWindowMinutes: 300,
+                           secondaryUsedPercent: 9, secondaryResetsAt: wkReset1, secondaryWindowMinutes: 10080, usageUpdatedAt: Date().timeIntervalSince1970)
+let accPro2 = AccountInfo(number: 2, accountKey: "u2::a2", alias: "account2", email: "p2@x.invalid", plan: "prolite", active: false,
+                          primaryUsedPercent: 100, primaryResetsAt: wkReset2, primaryWindowMinutes: 10080,
+                          secondaryUsedPercent: nil, secondaryResetsAt: nil, secondaryWindowMinutes: nil, usageUpdatedAt: Date().timeIntervalSince1970)
+let resumedFile = crossDir.appendingPathComponent("rollout-old-resumed.jsonl")
+let resumedLines = [
+    "{\"timestamp\":\"\(oldCreatedIso)\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u2\",\"creator_account_id\":\"a2\",\"originator\":\"Codex Desktop\"}}",
+    "{\"timestamp\":\"\(nowIso)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":56.0,\"window_minutes\":300,\"resets_at\":\(Int(Date().timeIntervalSince1970 + 3600))},\"secondary\":{\"used_percent\":9.0,\"window_minutes\":10080,\"resets_at\":\(Int(wkReset1))}}}}"
+].joined(separator: "\n") + "\n"
+try Data(resumedLines.utf8).write(to: resumedFile)
+let liveResolved = QuotaHistoryService.detectLiveDesktopAccountKey(now: Date(), authFileURL: crossAuth, roots: [crossDir], accounts: [accPlus1, accPro2])
+precondition(liveResolved == "u1::a1", "Cross-account resumed thread must identify real running account u1::a1, got \(liveResolved ?? "nil")")
+let reassignedKey = QuotaHistoryService.resolveSampleAccountKey(originalAccountKey: "u2::a2", hasFiveHourWindow: true, fiveHourResetsAt: Date().timeIntervalSince1970 + 3600, weeklyResetsAt: wkReset1, accounts: [accPlus1, accPro2])
+precondition(reassignedKey == "u1::a1", "Cross-account resumed sample must be reassigned to u1::a1, not pollute u2::a2!")
 
 print("Account regression tests passed")

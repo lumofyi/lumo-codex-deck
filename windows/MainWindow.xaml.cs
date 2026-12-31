@@ -930,8 +930,9 @@ public sealed partial class MainWindow : Window
     private void RenderAccounts(List<AccountInfo> accounts)
     {
         _accounts = accounts;
-        _liveDesktopAccountKey = (_usageMode == UsageMode.Desktop && SeamlessSwitchEngine.IsDesktopAppRunning())
-            ? QuotaHistoryService.DetectLiveDesktopAccountKey()
+        bool seamlessAttached = _settings.SeamlessModeEnabled && _seamlessEngine.IsDesktopAttachedToSeamless();
+        _liveDesktopAccountKey = (_usageMode == UsageMode.Desktop && SeamlessSwitchEngine.IsDesktopAppRunning() && !seamlessAttached)
+            ? QuotaHistoryService.DetectLiveDesktopAccountKey(accounts: accounts)
             : null;
         CheckScheduledWakeUp();
         CheckAutoRelayIfNeeded();
@@ -1696,7 +1697,8 @@ public sealed partial class MainWindow : Window
 
     private async Task LoadQuotaHistoryAsync()
     {
-        var samples = await Task.Run(() => QuotaHistoryService.LoadMergedSamples());
+        var snap = _accounts.ToList();
+        var samples = await Task.Run(() => QuotaHistoryService.LoadMergedSamples(accounts: snap));
         _quotaSamples = samples;
         RenderQuotaTrend();
     }
@@ -2345,7 +2347,8 @@ public sealed partial class MainWindow : Window
     {
         if (!(_settings.AutoRelayEnabled || _settings.SeamlessModeEnabled) || !_hasLoadedAccountsOnce || !RefreshButton.IsEnabled || _isWakingUp)
             return;
-        var signal = await Task.Run(() => SeamlessSwitchEngine.DetectRecentExhaustionSignal(180));
+        var snapAccounts = _accounts.ToList();
+        var signal = await Task.Run(() => SeamlessSwitchEngine.DetectRecentExhaustionSignal(180, accounts: snapAccounts));
         if (signal is null || signal.DedupKey == _lastHandledExhaustionKey) return;
 
         var eff = EffectiveActiveAccount;

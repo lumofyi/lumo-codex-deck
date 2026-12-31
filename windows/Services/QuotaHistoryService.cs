@@ -164,7 +164,8 @@ public static class QuotaHistoryService
         DateTimeOffset? now = null,
         string? historyPath = null,
         IEnumerable<string>? sessionRoots = null,
-        string? sessionCachePath = null)
+        string? sessionCachePath = null,
+        IReadOnlyList<AccountInfo>? accounts = null)
     {
         var reference = now ?? DateTimeOffset.UtcNow;
         var nowTs = reference.ToUnixTimeSeconds();
@@ -179,13 +180,84 @@ public static class QuotaHistoryService
                 .ToList();
         }
 
-        var sessionSamples = LoadSessionRateLimits(
+        var rawSessionSamples = LoadSessionRateLimits(
             DateTimeOffset.FromUnixTimeSeconds((long)cutoffTs).UtcDateTime,
             sessionRoots ?? TokenStatsService.DefaultSessionRoots(),
             sessionCachePath ?? DefaultSessionCachePath
         ).Where(s => s.Timestamp >= cutoffTs && s.Timestamp <= nowTs + 60);
 
+        IEnumerable<QuotaSamplePoint> sessionSamples = rawSessionSamples;
+        if (accounts is { Count: > 0 })
+        {
+            sessionSamples = rawSessionSamples.Select(s =>
+            {
+                var resolved = ResolveSampleAccountKey(s.AccountKey, s.FiveHourRemaining.HasValue, s.FiveHourResetsAt, s.WeeklyResetsAt, accounts);
+                return resolved == s.AccountKey ? s : s with { AccountKey = resolved };
+            });
+        }
+
         return appSamples.Concat(sessionSamples).OrderBy(s => s.Timestamp).ToList();
+    }
+
+    public static string? ResolveSampleAccountKey(
+        string? originalAccountKey,
+        bool hasFiveHourWindow,
+        double? fiveHourResetsAt,
+        double? weeklyResetsAt,
+        IReadOnlyList<AccountInfo> accounts)
+    {
+        if (accounts.Count == 0) return originalAccountKey;
+        var matched = MatchAccountKeyByRateLimitFingerprint(hasFiveHourWindow, fiveHourResetsAt, weeklyResetsAt, accounts);
+        if (!string.IsNullOrEmpty(matched)) return matched;
+
+        if (hasFiveHourWindow && !string.IsNullOrEmpty(originalAccountKey))
+        {
+            var origAcc = accounts.FirstOrDefault(a => a.UniqueId == originalAccountKey || a.AccountKey == originalAccountKey);
+            if (origAcc is not null && origAcc.FiveHourRemaining is null && origAcc.WeeklyRemaining is not null)
+            {
+                var plusLike = accounts.Where(a => a.FiveHourRemaining is not null).ToList();
+                return plusLike.Count == 1 ? plusLike[0].UniqueId : null;
+            }
+        }
+        return originalAccountKey;
+    }
+
+    public static string? MatchAccountKeyByRateLimitFingerprint(
+        bool hasFiveHourWindow,
+        double? fiveHourResetsAt,
+        double? weeklyResetsAt,
+        IReadOnlyList<AccountInfo> accounts)
+    {
+        if (accounts.Count == 0) return null;
+        const double tolerance = 180;
+        const double weekPeriod = 7 * 86400;
+
+        if (weeklyResetsAt is double sWk && sWk > 0)
+        {
+            var exact = accounts.Where(a =>
+            {
+                if (a.WeeklyResetsAt is not double aWk || aWk <= 0) return false;
+                var diff = Math.Abs(sWk - aWk);
+                if (diff <= tolerance) return true;
+                var mod = diff % weekPeriod;
+                return Math.Min(mod, weekPeriod - mod) <= tolerance;
+            }).ToList();
+            if (exact.Count == 1) return exact[0].UniqueId;
+            if (exact.Count > 1)
+            {
+                var winFiltered = exact.Where(a => (a.FiveHourRemaining is not null) == hasFiveHourWindow).ToList();
+                if (winFiltered.Count == 1) return winFiltered[0].UniqueId;
+            }
+        }
+
+        if (fiveHourResetsAt is double s5h && s5h > 0)
+        {
+            var exact5h = accounts.Where(a => a.FiveHourResetsAt is double a5h && a5h > 0 && Math.Abs(s5h - a5h) <= tolerance).ToList();
+            if (exact5h.Count == 1) return exact5h[0].UniqueId;
+        }
+
+        var winMatches = accounts.Where(a => (a.FiveHourRemaining is not null) == hasFiveHourWindow).ToList();
+        return winMatches.Count == 1 ? winMatches[0].UniqueId : null;
     }
 
     public static List<QuotaWindowMetric> AvailableMetrics(
@@ -213,13 +285,14 @@ public static class QuotaHistoryService
     }
 
     /// <summary>
-    /// 检测当前桌面端 Codex 实际正在运行的账号标识（需存在比 auth.json 更新晚 ≥15 秒的近期桌面会话）。
+    /// 检测当前桌面端 Codex 实际正在运行的账号标识（优先读尾部最新 rate_limits 指纹，避免老线程跨号续写误报“待重启生效”）。
     /// </summary>
     public static string? DetectLiveDesktopAccountKey(
         DateTimeOffset? now = null,
         string? authFilePath = null,
         IEnumerable<string>? sessionRoots = null,
-        double maxSessionAgeSeconds = 6 * 3600)
+        double maxSessionAgeSeconds = 6 * 3600,
+        IReadOnlyList<AccountInfo>? accounts = null)
     {
         var refNow = (now ?? DateTimeOffset.UtcNow).UtcDateTime;
         var authPath = authFilePath ?? Path.Combine(
@@ -259,16 +332,81 @@ public static class QuotaHistoryService
                 if (n <= 0) continue;
                 int nl = Array.IndexOf(headBuf, (byte)'\n', 0, n);
                 using var doc = JsonDocument.Parse(headBuf.AsMemory(0, nl > 0 ? nl : n));
-                if (!doc.RootElement.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object) continue;
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object) continue;
                 var uid = payload.TryGetProperty("creator_user_id", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
                 var aid = payload.TryGetProperty("creator_account_id", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
                 if (string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(aid)) continue;
                 var orig = payload.TryGetProperty("originator", out var o) && o.ValueKind == JsonValueKind.String ? (o.GetString() ?? "") : "";
-                if (string.IsNullOrEmpty(orig) || orig.Contains("desktop", StringComparison.OrdinalIgnoreCase))
-                    return $"{uid}::{aid}";
+                if (!string.IsNullOrEmpty(orig) && !orig.Contains("desktop", StringComparison.OrdinalIgnoreCase)) continue;
+
+                if (accounts is { Count: > 0 } && ReadLatestTailRateLimit(item.Path) is { } tailRl)
+                {
+                    var matched = MatchAccountKeyByRateLimitFingerprint(tailRl.Has5h, tailRl.FiveHourResetsAt, tailRl.WeeklyResetsAt, accounts);
+                    if (!string.IsNullOrEmpty(matched)) return matched;
+                }
+
+                // 仅当会话本身创建时间晚于 auth.json（切号后新开的线程），才回退使用首行 creator_account_id
+                DateTime? createdAt = null;
+                if (root.TryGetProperty("timestamp", out var tsEl) && DateTimeOffset.TryParse(tsEl.GetString(), out var dto1))
+                    createdAt = dto1.UtcDateTime;
+                else if (payload.TryGetProperty("timestamp", out var ptsEl) && DateTimeOffset.TryParse(ptsEl.GetString(), out var dto2))
+                    createdAt = dto2.UtcDateTime;
+                if (authMtime != DateTime.MinValue && createdAt.HasValue && createdAt.Value < authMtime.AddSeconds(-30))
+                    continue;
+
+                return $"{uid}::{aid}";
             }
             catch { }
         }
+        return null;
+    }
+
+    private static (bool Has5h, double? FiveHourResetsAt, double? WeeklyResetsAt)? ReadLatestTailRateLimit(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            long start = Math.Max(0, fs.Length - 32_768);
+            fs.Seek(start, SeekOrigin.Begin);
+            var buf = new byte[(int)(fs.Length - start)];
+            int n = fs.Read(buf, 0, buf.Length);
+            if (n <= 0) return null;
+            var lines = System.Text.Encoding.UTF8.GetString(buf, 0, n).Split('\n');
+            int minIdx = start > 0 ? 1 : 0;
+            for (int i = lines.Length - 1; i >= minIdx; i--)
+            {
+                var line = lines[i];
+                if (!line.Contains("\"token_count\"", StringComparison.Ordinal) || !line.Contains("\"rate_limits\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var r = doc.RootElement;
+                    if (!r.TryGetProperty("type", out var t) || t.GetString() != "event_msg") continue;
+                    if (!r.TryGetProperty("payload", out var p) || p.ValueKind != JsonValueKind.Object) continue;
+                    if (!p.TryGetProperty("type", out var pt) || pt.GetString() != "token_count") continue;
+                    if (!p.TryGetProperty("rate_limits", out var rl) || rl.ValueKind != JsonValueKind.Object) continue;
+                    var limId = rl.TryGetProperty("limit_id", out var lid) ? lid.GetString() ?? "codex" : "codex";
+                    if (limId != "codex") continue;
+
+                    bool hasPrimary = rl.TryGetProperty("primary", out var pri) && pri.ValueKind == JsonValueKind.Object;
+                    bool hasSecondary = rl.TryGetProperty("secondary", out var sec) && sec.ValueKind == JsonValueKind.Object;
+                    int pWin = hasPrimary && pri.TryGetProperty("window_minutes", out var pw) && pw.TryGetInt32(out var pwv) ? pwv : 300;
+                    int sWin = hasSecondary && sec.TryGetProperty("window_minutes", out var sw) && sw.TryGetInt32(out var swv) ? swv : 10080;
+                    double? pReset = hasPrimary && pri.TryGetProperty("resets_at", out var pr) && pr.TryGetDouble(out var prv) ? prv : null;
+                    double? sReset = hasSecondary && sec.TryGetProperty("resets_at", out var sr) && sr.TryGetDouble(out var srv) ? srv : null;
+
+                    bool isP5h = hasPrimary && pWin <= 600;
+                    bool isPWk = hasPrimary && pWin >= 1440;
+                    bool isSWk = hasSecondary && sWin >= 1440;
+                    double? r5h = isP5h ? pReset : null;
+                    double? rWk = isSWk ? sReset : (isPWk ? pReset : null);
+                    if (isP5h || rWk.HasValue) return (isP5h, r5h, rWk);
+                }
+                catch { }
+            }
+        }
+        catch { }
         return null;
     }
 
