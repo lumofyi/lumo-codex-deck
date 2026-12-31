@@ -36,11 +36,11 @@
             </tb:TaskbarIcon.ContextFlyout>
         </tb:TaskbarIcon>
 
-        <!-- 宽屏模式左侧原生 Fluent 导航栏 -->
+        <!-- 宽屏模式左侧悬浮内嵌 Fluent 2 导航浮岛（方案 A 3.0） -->
         <Border x:Name="WinSidebarBorder" Grid.Column="0" Visibility="Collapsed"
                 Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="10">
+                BorderThickness="1" CornerRadius="14" Padding="10">
             <Grid RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -51,27 +51,27 @@
                 <StackPanel Grid.Row="0" Spacing="3">
                     <TextBlock Text="核心运营" FontSize="9.5" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,2" />
-                    <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                    <Button x:Name="NavWorkbenchBtn" Content="驾驶舱" Click="OnNavWorkbenchClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                     <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                     <Button x:Name="NavAnalyticsBtn" Content="账单分析" Click="OnNavAnalyticsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                     <Button x:Name="NavSessionsBtn" Content="会话记录" Click="OnNavSessionsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
 
                     <TextBlock Text="实用工具" FontSize="9.5" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,8,0,2" />
-                    <Button x:Name="NavCleanerBtn" Content="空间清理" Click="OnNavCleanerClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
-                    <Button x:Name="NavConfigBtn" Content="配置中心" Click="OnNavConfigClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
-                    <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
                     <Button x:Name="NavSkinsBtn" Content="皮肤中心" Click="OnNavSkinsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
+                    <Button x:Name="NavCleanerBtn" Content="空间清理" Click="OnNavCleanerClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
+                    <Button x:Name="NavConfigBtn" Content="配置中心" Click="OnNavConfigClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
+                    <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                     <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="7" />
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                 </StackPanel>
 
                 <StackPanel Grid.Row="2" Spacing="8">
@@ -104,6 +104,7 @@
         <!-- 主面板 -->
         <Grid x:Name="MainView" Grid.Column="1" RowSpacing="10">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -171,8 +172,38 @@
                 </Grid>
             </Border>
 
+            <!-- 2.5 宽屏 3.0 能量驾驶舱 Hero 卡片（与 macOS 方案 A 对齐） -->
+            <Border x:Name="CockpitHeroBorder" Grid.Row="2" Visibility="Collapsed"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="14" Padding="14,12">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="64" Height="64" VerticalAlignment="Center">
+                        <ProgressRing x:Name="CockpitHeroRing" Width="64" Height="64" IsIndeterminate="False" Minimum="0" Maximum="100" Value="100" />
+                        <TextBlock x:Name="CockpitHeroPctText" Text="--" FontSize="15" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                        <TextBlock x:Name="CockpitHeroTitleText" Text="尚未绑定账号" FontSize="17" FontWeight="Bold" />
+                        <TextBlock x:Name="CockpitHeroSubText" Text="点击右上角绑定账号，开启零阈值自动无感接力"
+                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="4">
+                        <TextBlock x:Name="CockpitHeroForecastText" Text="" FontSize="12" FontWeight="SemiBold"
+                                   HorizontalTextAlignment="Right" Foreground="#E08A1E" />
+                        <TextBlock x:Name="CockpitHeroStrategyText" Text="策略：重置优先 · 零阈值" FontSize="10.5"
+                                   HorizontalTextAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
             <!-- 3. 中间内容区（紧凑单栏 / 宽屏双栏自适应：左账号池 + 右数据看板与 Tibo） -->
-            <Grid x:Name="MainContentGrid" Grid.Row="2" ColumnSpacing="14">
+            <Grid x:Name="MainContentGrid" Grid.Row="3" ColumnSpacing="14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="LeftColumnDef" Width="*" />
                     <ColumnDefinition x:Name="RightColumnDef" Width="0" />
@@ -230,8 +261,15 @@
                             </Grid>
                         </StackPanel>
 
-                        <!-- 账号卡片列表 -->
-                        <StackPanel x:Name="AccountsPanel" Spacing="8" />
+                        <!-- 账号卡片列表（原生 Fluent 2 入场与重排动效） -->
+                        <StackPanel x:Name="AccountsPanel" Spacing="8">
+                            <StackPanel.ChildrenTransitions>
+                                <TransitionCollection>
+                                    <EntranceThemeTransition FromVerticalOffset="12" IsStaggeringEnabled="True" />
+                                    <RepositionThemeTransition />
+                                </TransitionCollection>
+                            </StackPanel.ChildrenTransitions>
+                        </StackPanel>
 
                         <!-- 右侧/底部容器：紧凑模式下位于账号下方，宽屏模式下自动移入右侧第二栏 -->
                         <StackPanel x:Name="SecondaryCardsHost" Spacing="10">
@@ -462,7 +500,7 @@
             </Grid>
 
             <!-- 4. 底部 3 键操作栏 -->
-            <Grid Grid.Row="3" ColumnSpacing="8">
+            <Grid Grid.Row="4" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -478,7 +516,7 @@
             </Grid>
 
             <!-- 5. 品牌署名 -->
-            <HyperlinkButton Grid.Row="4" Content="简光 lumofyi.com 出品"
+            <HyperlinkButton Grid.Row="5" Content="简光 lumofyi.com 出品"
                              NavigateUri="https://lumofyi.com"
                              HorizontalAlignment="Center"
                              Padding="6,1" FontSize="11" />

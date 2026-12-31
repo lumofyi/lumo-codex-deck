@@ -57,9 +57,9 @@ private struct VisualEffectRepresentable: NSViewRepresentable {
     }
 }
 
-/// 面板内内容卡片材质：
-/// 遵循 Apple Liquid Glass 层级规范——Popover 本体已是悬浮功能层，
-/// 内部卡片使用克制的半透明中性表面 + 0.5pt 极细高光边，避免“玻璃叠玻璃”。
+/// 面板内内容卡片材质（3.0 Liquid Cockpit 升级版）：
+/// - 保留克制中性表面，避免“玻璃叠玻璃”；
+/// - 增加顶部 1px 折光高光边（Specular Top Rim）与柔和景深投影，彻底告别平面灰框。
 struct SurfaceCardModifier: ViewModifier {
     var cornerRadius: CGFloat
     var highlighted: Bool
@@ -69,13 +69,15 @@ struct SurfaceCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let baseFill: Color = colorScheme == .dark
-            ? Color.white.opacity(highlighted ? 0.095 : 0.055)
-            : Color.white.opacity(highlighted ? 0.82 : 0.62)
-        let borderColor: Color = {
-            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.52 : 0.42) }
-            return colorScheme == .dark
-                ? Color.white.opacity(highlighted ? 0.16 : 0.09)
-                : Color.black.opacity(highlighted ? 0.11 : 0.065)
+            ? Color.white.opacity(highlighted ? 0.098 : 0.058)
+            : Color.white.opacity(highlighted ? 0.90 : 0.74)
+        let topRim: Color = {
+            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.65 : 0.50) }
+            return colorScheme == .dark ? Color.white.opacity(0.19) : Color.white.opacity(0.95)
+        }()
+        let bottomEdge: Color = {
+            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.34 : 0.28) }
+            return colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.065)
         }()
 
         content
@@ -83,17 +85,285 @@ struct SurfaceCardModifier: ViewModifier {
                 ZStack {
                     shape.fill(baseFill)
                     if let tint {
-                        shape.fill(tint.opacity(colorScheme == .dark ? 0.08 : 0.055))
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    tint.opacity(colorScheme == .dark ? (highlighted ? 0.14 : 0.07) : (highlighted ? 0.085 : 0.045)),
+                                    tint.opacity(colorScheme == .dark ? 0.03 : 0.015)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                     }
                 }
             )
             .overlay(
-                shape.strokeBorder(borderColor, lineWidth: highlighted ? 1 : 0.6)
+                shape.strokeBorder(
+                    LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
+                    lineWidth: highlighted ? 1.05 : 0.75
+                )
             )
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.22 : 0.10) : (highlighted ? 0.065 : 0.03)),
-                radius: highlighted ? 8 : 3,
-                y: highlighted ? 3 : 1
+                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.26 : 0.13) : (highlighted ? 0.075 : 0.035)),
+                radius: highlighted ? 12 : 5,
+                y: highlighted ? 5 : 2
+            )
+    }
+}
+
+/// 3.0 动效系统弹簧曲线常数（全部遵循 Apple HIG Motion：简短、真实、可中断）
+enum LumoSpring {
+    static let nav = Animation.spring(response: 0.34, dampingFraction: 0.78)
+    static let card = Animation.spring(response: 0.26, dampingFraction: 0.82)
+    static let gauge = Animation.spring(response: 0.72, dampingFraction: 0.84)
+    static let stagger = Animation.spring(response: 0.38, dampingFraction: 0.86)
+}
+
+/// 卡片交错入场动效（按 40ms 节拍轻盈上浮淡入；snapshotMode / 减弱动态模式下直接静止显示）
+struct StaggerAppearModifier: ViewModifier {
+    let index: Int
+    @State private var appeared = false
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let shown = snapshotMode || reduceMotion || appeared
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 10)
+            .scaleEffect(shown ? 1 : 0.988)
+            .onAppear {
+                guard !snapshotMode, !reduceMotion, !appeared else { return }
+                let delay = min(0.32, Double(max(0, index)) * 0.042)
+                withAnimation(LumoSpring.stagger.delay(delay)) {
+                    appeared = true
+                }
+            }
+    }
+}
+
+/// 交互卡片悬浮微抬升 + 边框高光反馈（克制 2pt 浮起，绝不晃眼）
+struct InteractiveCardLiftModifier: ViewModifier {
+    var cornerRadius: CGFloat = 14
+    var tint: Color = .accentColor
+    @State private var isHovered = false
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let active = !snapshotMode && isHovered
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(tint.opacity(active ? (colorScheme == .dark ? 0.42 : 0.32) : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
+            .offset(y: (active && !reduceMotion) ? -2 : 0)
+            .shadow(
+                color: tint.opacity(active ? (colorScheme == .dark ? 0.16 : 0.10) : 0),
+                radius: active ? 14 : 0,
+                y: active ? 6 : 0
+            )
+            .animation(reduceMotion ? .none : LumoSpring.card, value: isHovered)
+            .onHover { hovering in
+                guard !snapshotMode else { return }
+                isHovered = hovering
+            }
+    }
+}
+
+/// 数字平滑翻滚过渡（macOS 14+ 启用原生 `.contentTransition(.numericText())`，旧版自动降级）
+struct NumericRollModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.contentTransition(.numericText())
+        } else {
+            content
+        }
+    }
+}
+
+/// 柔和脉冲呼吸状态点（用于无感通道守护灯与活跃运行态）
+struct PulseStatusDot: View {
+    let color: Color
+    var size: CGFloat = 7
+    var animated: Bool = true
+    @State private var pulse = false
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if animated && !snapshotMode && !reduceMotion {
+                Circle()
+                    .fill(color.opacity(pulse ? 0.0 : 0.55))
+                    .frame(width: size, height: size)
+                    .scaleEffect(pulse ? 2.4 : 0.95)
+                    .animation(.easeOut(duration: 2.0).repeatForever(autoreverses: false), value: pulse)
+            }
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+        }
+        .frame(width: size + 4, height: size + 4)
+        .onAppear {
+            if animated && !snapshotMode && !reduceMotion { pulse = true }
+        }
+    }
+}
+
+/// 3.0 驾驶舱核心视觉主角：弧形/圆环电量能量仪（带渐变轨道、圆角笔端、切号充能动效与翻滚大数字）
+struct CockpitEnergyRing: View {
+    let percentage: Int // 0...100
+    let label: String
+    let accent: Color
+    let secondaryAccent: Color
+    var size: CGFloat = 94
+    var lineWidth: CGFloat = 7.5
+    var pulseToken: String = ""
+
+    @State private var animatedProgress: CGFloat = 0
+    @State private var rippleScale: CGFloat = 0.85
+    @State private var rippleOpacity: Double = 0
+    @State private var lastPulseToken: String = ""
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var targetProgress: CGFloat {
+        CGFloat(max(0, min(100, percentage))) / 100.0
+    }
+
+    private var ringColor: LinearGradient {
+        if percentage <= 10 {
+            return LinearGradient(colors: [Color.red, Color.orange], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        if percentage <= 25 {
+            return LinearGradient(colors: [Color.orange, Color.yellow], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+        return LinearGradient(colors: [accent, secondaryAccent], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    var body: some View {
+        let displayProgress = (snapshotMode || reduceMotion) ? targetProgress : animatedProgress
+        ZStack {
+            // 切号波纹脉冲光环
+            if !snapshotMode && !reduceMotion && rippleOpacity > 0.01 {
+                Circle()
+                    .stroke(accent.opacity(rippleOpacity), lineWidth: 2)
+                    .frame(width: size, height: size)
+                    .scaleEffect(rippleScale)
+            }
+
+            // 底层背景轨
+            Circle()
+                .stroke(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075), lineWidth: lineWidth)
+                .frame(width: size, height: size)
+
+            // 能量主弧线
+            Circle()
+                .trim(from: 0, to: max(0.02, displayProgress))
+                .stroke(ringColor, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .frame(width: size, height: size)
+                .shadow(color: accent.opacity(colorScheme == .dark ? 0.38 : 0.22), radius: 6, y: 2)
+
+            // 中心大字号能量百分比
+            VStack(spacing: 1) {
+                Text("\(percentage)%")
+                    .font(.system(size: size * 0.27, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .lumoNumericRoll()
+                    .foregroundStyle(.primary)
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size + 8, height: size + 8)
+        .task(id: percentage) {
+            if snapshotMode || reduceMotion {
+                animatedProgress = targetProgress
+            } else {
+                withAnimation(LumoSpring.gauge) {
+                    animatedProgress = targetProgress
+                }
+            }
+        }
+        .task(id: pulseToken) {
+            guard !snapshotMode, !reduceMotion, !pulseToken.isEmpty else { return }
+            if lastPulseToken.isEmpty {
+                lastPulseToken = pulseToken
+                return
+            }
+            guard pulseToken != lastPulseToken else { return }
+            lastPulseToken = pulseToken
+            rippleScale = 0.88
+            rippleOpacity = 0.55
+            withAnimation(.easeOut(duration: 0.65)) {
+                rippleScale = 1.28
+                rippleOpacity = 0
+            }
+        }
+    }
+}
+
+/// 体检页外圈旋转雷达扫描光环
+struct RadarSweepRing: View {
+    let color: Color
+    var size: CGFloat = 68
+    @State private var angle: Double = 0
+    @Environment(\.lumoSnapshotMode) private var snapshotMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .stroke(color.opacity(0.28), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(angle))
+            .onAppear {
+                guard !snapshotMode, !reduceMotion else { return }
+                withAnimation(.linear(duration: 8.0).repeatForever(autoreverses: false)) {
+                    angle = 360
+                }
+            }
+    }
+}
+
+/// 方案 A 悬浮内嵌圆角毛玻璃侧栏浮岛材质
+struct InsetSidebarSurfaceModifier: ViewModifier {
+    let skin: SkinPackage
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let baseFill: Color = colorScheme == .dark
+            ? Color.white.opacity(0.055)
+            : Color.white.opacity(0.68)
+        let topRim: Color = colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)
+        let bottomEdge: Color = colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.07)
+
+        content
+            .background(
+                ZStack {
+                    shape.fill(baseFill)
+                    if skin.id != "classic" && skin.sidebarOpacity > 0.01 {
+                        shape.fill(skin.sidebarTintColor.opacity(skin.sidebarOpacity))
+                    }
+                }
+            )
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.8
+                )
+            )
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06),
+                radius: 12,
+                y: 4
             )
     }
 }
@@ -189,6 +459,22 @@ struct AppleGlassCircleModifier: ViewModifier {
 extension View {
     func surfaceCard(cornerRadius: CGFloat = 14, highlighted: Bool = false, tint: Color? = nil) -> some View {
         modifier(SurfaceCardModifier(cornerRadius: cornerRadius, highlighted: highlighted, tint: tint))
+    }
+
+    func lumoStagger(index: Int) -> some View {
+        modifier(StaggerAppearModifier(index: index))
+    }
+
+    func lumoCardHover(cornerRadius: CGFloat = 14, tint: Color = .accentColor) -> some View {
+        modifier(InteractiveCardLiftModifier(cornerRadius: cornerRadius, tint: tint))
+    }
+
+    func lumoNumericRoll() -> some View {
+        modifier(NumericRollModifier())
+    }
+
+    func lumoInsetSidebar(skin: SkinPackage) -> some View {
+        modifier(InsetSidebarSurfaceModifier(skin: skin))
     }
 
     func appleGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {

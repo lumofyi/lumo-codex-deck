@@ -336,7 +336,8 @@ struct SessionExplorerPaneView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .surfaceCard(cornerRadius: 11, highlighted: isSelected, tint: isSelected ? accent : nil)
+            .surfaceCard(cornerRadius: 13, highlighted: isSelected, tint: isSelected ? accent : nil)
+            .lumoCardHover(cornerRadius: 13, tint: accent)
         }
         .buttonStyle(.plain)
     }
@@ -876,7 +877,8 @@ struct DiskCleanerPaneView: View {
             .disabled(item.reclaimableBytes <= 0 || model.diskCleaning)
         }
         .padding(11)
-        .surfaceCard(cornerRadius: 12)
+        .surfaceCard(cornerRadius: 14)
+        .lumoCardHover(cornerRadius: 14, tint: catColor)
     }
 
     private func confirmAndClean(_ targets: [CodexCleanCategory], totalBytes: Int64) {
@@ -1185,23 +1187,20 @@ struct HealthCheckPaneView: View {
                 let scoreColor: Color = rep.score >= 90 ? .green : (rep.score >= 70 ? amber : .red)
                 HStack(spacing: 14) {
                     ZStack {
-                        Circle()
-                            .stroke(scoreColor.opacity(0.18), lineWidth: 6)
-                            .frame(width: 56, height: 56)
-                        Circle()
-                            .trim(from: 0, to: CGFloat(rep.score) / 100.0)
-                            .stroke(scoreColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .frame(width: 56, height: 56)
-                        Text("\(rep.score)")
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(scoreColor)
+                        RadarSweepRing(color: scoreColor, size: 70)
+                        CockpitEnergyRing(
+                            percentage: rep.score,
+                            label: "健康分",
+                            accent: scoreColor,
+                            secondaryAccent: scoreColor.opacity(0.72),
+                            size: 56,
+                            lineWidth: 5.5
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(rep.overallStatusText)
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 16, weight: .bold))
                         Text("体检时间：\(AppFormat.time(rep.checkedAt)) · 共检查 \(rep.items.count) 项运行与目录状态")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
@@ -1218,8 +1217,9 @@ struct HealthCheckPaneView: View {
                     .controlSize(.small)
                     .disabled(model.healthChecking)
                 }
-                .padding(14)
-                .surfaceCard(cornerRadius: 13, highlighted: rep.issueCount > 0, tint: rep.issueCount > 0 ? .red : nil)
+                .padding(15)
+                .surfaceCard(cornerRadius: 16, highlighted: rep.issueCount > 0, tint: rep.issueCount > 0 ? .red : accent)
+                .lumoStagger(index: 0)
 
                 if let status = model.healthActionStatus {
                     HStack(spacing: 6) {
@@ -1295,7 +1295,8 @@ struct HealthCheckPaneView: View {
             }
         }
         .padding(12)
-        .surfaceCard(cornerRadius: 12, highlighted: item.severity == .issue, tint: item.severity == .issue ? .red : nil)
+        .surfaceCard(cornerRadius: 14, highlighted: item.severity == .issue, tint: item.severity == .issue ? .red : nil)
+        .lumoCardHover(cornerRadius: 14, tint: color)
     }
 }
 
@@ -2247,7 +2248,8 @@ struct SkinCenterPaneView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 13, highlighted: isApplied, tint: isApplied ? pack.accentColor : nil)
+        .surfaceCard(cornerRadius: 15, highlighted: isApplied, tint: isApplied ? pack.accentColor : nil)
+        .lumoCardHover(cornerRadius: 15, tint: pack.accentColor)
     }
 
     private var skinCenterContent: some View {
@@ -2529,7 +2531,8 @@ struct SkinCenterPaneView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 13, highlighted: isActive, tint: isActive ? skin.accentColor : nil)
+        .surfaceCard(cornerRadius: 15, highlighted: isActive, tint: isActive ? skin.accentColor : nil)
+        .lumoCardHover(cornerRadius: 15, tint: skin.accentColor)
     }
 
     private func pickWallpaperFile() {
