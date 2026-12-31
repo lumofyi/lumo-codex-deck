@@ -2359,10 +2359,11 @@ public sealed partial class MainWindow : Window
 
         _lastHandledExhaustionKey = signal.DedupKey;
         var old = _accounts[idx];
+        bool has5h = old.FiveHourUsedPercent.HasValue;
         _accounts[idx] = old with
         {
-            PrimaryUsedPercent = signal.HitPrimary ? 100.0 : (old.PrimaryUsedPercent ?? 100.0),
-            SecondaryUsedPercent = signal.HitSecondary ? 100.0 : old.SecondaryUsedPercent
+            FiveHourUsedPercent = (has5h && signal.HitPrimary) ? 100.0 : old.FiveHourUsedPercent,
+            WeeklyUsedPercent = (signal.HitSecondary || (!has5h && signal.HitPrimary)) ? 100.0 : old.WeeklyUsedPercent
         };
         CheckAutoRelayIfNeeded();
     }
