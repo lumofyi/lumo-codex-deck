@@ -73,8 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
         let contentView = DashboardWindowView(model: model)
         let hosting = NSHostingController(rootView: contentView)
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let winW = min(1360, max(1040, floor(visible.width * 0.88)))
+        let winH = min(880, max(700, floor(visible.height * 0.88)))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740),
+            contentRect: NSRect(x: 0, y: 0, width: winW, height: winH),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -85,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 900, height: 620)
+        window.minSize = NSSize(width: 1020, height: 680)
         window.contentViewController = hosting
         window.appearance = model.resolvedNSAppearance
         window.delegate = self

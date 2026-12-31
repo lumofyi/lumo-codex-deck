@@ -80,7 +80,7 @@ public static class CodexThemeService
         new() { Id = "codex-default-light", Name = "Codex 官方浅色", Subtitle = "OpenAI 原生纯净通透浅色主题", Category = "内置经典", Author = "OpenAI 官方", Variant = "light", CodeThemeId = "codex", Accent = "#339CFF", Surface = "#FFFFFF", Ink = "#1A1C1F", Contrast = 45, OpaqueWindows = false, DiffAdded = "#00A240", DiffRemoved = "#BA2623", Skill = "#924FF7", BadgeText = "官方原生" },
         new() { Id = "codex-tokyo-night", Name = "东京夜色 · Tokyo Night", Subtitle = "深邃靛蓝夜空 · 霓虹蓝紫高亮与高辨识代码色", Category = "极客暗黑", Variant = "dark", CodeThemeId = "tokyo-night", Accent = "#7AA2F7", Surface = "#1A1B26", Ink = "#C0CAF5", Contrast = 58, OpaqueWindows = true, DiffAdded = "#9ECE6A", DiffRemoved = "#F7768E", Skill = "#BB9AF7", BadgeText = "开发者最爱" },
         new() { Id = "codex-catppuccin-mocha", Name = "Catppuccin 莫兰迪暗夜", Subtitle = "柔雾炭黑底色 · 薰衣草紫高亮与低疲劳对比", Category = "极客暗黑", Variant = "dark", CodeThemeId = "catppuccin", Accent = "#CBA6F7", Surface = "#1E1E2E", Ink = "#CDD6F4", Contrast = 56, OpaqueWindows = true, DiffAdded = "#A6E3A1", DiffRemoved = "#F38BA8", Skill = "#F5C2E7", BadgeText = "温柔护眼" },
-        new() { Id = "codex-catppuccin-latte", Name = "Catppuccin 拿铁浅色", Subtitle = "柔和奶油浅灰 · 莫兰迪紫罗兰强调色", Category = "治愈浅色", Variant = "light", CodeThemeId = "catppuccin", Accent = "#8839EF", Surface = "#EFF1F5", Ink = "#4C4F69", Contrast = 46, OpaqueWindows = true, DiffAdded = "#40A02B", DiffRemoved = "#D20F39", Skill = "#EA76CB", BadgeText = "清新浅色" },
+        new() { Id = "codex-catppuccin-latte", Name = "Catppuccin 拿铁浅色", Subtitle = "柔和薰衣草拿铁浅色 · 莫兰迪紫罗兰强调色", Category = "治愈浅色", Variant = "light", CodeThemeId = "catppuccin", Accent = "#7C3AED", Surface = "#E6E9F4", Ink = "#2A2E45", Contrast = 56, OpaqueWindows = true, DiffAdded = "#40A02B", DiffRemoved = "#D20F39", Skill = "#EA76CB", BadgeText = "清新浅色" },
         new() { Id = "codex-nord", Name = "Nord 北欧极昼", Subtitle = "冰川雾蓝暗夜 · 极简克制长时编码神器", Category = "极客暗黑", Variant = "dark", CodeThemeId = "nord", Accent = "#88C0D0", Surface = "#242933", Ink = "#ECEFF4", Contrast = 55, OpaqueWindows = true, DiffAdded = "#A3BE8C", DiffRemoved = "#BF616A", Skill = "#B48EAD", BadgeText = "极简冰川" }
     };
 
@@ -88,13 +88,13 @@ public static class CodexThemeService
 
     public static readonly List<CodexThemePack> BundledStorePacks = new()
     {
-        new() { Id = "codex-sakura", Name = "樱花物语 · Sakura", Subtitle = "日系樱粉柔白底色 · 玫瑰红高亮与紫樱技能色", Category = "治愈浅色", Variant = "light", CodeThemeId = "rose-pine", Accent = "#E04F82", Surface = "#FFF5F8", Ink = "#2A1B22", Contrast = 45, OpaqueWindows = true, DiffAdded = "#16A34A", DiffRemoved = "#E11D48", Skill = "#A855F7", BadgeText = "人气爆款", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-sakura.codexskin.json" },
+        new() { Id = "codex-sakura", Name = "樱花物语 · Sakura", Subtitle = "日系樱粉柔白底色 · 玫瑰红高亮与紫樱技能色", Category = "治愈浅色", Variant = "light", CodeThemeId = "rose-pine", Accent = "#D93B72", Surface = "#FCE6F0", Ink = "#2D1520", Contrast = 56, OpaqueWindows = true, DiffAdded = "#16A34A", DiffRemoved = "#E11D48", Skill = "#A855F7", BadgeText = "人气爆款", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-sakura.codexskin.json" },
         new() { Id = "codex-cyberpunk", Name = "霓虹夜城 2077", Subtitle = "深空紫黑底色 · 赛博洋红高亮与荧光青技能色", Category = "极客暗黑", Variant = "dark", CodeThemeId = "dracula", Accent = "#FF2E93", Surface = "#0E0A1D", Ink = "#F4F1FF", Contrast = 62, OpaqueWindows = true, DiffAdded = "#00E5A0", DiffRemoved = "#FF4D6D", Skill = "#00E5FF", BadgeText = "赛博炫酷", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-cyberpunk.codexskin.json" },
         new() { Id = "codex-matrix", Name = "黑客矩阵 · Matrix", Subtitle = "纯黑终端绿 · 极客代码高亮与高对比度护眼", Category = "极客暗黑", Variant = "dark", CodeThemeId = "matrix", Accent = "#22C55E", Surface = "#070F0A", Ink = "#E6FBE9", Contrast = 64, OpaqueWindows = true, DiffAdded = "#4ADE80", DiffRemoved = "#F87171", Skill = "#2DD4BF", BadgeText = "极客必装", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-matrix.codexskin.json" },
-        new() { Id = "codex-matcha", Name = "京都抹茶 · Everforest", Subtitle = "低饱和柔绿浅色 · 长时阅读与写代码零眼疲劳", Category = "治愈浅色", Variant = "light", CodeThemeId = "everforest", Accent = "#3D7A47", Surface = "#F4F8F0", Ink = "#202C22", Contrast = 45, OpaqueWindows = true, DiffAdded = "#2F855A", DiffRemoved = "#C53030", Skill = "#7C3AED", BadgeText = "护眼推荐", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-matcha.codexskin.json" },
+        new() { Id = "codex-matcha", Name = "京都抹茶 · Everforest", Subtitle = "低饱和柔绿浅色 · 长时阅读与写代码零眼疲劳", Category = "治愈浅色", Variant = "light", CodeThemeId = "everforest", Accent = "#2D6E3E", Surface = "#E5EFE1", Ink = "#18261B", Contrast = 56, OpaqueWindows = true, DiffAdded = "#2F855A", DiffRemoved = "#C53030", Skill = "#7C3AED", BadgeText = "护眼推荐", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-matcha.codexskin.json" },
         new() { Id = "codex-rose-pine", Name = "玫瑰松林 · Rosé Pine", Subtitle = "暗紫丝绒夜色 · 珊瑚粉点缀与薰衣草技能色", Category = "极客暗黑", Variant = "dark", CodeThemeId = "rose-pine", Accent = "#EB6F92", Surface = "#191724", Ink = "#E0DEF4", Contrast = 58, OpaqueWindows = false, DiffAdded = "#9CCFD8", DiffRemoved = "#EB6F92", Skill = "#C4A7E7", BadgeText = "设计师最爱", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-rose-pine.codexskin.json" },
         new() { Id = "codex-obsidian-gold", Name = "极客黑金 · Obsidian", Subtitle = "黑曜石质感底色 · 香槟流金高亮与琥珀代码主题", Category = "极客暗黑", Variant = "dark", CodeThemeId = "oscurange", Accent = "#E5B54F", Surface = "#111115", Ink = "#F7F3E8", Contrast = 60, OpaqueWindows = true, DiffAdded = "#4ADE80", DiffRemoved = "#F87171", Skill = "#F59E0B", BadgeText = "黑金旗舰", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-obsidian-gold.codexskin.json" },
-        new() { Id = "codex-ink-bamboo", Name = "水墨江南 · 宣纸青黛", Subtitle = "东方宣纸米白底色 · 青黛主色与温润阅读体验", Category = "国风雅韵", Variant = "light", CodeThemeId = "notion", Accent = "#2C6B74", Surface = "#F5F4EE", Ink = "#1F2626", Contrast = 46, OpaqueWindows = true, DiffAdded = "#1E7F5C", DiffRemoved = "#C0392B", Skill = "#6D5CAE", BadgeText = "国风限定", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-ink-bamboo.codexskin.json" },
+        new() { Id = "codex-ink-bamboo", Name = "水墨江南 · 宣纸青黛", Subtitle = "东方青竹宣纸底色 · 青黛主色与温润阅读体验", Category = "国风雅韵", Variant = "light", CodeThemeId = "notion", Accent = "#1F6E78", Surface = "#E8EDE5", Ink = "#162424", Contrast = 58, OpaqueWindows = true, DiffAdded = "#1E7F5C", DiffRemoved = "#C0392B", Skill = "#6D5CAE", BadgeText = "国风限定", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-ink-bamboo.codexskin.json" },
         new() { Id = "codex-gruvbox", Name = "暖调复古 · Gruvbox", Subtitle = "经典温暖暗褐底色 · 琥珀橘高亮与护眼低蓝光", Category = "极客暗黑", Variant = "dark", CodeThemeId = "gruvbox", Accent = "#FE8019", Surface = "#1D2021", Ink = "#EBDBB2", Contrast = 58, OpaqueWindows = true, DiffAdded = "#B8BB26", DiffRemoved = "#FB4934", Skill = "#D3869B", BadgeText = "经典护眼", DownloadUrl = "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-gruvbox.codexskin.json" }
     };
 
@@ -303,6 +303,7 @@ public static class CodexThemeService
         var res = RemoveSections(text, new[] { chromeTable });
         res = UpsertKeyInSection(res, "desktop", "appearanceTheme", $"\"{variant}\"");
         res = UpsertKeyInSection(res, "desktop", codeKey, $"\"{safeCode}\"");
+        res = UpsertKeyInSection(res, "desktop", "accessibilityHighContrast", "false");
 
         var block = new[]
         {
@@ -316,6 +317,8 @@ public static class CodexThemeService
             $"surface = \"{pack.Surface}\"",
             "",
             $"[{chromeTable}.fonts]",
+            "code = \"\"",
+            "ui = \"\"",
             "",
             $"[{chromeTable}.semanticColors]",
             $"diffAdded = \"{pack.DiffAdded}\"",
@@ -332,6 +335,7 @@ public static class CodexThemeService
         res = UpsertKeyInSection(res, "desktop", "appearanceTheme", "\"system\"");
         res = UpsertKeyInSection(res, "desktop", "appearanceDarkCodeThemeId", "\"codex\"");
         res = UpsertKeyInSection(res, "desktop", "appearanceLightCodeThemeId", "\"codex\"");
+        res = UpsertKeyInSection(res, "desktop", "accessibilityHighContrast", "\"system\"");
         return res.EndsWith('\n') ? res : res + "\n";
     }
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="botGrad" x1="200" y1="490" x2="820" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#586780"/>
+      <stop offset="100%" stop-color="#2D3648"/>
+    </linearGradient>
+  </defs>
+  <path d="M 454.55 478.49 Q 512.00 446.00 569.45 478.49 L 790.55 603.51 Q 848.00 636.00 790.55 668.49 L 569.45 793.51 Q 512.00 826.00 454.55 793.51 L 233.45 668.49 Q 176.00 636.00 233.45 603.51 Z" fill="url(#botGrad)"/>
+</svg>

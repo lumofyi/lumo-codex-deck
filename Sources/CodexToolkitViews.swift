@@ -56,7 +56,7 @@ struct SessionExplorerPaneView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 15) {
             summaryHeaderRow
             filterControlsRow
 
@@ -83,9 +83,9 @@ struct SessionExplorerPaneView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 16) {
                     sessionListColumn
-                        .frame(width: 280)
+                        .frame(width: 312)
                     if let cur = selectedSession {
                         sessionDetailColumn(cur)
                             .frame(minWidth: 0, maxWidth: .infinity)
@@ -94,9 +94,9 @@ struct SessionExplorerPaneView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             model.refreshSessionRecords()
@@ -113,7 +113,7 @@ struct SessionExplorerPaneView: View {
         let totalSkills = list.reduce(0) { $0 + $1.skills.values.reduce(0, +) }
         let totalMcp = list.reduce(0) { $0 + $1.mcpServers.values.reduce(0, +) }
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 14) {
             miniStatTile(icon: "bubble.left.and.text.bubble.right.fill", title: "匹配会话", value: "\(list.count) 条", sub: "共 \(model.sessionRecords.count) 条索引", color: accent, index: 0)
             miniStatTile(icon: "bolt.fill", title: "平均首响", value: avgFirst.map(SessionHistoryService.formatDuration) ?? "--", sub: "任务启动→首个输出/工具", color: Color.green, index: 1)
             miniStatTile(icon: "gauge.with.dots.needle.67percent", title: "平均输出速度", value: SessionHistoryService.formatSpeed(avgSpeed), sub: "按有效生成窗口估算", color: secondAccent, index: 2)
@@ -122,38 +122,38 @@ struct SessionExplorerPaneView: View {
     }
 
     private func miniStatTile(icon: String, title: String, value: String, sub: String, color: Color, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                         .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                     Image(systemName: icon)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(color)
                 }
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Text(value)
-                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                .font(.system(size: 19, weight: .heavy, design: .rounded))
                 .monospacedDigit()
                 .lumoNumericRoll()
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.76)
             Text(sub)
-                .font(.system(size: 9.5))
+                .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 14, tint: color)
-        .lumoCardHover(cornerRadius: 14, tint: color)
+        .surfaceCard(cornerRadius: 15, tint: color)
+        .lumoCardHover(cornerRadius: 15, tint: color)
         .lumoStagger(index: index)
     }
 
@@ -476,12 +476,12 @@ struct SessionExplorerPaneView: View {
                         .foregroundStyle(Color.green)
                 }
             }
-            .padding(13)
-            .surfaceCard(cornerRadius: 14, highlighted: true, tint: accent)
+            .padding(16)
+            .surfaceCard(cornerRadius: 15, highlighted: true, tint: accent)
 
-            // 6 宫格核心效率指标
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
+            // 6 宫格核心效率指标（留白舒展）
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
                     detailMetricBox(
                         icon: "bolt.fill", title: "响应时间（首响）",
                         value: s.avgFirstResponseSeconds.map(SessionHistoryService.formatDuration) ?? "--",
@@ -501,7 +501,7 @@ struct SessionExplorerPaneView: View {
                         color: secondAccent
                     )
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     detailMetricBox(
                         icon: "gauge.with.dots.needle.67percent", title: "Token 速度",
                         value: SessionHistoryService.formatSpeed(s.outputTokensPerSecond),
@@ -695,10 +695,10 @@ struct SessionExplorerPaneView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
         }
-        .padding(11)
+        .padding(14)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 13, tint: color)
-        .lumoCardHover(cornerRadius: 13, tint: color)
+        .surfaceCard(cornerRadius: 14, tint: color)
+        .lumoCardHover(cornerRadius: 14, tint: color)
     }
 
     private func loadTranscriptFor(_ s: SessionRecord) {

@@ -23,7 +23,7 @@
         <!-- 系统托盘图标与右键菜单 -->
         <tb:TaskbarIcon
             x:Name="TrayIcon"
-            ToolTipText="Lumo CodexDeck · Codex 智能驾驶舱"
+            ToolTipText="Lumo CodexDeck"
             ContextMenuMode="PopupMenu"
             NoLeftClickDelay="True">
             <tb:TaskbarIcon.ContextFlyout>
@@ -51,7 +51,7 @@
                 <StackPanel Grid.Row="0" Spacing="3">
                     <TextBlock Text="核心运营" FontSize="9.5" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,2" />
-                    <Button x:Name="NavWorkbenchBtn" Content="驾驶舱" Click="OnNavWorkbenchClicked"
+                    <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
                     <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />

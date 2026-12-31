@@ -707,6 +707,7 @@ precondition(readBack.appearanceTheme == "dark" && readBack.codeThemeId == "drac
 let afterRaw = try String(contentsOf: codexSkinHome.appendingPathComponent("config.toml"), encoding: .utf8)
 precondition(afterRaw.contains("localeOverride = \"zh-CN\"") && afterRaw.contains("screen_reader_detection_done = true"), "Must preserve unrelated [desktop] & [tui] keys!")
 precondition(afterRaw.contains("[desktop.appearanceDarkChromeTheme]") && afterRaw.contains("[desktop.appearanceDarkChromeTheme.semanticColors]"))
+precondition(afterRaw.contains("code = \"\"") && afterRaw.contains("ui = \"\"") && afterRaw.contains("accessibilityHighContrast = false"), "Must write Zod-required fonts.code/ui and disable accessibilityHighContrast so Codex applies custom themes!")
 // codex-theme-v1 双向 round-trip
 let v1Str = cyberPack.codexThemeV1String
 precondition(v1Str.hasPrefix("codex-theme-v1:{"))

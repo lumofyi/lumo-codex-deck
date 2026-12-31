@@ -125,11 +125,11 @@ enum CodexThemeService {
             badgeText: "温柔护眼", downloadUrl: nil
         ),
         CodexThemePack(
-            id: "codex-catppuccin-latte", name: "Catppuccin 拿铁浅色", subtitle: "柔和奶油浅灰 · 莫兰迪紫罗兰强调色",
+            id: "codex-catppuccin-latte", name: "Catppuccin 拿铁浅色", subtitle: "柔和薰衣草拿铁浅色 · 莫兰迪紫罗兰强调色",
             category: "治愈浅色", author: "简光官方", version: "1.0.0",
             variant: "light", codeThemeId: "catppuccin",
-            accent: "#8839EF", surface: "#EFF1F5", ink: "#4C4F69",
-            contrast: 46, opaqueWindows: true,
+            accent: "#7C3AED", surface: "#E6E9F4", ink: "#2A2E45",
+            contrast: 56, opaqueWindows: true,
             diffAdded: "#40A02B", diffRemoved: "#D20F39", skill: "#EA76CB",
             badgeText: "清新浅色", downloadUrl: nil
         ),
@@ -150,8 +150,8 @@ enum CodexThemeService {
             id: "codex-sakura", name: "樱花物语 · Sakura", subtitle: "日系樱粉柔白底色 · 玫瑰红高亮与紫樱技能色",
             category: "治愈浅色", author: "简光官方", version: "1.0.0",
             variant: "light", codeThemeId: "rose-pine",
-            accent: "#E04F82", surface: "#FFF5F8", ink: "#2A1B22",
-            contrast: 45, opaqueWindows: true,
+            accent: "#D93B72", surface: "#FCE6F0", ink: "#2D1520",
+            contrast: 56, opaqueWindows: true,
             diffAdded: "#16A34A", diffRemoved: "#E11D48", skill: "#A855F7",
             badgeText: "人气爆款",
             downloadUrl: "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-sakura.codexskin.json"
@@ -180,8 +180,8 @@ enum CodexThemeService {
             id: "codex-matcha", name: "京都抹茶 · Everforest", subtitle: "低饱和柔绿浅色 · 长时阅读与写代码零眼疲劳",
             category: "治愈浅色", author: "简光官方", version: "1.0.0",
             variant: "light", codeThemeId: "everforest",
-            accent: "#3D7A47", surface: "#F4F8F0", ink: "#202C22",
-            contrast: 45, opaqueWindows: true,
+            accent: "#2D6E3E", surface: "#E5EFE1", ink: "#18261B",
+            contrast: 56, opaqueWindows: true,
             diffAdded: "#2F855A", diffRemoved: "#C53030", skill: "#7C3AED",
             badgeText: "护眼推荐",
             downloadUrl: "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-matcha.codexskin.json"
@@ -207,11 +207,11 @@ enum CodexThemeService {
             downloadUrl: "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-obsidian-gold.codexskin.json"
         ),
         CodexThemePack(
-            id: "codex-ink-bamboo", name: "水墨江南 · 宣纸青黛", subtitle: "东方宣纸米白底色 · 青黛主色与温润阅读体验",
+            id: "codex-ink-bamboo", name: "水墨江南 · 宣纸青黛", subtitle: "东方青竹宣纸底色 · 青黛主色与温润阅读体验",
             category: "国风雅韵", author: "简光官方", version: "1.0.0",
             variant: "light", codeThemeId: "notion",
-            accent: "#2C6B74", surface: "#F5F4EE", ink: "#1F2626",
-            contrast: 46, opaqueWindows: true,
+            accent: "#1F6E78", surface: "#E8EDE5", ink: "#162424",
+            contrast: 58, opaqueWindows: true,
             diffAdded: "#1E7F5C", diffRemoved: "#C0392B", skill: "#6D5CAE",
             badgeText: "国风限定",
             downloadUrl: "https://raw.githubusercontent.com/lumofyi/lumo-codex-deck/main/skins/codex-packs/codex-ink-bamboo.codexskin.json"
@@ -435,11 +435,15 @@ enum CodexThemeService {
         // 1. 移除旧的同 variant ChromeTheme 及其子表（.fonts / .semanticColors）
         var result = removeSections(in: text, matchingPrefixes: [chromeTable])
 
-        // 2. 在 [desktop] 表中 upsert `appearanceTheme` 与 `appearance*CodeThemeId`
+        // 2. 在 [desktop] 表中 upsert `appearanceTheme`、`appearance*CodeThemeId`，
+        //    并关闭 `accessibilityHighContrast`（防止高对比度模式将自定义皮肤强行覆盖为纯白/纯黑）
         result = upsertKeyInSection(in: result, section: "desktop", key: "appearanceTheme", rawValue: "\"\(variantStr)\"")
         result = upsertKeyInSection(in: result, section: "desktop", key: codeKey, rawValue: "\"\(safeCodeId)\"")
+        result = upsertKeyInSection(in: result, section: "desktop", key: "accessibilityHighContrast", rawValue: "false")
 
-        // 3. 在 [desktop] 之后追加结构清晰的标准 TOML 子表（零 null，完全通过 Codex Desktop Zod + sA 校验）
+        // 3. 在 [desktop] 之后追加结构清晰的标准 TOML 子表：
+        //    注意：Codex Desktop 的 Zod 校验要求 `fonts.code` 与 `fonts.ui` 必须存在（string | null，不可缺失），
+        //    写入 `""` 可 100% 通过 Zod 校验并在加载时由 `o.trim() || null` 自动归一化为官方默认字体！
         let blockLines: [String] = [
             "",
             "[\(chromeTable)]",
@@ -451,6 +455,8 @@ enum CodexThemeService {
             "surface = \"\(pack.surface)\"",
             "",
             "[\(chromeTable).fonts]",
+            "code = \"\"",
+            "ui = \"\"",
             "",
             "[\(chromeTable).semanticColors]",
             "diffAdded = \"\(pack.diffAdded)\"",
@@ -469,6 +475,7 @@ enum CodexThemeService {
         result = upsertKeyInSection(in: result, section: "desktop", key: "appearanceTheme", rawValue: "\"system\"")
         result = upsertKeyInSection(in: result, section: "desktop", key: "appearanceDarkCodeThemeId", rawValue: "\"codex\"")
         result = upsertKeyInSection(in: result, section: "desktop", key: "appearanceLightCodeThemeId", rawValue: "\"codex\"")
+        result = upsertKeyInSection(in: result, section: "desktop", key: "accessibilityHighContrast", rawValue: "\"system\"")
         return result.hasSuffix("\n") ? result : result + "\n"
     }
 

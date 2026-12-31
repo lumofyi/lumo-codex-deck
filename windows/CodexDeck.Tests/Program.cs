@@ -522,6 +522,7 @@ try
     Assert("CodexThemeService applies & reads back dark desktop theme", rb.AppearanceTheme == "dark" && rb.CodeThemeId == "dracula" && rb.MatchedPackId == "codex-cyberpunk");
     var rawPatched = File.ReadAllText(Path.Combine(codexThemeHome, "config.toml"));
     Assert("CodexThemeService preserves unrelated [desktop] & [tui] keys", rawPatched.Contains("localeOverride = \"zh-CN\"") && rawPatched.Contains("screen_reader_detection_done = true"));
+    Assert("CodexThemeService writes Zod-required fonts.code/ui & disables high contrast", rawPatched.Contains("code = \"\"") && rawPatched.Contains("ui = \"\"") && rawPatched.Contains("accessibilityHighContrast = false"));
     var parsedV1 = CodexThemeService.ParseCodexThemeV1String(cyberPack.CodexThemeV1String, "测试赛博");
     Assert("CodexThemeService codex-theme-v1 round-trip matches", parsedV1 is not null && parsedV1.Accent == cyberPack.Accent && parsedV1.Surface == cyberPack.Surface && parsedV1.CodeThemeId == "dracula");
     CodexThemeService.ResetCodexDesktopToDefault(codexThemeHome);
