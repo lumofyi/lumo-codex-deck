@@ -526,6 +526,30 @@ try
     CodexThemeService.ResetCodexDesktopToDefault(codexThemeHome);
     var rawReset = File.ReadAllText(Path.Combine(codexThemeHome, "config.toml"));
     Assert("CodexThemeService resets to official system default", !rawReset.Contains("[desktop.appearanceDarkChromeTheme]") && rawReset.Contains("appearanceTheme = \"system\""));
+
+    // 16. Real-time local 100% exhaustion signal detection & non-busy detection for completed/limited sessions
+    var exDir = Path.Combine(tmpDir, "exhaust-detect");
+    Directory.CreateDirectory(exDir);
+    var nowIsoStr = DateTimeOffset.UtcNow.ToString("O");
+    var exFile = Path.Combine(exDir, "rollout-hit-limit.jsonl");
+    File.WriteAllText(exFile, string.Join("\n", new[]
+    {
+        $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"session_meta\",\"payload\":{{\"creator_user_id\":\"u-hit\",\"creator_account_id\":\"a-hit\",\"originator\":\"Codex Desktop\"}}}}",
+        $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"limit_id\":\"codex\",\"primary\":{{\"used_percent\":100.0,\"window_minutes\":10080}}}}}}}}",
+        $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"error\":{{\"message\":\"You've hit your usage limit.\"}}}}}}"
+    }) + "\n");
+    var sig = SeamlessSwitchEngine.DetectRecentExhaustionSignal(180, DateTimeOffset.UtcNow, new[] { exDir });
+    Assert("DetectRecentExhaustionSignal catches local 100% usage limit & accountKey",
+        sig is not null && sig.AccountKey == "u-hit::a-hit" && sig.HitPrimary);
+    Assert("IsAnySessionBusy does not block on completed/rate-limited session",
+        !SeamlessSwitchEngine.IsAnySessionBusy(45, DateTimeOffset.UtcNow, new[] { exDir }));
+
+    var busyDir = Path.Combine(tmpDir, "active-busy");
+    Directory.CreateDirectory(busyDir);
+    File.WriteAllText(Path.Combine(busyDir, "rollout-busy.jsonl"),
+        $"{{\"timestamp\":\"{nowIsoStr}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"custom_tool_call\",\"name\":\"exec\"}}}}\n");
+    Assert("IsAnySessionBusy still detects actively running tool session",
+        SeamlessSwitchEngine.IsAnySessionBusy(45, DateTimeOffset.UtcNow, new[] { busyDir }));
 }
 finally
 {

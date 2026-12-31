@@ -546,7 +546,18 @@ public sealed class SeamlessSwitchEngine : IDisposable
         }
     }
 
-    // MARK: - Anti-Ban Safety Guardrails
+    // MARK: - Anti-Ban Safety Guardrails & Real-Time Local Exhaustion Detector
+
+    public sealed record LocalExhaustionSignal(
+        string? AccountKey,
+        string FilePath,
+        double OccurredAt,
+        bool HitPrimary,
+        bool HitSecondary,
+        string? ErrorMessage)
+    {
+        public string DedupKey => $"{FilePath}|{(long)OccurredAt}";
+    }
 
     public static bool IsAnySessionBusy(
         double quietSeconds = 45,
@@ -565,13 +576,202 @@ public sealed class SeamlessSwitchEngine : IDisposable
             {
                 try
                 {
-                    if (File.GetLastWriteTimeUtc(file) >= thresholdUtc)
+                    if (File.GetLastWriteTimeUtc(file) >= thresholdUtc && !IsSessionTailIdleOrExhausted(file))
                         return true;
                 }
                 catch { }
             }
         }
         return false;
+    }
+
+    public static bool IsSessionTailIdleOrExhausted(string filePath)
+    {
+        var lines = ReadTailLines(filePath, 16_384);
+        if (lines is null) return false;
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            var trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("type", out var tEl)) continue;
+                var type = tEl.GetString() ?? "";
+                if (type == "event_msg" && root.TryGetProperty("payload", out var pay) && pay.ValueKind == JsonValueKind.Object)
+                {
+                    var pt = pay.TryGetProperty("type", out var ptEl) ? ptEl.GetString() ?? "" : "";
+                    if (pt is "task_complete" or "turn_aborted") return true;
+                    if (pt is "error" or "warning")
+                    {
+                        var low = trimmed.ToLowerInvariant();
+                        if (low.Contains("usage limit") || low.Contains("usage_limit") || low.Contains("rate_limit")) return true;
+                    }
+                    if (pt == "token_count")
+                    {
+                        if (pay.TryGetProperty("rate_limits", out var rl) && rl.ValueKind == JsonValueKind.Object)
+                        {
+                            var limId = rl.TryGetProperty("limit_id", out var lid) ? lid.GetString() ?? "codex" : "codex";
+                            if (limId == "codex")
+                            {
+                                double pUsed = TryGetUsedPercent(rl, "primary");
+                                double sUsed = TryGetUsedPercent(rl, "secondary");
+                                if (pUsed >= 100.0 || sUsed >= 100.0) return true;
+                            }
+                        }
+                        continue;
+                    }
+                    return false;
+                }
+                if (type == "response_item") return false;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    public static LocalExhaustionSignal? DetectRecentExhaustionSignal(
+        double withinSeconds = 180,
+        DateTimeOffset? now = null,
+        IEnumerable<string>? roots = null)
+    {
+        var refNow = now ?? DateTimeOffset.UtcNow;
+        var thresholdUtc = refNow.UtcDateTime.AddSeconds(-withinSeconds);
+        double cutoffTs = refNow.ToUnixTimeSeconds() - withinSeconds;
+        var scanRoots = roots ?? TokenStatsService.DefaultSessionRoots();
+        var recent = new List<(string Path, DateTime MtimeUtc)>();
+
+        foreach (var root in scanRoots)
+        {
+            if (!Directory.Exists(root)) continue;
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        var mt = File.GetLastWriteTimeUtc(f);
+                        if (mt >= thresholdUtc) recent.Add((f, mt));
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+        if (recent.Count == 0) return null;
+        recent.Sort((a, b) => b.MtimeUtc.CompareTo(a.MtimeUtc));
+
+        foreach (var item in recent.Take(3))
+        {
+            var lines = ReadTailLines(item.Path, 24_576);
+            if (lines is null) continue;
+            bool hitPrimary = false, hitSecondary = false;
+            string? errMsg = null;
+            double eventTs = 0;
+
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                var trimmed = lines[i].Trim();
+                if (string.IsNullOrEmpty(trimmed)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(trimmed);
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("type", out var tEl) || tEl.GetString() != "event_msg") continue;
+                    if (!root.TryGetProperty("payload", out var pay) || pay.ValueKind != JsonValueKind.Object) continue;
+                    var pt = pay.TryGetProperty("type", out var ptEl) ? ptEl.GetString() ?? "" : "";
+                    double ts = new DateTimeOffset(item.MtimeUtc, TimeSpan.Zero).ToUnixTimeSeconds();
+                    if (root.TryGetProperty("timestamp", out var tsEl) && DateTimeOffset.TryParse(tsEl.GetString(), out var dto))
+                        ts = dto.ToUnixTimeSeconds();
+                    if (ts < cutoffTs) continue;
+
+                    if (pt is "task_complete" or "error")
+                    {
+                        string? msg = null;
+                        if (pay.TryGetProperty("error", out var errObj) && errObj.ValueKind == JsonValueKind.Object && errObj.TryGetProperty("message", out var em))
+                            msg = em.GetString();
+                        else if (pay.TryGetProperty("message", out var pm))
+                            msg = pm.GetString();
+                        if (!string.IsNullOrEmpty(msg))
+                        {
+                            var low = msg.ToLowerInvariant();
+                            if (low.Contains("usage limit") || low.Contains("usage_limit") || low.Contains("rate_limit"))
+                            {
+                                errMsg = msg;
+                                eventTs = Math.Max(eventTs, ts);
+                            }
+                        }
+                    }
+                    else if (pt == "token_count" && pay.TryGetProperty("rate_limits", out var rl) && rl.ValueKind == JsonValueKind.Object)
+                    {
+                        var limId = rl.TryGetProperty("limit_id", out var lid) ? lid.GetString() ?? "codex" : "codex";
+                        if (limId != "codex") continue;
+                        double pUsed = TryGetUsedPercent(rl, "primary");
+                        double sUsed = TryGetUsedPercent(rl, "secondary");
+                        if (pUsed >= 100.0) { hitPrimary = true; eventTs = Math.Max(eventTs, ts); }
+                        if (sUsed >= 100.0) { hitSecondary = true; eventTs = Math.Max(eventTs, ts); }
+                        if (pUsed < 100.0 && sUsed < 100.0 && errMsg is null) break;
+                    }
+                }
+                catch { }
+            }
+
+            if (hitPrimary || hitSecondary || errMsg is not null)
+            {
+                var acctKey = ReadSessionAccountKey(item.Path);
+                return new LocalExhaustionSignal(
+                    acctKey,
+                    item.Path,
+                    eventTs > 0 ? eventTs : new DateTimeOffset(item.MtimeUtc, TimeSpan.Zero).ToUnixTimeSeconds(),
+                    hitPrimary || errMsg is not null,
+                    hitSecondary,
+                    errMsg);
+            }
+        }
+        return null;
+    }
+
+    private static double TryGetUsedPercent(JsonElement rl, string prop)
+    {
+        if (rl.TryGetProperty(prop, out var sub) && sub.ValueKind == JsonValueKind.Object
+            && sub.TryGetProperty("used_percent", out var up) && up.TryGetDouble(out var v))
+            return v;
+        return 0;
+    }
+
+    private static string[]? ReadTailLines(string path, int maxBytes)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            long start = Math.Max(0, fs.Length - maxBytes);
+            fs.Seek(start, SeekOrigin.Begin);
+            var buf = new byte[(int)(fs.Length - start)];
+            int read = fs.Read(buf, 0, buf.Length);
+            if (read <= 0) return null;
+            var lines = System.Text.Encoding.UTF8.GetString(buf, 0, read).Split('\n');
+            return start > 0 && lines.Length > 1 ? lines[1..] : lines;
+        }
+        catch { return null; }
+    }
+
+    private static string? ReadSessionAccountKey(string path)
+    {
+        try
+        {
+            using var sr = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            var first = sr.ReadLine();
+            if (string.IsNullOrEmpty(first)) return null;
+            using var doc = JsonDocument.Parse(first);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var tEl) || tEl.GetString() != "session_meta") return null;
+            if (!root.TryGetProperty("payload", out var pay) || pay.ValueKind != JsonValueKind.Object) return null;
+            var uid = pay.TryGetProperty("creator_user_id", out var u) ? u.GetString() : null;
+            var aid = pay.TryGetProperty("creator_account_id", out var a) ? a.GetString() : null;
+            return !string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(aid) ? $"{uid}::{aid}" : null;
+        }
+        catch { return null; }
     }
 
     public static AutoRelayStrategy ParseStrategy(string? raw) => (raw ?? "").ToLowerInvariant() switch
@@ -650,10 +850,14 @@ public sealed class SeamlessSwitchEngine : IDisposable
         int minBackupPercent = 25,
         double minCooldownSeconds = 15 * 60,
         int maxRelaysPerHour = 2,
-        double exhaustedCooldownSeconds = 60)
+        double exhaustedCooldownSeconds = 60,
+        string? activeAccountKeyOverride = null)
     {
         if (!enabled) return new(AutoRelayOutcomeKind.NotNeeded);
-        var active = accounts.FirstOrDefault(a => a.Active);
+        AccountInfo? active = null;
+        if (!string.IsNullOrEmpty(activeAccountKeyOverride))
+            active = accounts.FirstOrDefault(a => a.UniqueId == activeAccountKeyOverride || a.AccountKey == activeAccountKeyOverride);
+        active ??= accounts.FirstOrDefault(a => a.Active);
         if (active is null || active.NeedsRelogin) return new(AutoRelayOutcomeKind.NotNeeded);
 
         var refNow = now ?? DateTimeOffset.UtcNow;
@@ -691,7 +895,7 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
         if (exhausted)
         {
-            var pool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, 1));
+            var pool = accounts.Where(a => a.UniqueId != active.UniqueId && IsHealthyWithQuota(a, 1));
             var target = RankCandidates(pool, strategy, preferredAccountKey, refNow).FirstOrDefault();
             if (target is null)
                 return new(AutoRelayOutcomeKind.Blocked, null, "其他账号也暂无可用余量");
@@ -705,7 +909,7 @@ public sealed class SeamlessSwitchEngine : IDisposable
 
         if (strategy == AutoRelayStrategy.ResetFirst)
         {
-            var pool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, minBackupPercent));
+            var pool = accounts.Where(a => a.UniqueId != active.UniqueId && IsHealthyWithQuota(a, minBackupPercent));
             var best = RankCandidates(pool, AutoRelayStrategy.ResetFirst, preferredAccountKey, refNow).FirstOrDefault();
             if (best is null) return new(AutoRelayOutcomeKind.NotNeeded);
 
@@ -725,7 +929,7 @@ public sealed class SeamlessSwitchEngine : IDisposable
         }
 
         // PriorityOrder
-        var prioPool = accounts.Where(a => !a.Active && IsHealthyWithQuota(a, minBackupPercent)).ToList();
+        var prioPool = accounts.Where(a => a.UniqueId != active.UniqueId && IsHealthyWithQuota(a, minBackupPercent)).ToList();
         if (prioPool.Count == 0) return new(AutoRelayOutcomeKind.NotNeeded);
         var allHealthy = new List<AccountInfo> { active };
         allHealthy.AddRange(prioPool);

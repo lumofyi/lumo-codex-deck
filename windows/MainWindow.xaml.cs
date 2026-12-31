@@ -54,6 +54,8 @@ public sealed partial class MainWindow : Window
     private string _accountFilter = "all"; // all | avail | exhausted
     private string _accountSort = "reset"; // reset | number | quota
     private readonly DispatcherTimer _wakeUpTimer = new();
+    private readonly DispatcherTimer _localWatchTimer = new();
+    private string? _lastHandledExhaustionKey;
     private readonly SeamlessSwitchEngine _seamlessEngine = new();
 
     private List<QuotaSamplePoint> _quotaSamples = new();
@@ -99,6 +101,11 @@ public sealed partial class MainWindow : Window
         _suppressToggleEvents = true;
         StartupToggle.IsOn = SettingsStore.IsLaunchAtStartupEnabled();
         AutoUpdateToggle.IsOn = _settings.AutoCheckUpdates;
+        if (_settings.SeamlessModeEnabled && !_settings.AutoRelayEnabled)
+        {
+            _settings.AutoRelayEnabled = true;
+            SettingsStore.Save(_settings);
+        }
         SeamlessToggle.IsOn = _settings.SeamlessModeEnabled;
         InitWakeUpControls();
         _suppressToggleEvents = false;
@@ -120,9 +127,14 @@ public sealed partial class MainWindow : Window
         };
         _wakeUpTimer.Start();
 
+        _localWatchTimer.Interval = TimeSpan.FromSeconds(5);
+        _localWatchTimer.Tick += (_, _) => _ = PollLocalExhaustionSignalAsync();
+        _localWatchTimer.Start();
+
         Closed += (_, _) =>
         {
             _wakeUpTimer.Stop();
+            _localWatchTimer.Stop();
             _seamlessEngine.Dispose();
         };
 
@@ -2329,9 +2341,36 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task PollLocalExhaustionSignalAsync()
+    {
+        if (!(_settings.AutoRelayEnabled || _settings.SeamlessModeEnabled) || !_hasLoadedAccountsOnce || !RefreshButton.IsEnabled || _isWakingUp)
+            return;
+        var signal = await Task.Run(() => SeamlessSwitchEngine.DetectRecentExhaustionSignal(180));
+        if (signal is null || signal.DedupKey == _lastHandledExhaustionKey) return;
+
+        var eff = EffectiveActiveAccount;
+        int idx = -1;
+        if (!string.IsNullOrEmpty(signal.AccountKey))
+            idx = _accounts.FindIndex(a => a.UniqueId == signal.AccountKey || a.AccountKey == signal.AccountKey);
+        if (idx < 0 && eff is not null)
+            idx = _accounts.FindIndex(a => a.UniqueId == eff.UniqueId);
+        if (idx < 0) return;
+        if (eff is not null && _accounts[idx].UniqueId != eff.UniqueId && !_accounts[idx].Active) return;
+
+        _lastHandledExhaustionKey = signal.DedupKey;
+        var old = _accounts[idx];
+        _accounts[idx] = old with
+        {
+            PrimaryUsedPercent = signal.HitPrimary ? 100.0 : (old.PrimaryUsedPercent ?? 100.0),
+            SecondaryUsedPercent = signal.HitSecondary ? 100.0 : old.SecondaryUsedPercent
+        };
+        CheckAutoRelayIfNeeded();
+    }
+
     private void CheckAutoRelayIfNeeded()
     {
-        if (!_settings.AutoRelayEnabled || !_hasLoadedAccountsOnce || !RefreshButton.IsEnabled || _isWakingUp)
+        bool relayActive = _settings.AutoRelayEnabled || _settings.SeamlessModeEnabled;
+        if (!relayActive || !_hasLoadedAccountsOnce || !RefreshButton.IsEnabled || _isWakingUp)
             return;
         bool canSwitchSafely = _usageMode == UsageMode.Cli || (_settings.SeamlessModeEnabled && _seamlessEngine.IsDesktopAttachedToSeamless());
         if (!canSwitchSafely) return;
@@ -2339,12 +2378,13 @@ public sealed partial class MainWindow : Window
         bool busy = SeamlessSwitchEngine.IsAnySessionBusy();
         var strategy = SeamlessSwitchEngine.ParseStrategy(_settings.AutoRelayStrategy);
         var decision = SeamlessSwitchEngine.EvaluateAutoRelay(
-            enabled: _settings.AutoRelayEnabled,
+            enabled: relayActive,
             accounts: _accounts,
             recentRelayTimestamps: _settings.AutoRelayTimestamps,
             sessionBusy: busy,
             strategy: strategy,
-            preferredAccountKey: _settings.PreferredAccountKey);
+            preferredAccountKey: _settings.PreferredAccountKey,
+            activeAccountKeyOverride: EffectiveActiveAccount?.UniqueId);
 
         if (decision.Kind == AutoRelayOutcomeKind.NotNeeded)
         {

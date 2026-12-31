@@ -716,4 +716,33 @@ try CodexThemeService.resetCodexDesktopToDefault(codexHome: codexSkinHome)
 let resetRaw = try String(contentsOf: codexSkinHome.appendingPathComponent("config.toml"), encoding: .utf8)
 precondition(!resetRaw.contains("[desktop.appearanceDarkChromeTheme]") && resetRaw.contains("appearanceTheme = \"system\""))
 
+// 20) 自动接力 4 大根因回归：配置自愈 + 实时本地触顶检测 + 撞上限/已完结会话不误判为忙碌
+UserDefaults.standard.set(true, forKey: "seamlessModeEnabled")
+UserDefaults.standard.removeObject(forKey: "autoRelayEnabled")
+let healedModel = AppModel(startAutomatically: false, resetStore: ResetStore(fileURL: file))
+precondition(healedModel.seamlessModeEnabled && healedModel.autoRelayEnabled, "seamlessModeEnabled=true MUST self-heal autoRelayEnabled=true!")
+UserDefaults.standard.removeObject(forKey: "seamlessModeEnabled")
+UserDefaults.standard.removeObject(forKey: "autoRelayEnabled")
+
+let exhaustDir = tokenDir.appendingPathComponent("exhaust-detect", isDirectory: true)
+try FileManager.default.createDirectory(at: exhaustDir, withIntermediateDirectories: true)
+let nowIso = ISO8601DateFormatter().string(from: Date())
+let exhaustedSess = exhaustDir.appendingPathComponent("rollout-hit-limit.jsonl")
+let exhaustedLines = [
+    "{\"timestamp\":\"\(nowIso)\",\"type\":\"session_meta\",\"payload\":{\"creator_user_id\":\"u-hit\",\"creator_account_id\":\"a-hit\",\"originator\":\"Codex Desktop\"}}",
+    "{\"timestamp\":\"\(nowIso)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"limit_id\":\"codex\",\"primary\":{\"used_percent\":100.0,\"window_minutes\":10080}}}}",
+    "{\"timestamp\":\"\(nowIso)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":{\"message\":\"You’ve hit your usage limit. Visit https://chatgpt.com\"}}}"
+].joined(separator: "\n") + "\n"
+try Data(exhaustedLines.utf8).write(to: exhaustedSess)
+let detectedExhaust = SeamlessSwitchEngine.detectRecentExhaustionSignal(withinSeconds: 180, now: Date(), roots: [exhaustDir])
+precondition(detectedExhaust != nil && detectedExhaust?.accountKey == "u-hit::a-hit" && detectedExhaust?.hitPrimary == true, "Must detect local 100% usage limit signal")
+precondition(!SeamlessSwitchEngine.isAnySessionBusy(quietSeconds: 45, now: Date(), roots: [exhaustDir]), "Exhausted/completed session must NOT be treated as busy!")
+
+// 正在输出中的会话仍应准确识别为 busy
+let activeBusyDir = tokenDir.appendingPathComponent("active-busy", isDirectory: true)
+try FileManager.default.createDirectory(at: activeBusyDir, withIntermediateDirectories: true)
+let busySess = activeBusyDir.appendingPathComponent("rollout-busy.jsonl")
+try Data("{\"timestamp\":\"\(nowIso)\",\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\"}}\n".utf8).write(to: busySess)
+precondition(SeamlessSwitchEngine.isAnySessionBusy(quietSeconds: 45, now: Date(), roots: [activeBusyDir]), "Actively running session must still be detected as busy!")
+
 print("Account regression tests passed")

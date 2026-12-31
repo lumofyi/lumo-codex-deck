@@ -62,6 +62,20 @@ struct PersistedSeamlessServer: Codable, Equatable {
     let startedAt: TimeInterval
 }
 
+/// 本地会话日志实时捕获到的额度耗尽（100% / usage limit）信号。
+struct LocalExhaustionSignal: Equatable {
+    let accountKey: String?
+    let filePath: String
+    let occurredAt: TimeInterval
+    let hitPrimary: Bool
+    let hitSecondary: Bool
+    let errorMessage: String?
+
+    var dedupKey: String {
+        "\(filePath)|\(Int(occurredAt))"
+    }
+}
+
 /// 跨平台官方合法无感切号引擎（macOS）：
 /// 1. 托管官方原版 `codex app-server --listen ws://127.0.0.1:<port>` 本地回环服务（仅监听 127.0.0.1，零外网暴露）；
 /// 2. 启动 ChatGPT/Codex 桌面端时注入官方原生环境变量 `CODEX_APP_SERVER_WS_URL=ws://127.0.0.1:<port>`，
@@ -624,8 +638,9 @@ final class SeamlessSwitchEngine {
 
     // MARK: - Anti-Ban Safety Guardrails for Auto-Relay
 
-    /// 检查本地 `~/.codex/sessions` 是否刚刚有活跃写入（说明有 Agent 正在干活中），
-    /// 若在 `quietSeconds`（默认 45 秒）内仍有写入则视为“任务忙碌”，禁止自动切号打断。
+    /// 检查本地 `~/.codex/sessions` 是否刚刚有**仍在持续生成/执行工具中**的活跃写入：
+    /// 若某文件 45 秒内有写入，再读末尾 12 KB 判断最后一事件是否已经是 `task_complete` / `turn_aborted` / 触顶报错；
+    /// 已结束或已撞上限的会话绝不误判为“忙碌”，确保用完（0%）后 3–8 秒内秒速无感接力！
     static func isAnySessionBusy(
         quietSeconds: TimeInterval = 45,
         now: Date = Date(),
@@ -648,11 +663,184 @@ final class SeamlessSwitchEngine {
                       vals.isRegularFile == true,
                       let mtime = vals.contentModificationDate else { continue }
                 if mtime >= threshold {
-                    return true
+                    if !isSessionTailIdleOrExhausted(fileURL: fileURL) {
+                        return true
+                    }
                 }
             }
         }
         return false
+    }
+
+    /// 检查会话文件末尾最后一个有效事件是否已结束（`task_complete` / `turn_aborted`）或撞上额度上限报错。
+    static func isSessionTailIdleOrExhausted(fileURL: URL) -> Bool {
+        guard let lines = readTailLines(fileURL: fileURL, maxBytes: 16_384) else { return false }
+        for line in lines.reversed() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            guard let data = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let type = obj["type"] as? String else { continue }
+            if type == "event_msg", let payload = obj["payload"] as? [String: Any],
+               let pt = payload["type"] as? String {
+                if pt == "task_complete" || pt == "turn_aborted" {
+                    return true
+                }
+                if pt == "error" || pt == "warning" {
+                    let low = trimmed.lowercased()
+                    if low.contains("usage limit") || low.contains("usage_limit") || low.contains("rate_limit") {
+                        return true
+                    }
+                }
+                if pt == "token_count" {
+                    if let rl = payload["rate_limits"] as? [String: Any],
+                       (rl["limit_id"] as? String ?? "codex") == "codex" {
+                        let pUsed = (rl["primary"] as? [String: Any])?["used_percent"] as? Double ?? 0
+                        let sUsed = (rl["secondary"] as? [String: Any])?["used_percent"] as? Double ?? 0
+                        if pUsed >= 100.0 || sUsed >= 100.0 {
+                            return true
+                        }
+                    }
+                    continue
+                }
+                // 其它活跃事件说明仍在运行中
+                return false
+            }
+            if type == "response_item" {
+                return false
+            }
+        }
+        return false
+    }
+
+    /// 纯本地毫秒级实时撞上限探测器（零网络、零 API 请求、零封号风险）：
+    /// 扫描过去 `withinSeconds`（默认 180 秒）内修改过的最近 3 条 `.jsonl` 末尾 24 KB，
+    /// 实时捕捉 `rate_limits.used_percent >= 100` 或 `task_complete.error` 中的 `"hit your usage limit"`，
+    /// 彻底消除 5 分钟 API 轮询盲区，实现撞上限 3–8 秒内秒级感知！
+    static func detectRecentExhaustionSignal(
+        withinSeconds: TimeInterval = 180,
+        now: Date = Date(),
+        roots: [URL]? = nil
+    ) -> LocalExhaustionSignal? {
+        let fm = FileManager.default
+        let scanRoots = roots ?? TokenStatsService.defaultSessionRoots
+        let threshold = now.addingTimeInterval(-withinSeconds)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+
+        var recentFiles: [(url: URL, mtime: Date)] = []
+        for root in scanRoots where fm.fileExists(atPath: root.path) {
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: Array(keys),
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension == "jsonl" else { continue }
+                guard let vals = try? fileURL.resourceValues(forKeys: keys),
+                      vals.isRegularFile == true,
+                      let mtime = vals.contentModificationDate,
+                      mtime >= threshold else { continue }
+                recentFiles.append((fileURL, mtime))
+            }
+        }
+        guard !recentFiles.isEmpty else { return nil }
+        recentFiles.sort { $0.mtime > $1.mtime }
+
+        let cutoffTs = threshold.timeIntervalSince1970
+        for item in recentFiles.prefix(3) {
+            guard let lines = readTailLines(fileURL: item.url, maxBytes: 24_576) else { continue }
+            var hitPrimary = false
+            var hitSecondary = false
+            var errMsg: String?
+            var eventTs: TimeInterval = 0
+
+            for line in lines.reversed() {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                guard let data = trimmed.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (obj["type"] as? String) == "event_msg",
+                      let payload = obj["payload"] as? [String: Any],
+                      let pt = payload["type"] as? String else { continue }
+
+                let ts = TiboService.parseDate(obj["timestamp"])?.timeIntervalSince1970 ?? item.mtime.timeIntervalSince1970
+                guard ts >= cutoffTs else { continue }
+
+                if pt == "task_complete" || pt == "error" {
+                    if let errObj = payload["error"] as? [String: Any],
+                       let msg = errObj["message"] as? String {
+                        let low = msg.lowercased()
+                        if low.contains("usage limit") || low.contains("usage_limit") || low.contains("rate_limit") {
+                            errMsg = msg
+                            eventTs = max(eventTs, ts)
+                        }
+                    } else if let msg = payload["message"] as? String {
+                        let low = msg.lowercased()
+                        if low.contains("usage limit") || low.contains("usage_limit") || low.contains("rate_limit") {
+                            errMsg = msg
+                            eventTs = max(eventTs, ts)
+                        }
+                    }
+                } else if pt == "token_count",
+                          let rl = payload["rate_limits"] as? [String: Any],
+                          (rl["limit_id"] as? String ?? "codex") == "codex" {
+                    let pUsed = (rl["primary"] as? [String: Any])?["used_percent"] as? Double ?? 0
+                    let sUsed = (rl["secondary"] as? [String: Any])?["used_percent"] as? Double ?? 0
+                    if pUsed >= 100.0 { hitPrimary = true; eventTs = max(eventTs, ts) }
+                    if sUsed >= 100.0 { hitSecondary = true; eventTs = max(eventTs, ts) }
+                    // 如果在最新一条 codex rate_limits 里发现尚未触顶且没有后续报错，则该会话正常
+                    if pUsed < 100.0 && sUsed < 100.0 && errMsg == nil {
+                        break
+                    }
+                }
+            }
+
+            if hitPrimary || hitSecondary || errMsg != nil {
+                let acctKey = readSessionAccountKey(fileURL: item.url)
+                return LocalExhaustionSignal(
+                    accountKey: acctKey,
+                    filePath: item.url.path,
+                    occurredAt: eventTs > 0 ? eventTs : item.mtime.timeIntervalSince1970,
+                    hitPrimary: hitPrimary || errMsg != nil,
+                    hitSecondary: hitSecondary,
+                    errorMessage: errMsg
+                )
+            }
+        }
+        return nil
+    }
+
+    private static func readTailLines(fileURL: URL, maxBytes: UInt64) -> [String]? {
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? fh.close() }
+        let fileSize = (try? fh.seekToEnd()) ?? 0
+        guard fileSize > 0 else { return nil }
+        let start = fileSize > maxBytes ? fileSize - maxBytes : 0
+        try? fh.seek(toOffset: start)
+        guard let data = try? fh.readToEnd(),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.components(separatedBy: "\n")
+        if start > 0 && !lines.isEmpty {
+            lines.removeFirst() // 丢弃从字节中间截断的首行残片
+        }
+        return lines
+    }
+
+    private static func readSessionAccountKey(fileURL: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? fh.close() }
+        guard let head = try? fh.read(upToCount: 4096),
+              let text = String(data: head, encoding: .utf8),
+              let firstLine = text.components(separatedBy: "\n").first,
+              let data = firstLine.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["type"] as? String) == "session_meta",
+              let payload = obj["payload"] as? [String: Any],
+              let uid = payload["creator_user_id"] as? String, !uid.isEmpty,
+              let aid = payload["creator_account_id"] as? String, !aid.isEmpty else {
+            return nil
+        }
+        return "\(uid)::\(aid)"
     }
 
     /// 计算账号当前可用窗口的“最早过期/重置时间戳”：
@@ -744,10 +932,18 @@ final class SeamlessSwitchEngine {
         minBackupPercent: Int = 25,
         minCooldownSeconds: TimeInterval = 15 * 60,
         maxRelaysPerHour: Int = 2,
-        exhaustedCooldownSeconds: TimeInterval = 60
+        exhaustedCooldownSeconds: TimeInterval = 60,
+        activeAccountKeyOverride: String? = nil
     ) -> AutoRelayDecision {
         guard enabled else { return .notNeeded }
-        guard let active = accounts.first(where: \.active), !active.needsRelogin else {
+        let active: AccountInfo? = {
+            if let ov = activeAccountKeyOverride,
+               let hit = accounts.first(where: { $0.uniqueID == ov || $0.accountKey == ov }) {
+                return hit
+            }
+            return accounts.first(where: \.active)
+        }()
+        guard let active, !active.needsRelogin else {
             return .notNeeded
         }
         let activeHead = active.headlineRemaining ?? 100
@@ -781,7 +977,7 @@ final class SeamlessSwitchEngine {
 
         // 路径 1：当前账号已用完（0%）→ 按策略选择任意可用健康备用号（最低只需 >0% 即可接力，绝不浪费）
         if exhausted {
-            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: 1) }
+            let pool = accounts.filter { $0.uniqueID != active.uniqueID && isHealthyWithQuota($0, minRemaining: 1) }
             let ranked = rankCandidates(pool, strategy: strategy, preferredAccountKey: preferredAccountKey, now: now)
             guard let target = ranked.first else {
                 return .blocked(reason: "其他账号也暂无可用余量")
@@ -799,7 +995,7 @@ final class SeamlessSwitchEngine {
             return .notNeeded
 
         case .resetFirst:
-            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
+            let pool = accounts.filter { $0.uniqueID != active.uniqueID && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
             let ranked = rankCandidates(pool, strategy: .resetFirst, preferredAccountKey: preferredAccountKey, now: now)
             guard let best = ranked.first else { return .notNeeded }
             let activeHas5h = (active.fiveHourRemaining ?? 0) > 0 && (active.weeklyRemaining ?? 100) > 0
@@ -818,7 +1014,7 @@ final class SeamlessSwitchEngine {
             return .shouldRelay(target: best, reason: reason)
 
         case .priorityOrder:
-            let pool = accounts.filter { !$0.active && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
+            let pool = accounts.filter { $0.uniqueID != active.uniqueID && isHealthyWithQuota($0, minRemaining: minBackupPercent) }
             guard !pool.isEmpty else { return .notNeeded }
             let allHealthy = [active] + pool
             let ranked = rankCandidates(allHealthy, strategy: .priorityOrder, preferredAccountKey: preferredAccountKey, now: now)

@@ -295,6 +295,9 @@ final class AppModel: ObservableObject {
     private var pendingUpdateAsset: UpdateManifest.PlatformAsset?
     private var refreshTimer: Timer?
     private var clockTimer: Timer?
+    private var localWatchTimer: Timer?
+    private var lastHandledExhaustionKey: String?
+    private var lastLocalExhaustionAPISync: Date = .distantPast
     private var transientWork: DispatchWorkItem?
     private var loginCopiedWork: DispatchWorkItem?
     private var loginSession: DeviceLoginSession?
@@ -673,6 +676,10 @@ final class AppModel: ObservableObject {
     func setAutoRelayStrategy(_ strategy: AutoRelayStrategy) {
         autoRelayStrategy = strategy
         defaults.set(strategy.rawValue, forKey: autoRelayStrategyKey)
+        if seamlessModeEnabled && !autoRelayEnabled {
+            autoRelayEnabled = true
+            defaults.set(true, forKey: autoRelayEnabledKey)
+        }
         autoRelayStatusText = nil
         lastMessage = "调度策略已设为「\(strategy.title)」（\(strategy.shortHint)）"
         lastMessageIsError = false
@@ -779,8 +786,16 @@ final class AppModel: ObservableObject {
         dailyWakeUpScope = WakeUpTargetScope(rawValue: defaults.string(forKey: dailyWakeUpScopeKey) ?? "") ?? .activeOnly
         dailyWakeUpLastDayKey = defaults.string(forKey: dailyWakeUpLastDayDefaultsKey)
         dailyWakeUpLastStatus = defaults.string(forKey: dailyWakeUpLastStatusKey)
-        seamlessModeEnabled = defaults.bool(forKey: seamlessModeEnabledKey)
-        autoRelayEnabled = defaults.bool(forKey: autoRelayEnabledKey)
+        let storedSeamless = defaults.bool(forKey: seamlessModeEnabledKey)
+        seamlessModeEnabled = storedSeamless
+        // 配置自愈：凡已开启「免重启无感切号」，自动接力开关必须联动开启（修复旧版升级后 seamlessModeEnabled=1 但 autoRelayEnabled 缺失/false 导致永不自动切号的 Bug）
+        let storedAutoRelay = defaults.bool(forKey: autoRelayEnabledKey)
+        if storedSeamless && !storedAutoRelay {
+            autoRelayEnabled = true
+            defaults.set(true, forKey: autoRelayEnabledKey)
+        } else {
+            autoRelayEnabled = storedAutoRelay
+        }
         autoRelayStrategy = AutoRelayStrategy(rawValue: defaults.string(forKey: autoRelayStrategyKey) ?? "") ?? .resetFirst
         preferredAccountKey = defaults.string(forKey: preferredAccountKeyDefaultsKey)
         let savedCustomSkins = SkinStoreService.loadInstalledCustomSkins()
@@ -827,6 +842,7 @@ final class AppModel: ObservableObject {
     deinit {
         refreshTimer?.invalidate()
         clockTimer?.invalidate()
+        localWatchTimer?.invalidate()
         transientWork?.cancel()
         loginCopiedWork?.cancel()
         loginSession?.cancel()
@@ -902,6 +918,78 @@ final class AppModel: ObservableObject {
             }
             clockTimer = timer
             RunLoop.main.add(timer, forMode: .common)
+        }
+        // 每 5 秒纯本地只读监听最近会话尾部是否撞上 100% / usage limit（0 网络请求、0 封号风险、告别 5 分钟盲区）
+        if localWatchTimer == nil {
+            let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+                self?.pollLocalExhaustionSignal()
+            }
+            localWatchTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    private func pollLocalExhaustionSignal() {
+        guard (autoRelayEnabled || seamlessModeEnabled),
+              hasLoadedAccountsOnce,
+              !isSwitching,
+              !isWakingUp,
+              loginKind == nil else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            let now = Date()
+            guard let signal = SeamlessSwitchEngine.detectRecentExhaustionSignal(withinSeconds: 180, now: now) else {
+                return
+            }
+            DispatchQueue.main.async {
+                guard self.lastHandledExhaustionKey != signal.dedupKey else { return }
+                // 定位刚撞上限的账号（优先匹配会话自带 accountKey，否则匹配当前活跃账号）
+                let targetIdx: Int? = {
+                    if let key = signal.accountKey,
+                       let idx = self.accounts.firstIndex(where: { $0.uniqueID == key || $0.accountKey == key }) {
+                        return idx
+                    }
+                    if let eff = self.effectiveActiveAccount,
+                       let idx = self.accounts.firstIndex(where: { $0.uniqueID == eff.uniqueID }) {
+                        return idx
+                    }
+                    return self.accounts.firstIndex(where: \.active)
+                }()
+                guard let idx = targetIdx else { return }
+                // 仅当触发耗尽的正是当前正在使用的账号时，立即同步内存中该账号为 0% 并秒级触发自动接力
+                let currentEffId = self.effectiveActiveAccount?.uniqueID
+                guard self.accounts[idx].uniqueID == currentEffId || self.accounts[idx].active else { return }
+
+                self.lastHandledExhaustionKey = signal.dedupKey
+                let old = self.accounts[idx]
+                let newPrimary: Double? = signal.hitPrimary ? 100.0 : old.primaryUsedPercent
+                let newSecondary: Double? = signal.hitSecondary ? 100.0 : old.secondaryUsedPercent
+                self.accounts[idx] = AccountInfo(
+                    number: old.number,
+                    accountKey: old.accountKey,
+                    alias: old.alias,
+                    email: old.email,
+                    plan: old.plan,
+                    active: old.active,
+                    primaryUsedPercent: newPrimary ?? 100.0,
+                    primaryResetsAt: old.primaryResetsAt,
+                    primaryWindowMinutes: old.primaryWindowMinutes,
+                    secondaryUsedPercent: newSecondary,
+                    secondaryResetsAt: old.secondaryResetsAt,
+                    secondaryWindowMinutes: old.secondaryWindowMinutes,
+                    usageUpdatedAt: now.timeIntervalSince1970,
+                    resetCredits: old.resetCredits,
+                    needsRelogin: old.needsRelogin,
+                    authIssue: old.authIssue
+                )
+                self.checkAutoRelayIfNeeded(now: now)
+
+                // 若当前无法自动切号（如未接入无感通道），顺手拉一次 API 同步最新余量
+                if !self.isSwitching && now.timeIntervalSince(self.lastLocalExhaustionAPISync) > 60 {
+                    self.lastLocalExhaustionAPISync = now
+                    self.refreshFromAPI(userInitiated: false)
+                }
+            }
         }
     }
 
@@ -1609,27 +1697,29 @@ final class AppModel: ObservableObject {
     }
 
     func checkAutoRelayIfNeeded(now: Date = Date()) {
-        guard autoRelayEnabled, hasLoadedAccountsOnce, !isSwitching, !isRefreshing, !isWakingUp, loginKind == nil else {
+        let relayActive = autoRelayEnabled || seamlessModeEnabled
+        guard relayActive, hasLoadedAccountsOnce, !isSwitching, !isRefreshing, !isWakingUp, loginKind == nil else {
             return
         }
         // 仅在无感通道就绪或 CLI 模式下执行自动接力，绝不粗暴强杀用户正在操作的桌面端窗口
         let canSwitchWithoutDisruptingWindow = (usageMode == .cli) || isSeamlessHotSwitchActive
         guard canSwitchWithoutDisruptingWindow else {
-            if let active = activeAccount, (active.headlineRemaining ?? 100) <= 5 {
-                autoRelayStatusText = "待开启无感通道或切至 CLI 模式以安全自动接力"
+            if let active = effectiveActiveAccount, (active.headlineRemaining ?? 100) <= 5 {
+                autoRelayStatusText = "当前账号已耗尽，请点「接入通道」开启免重启无感切号，或手动切换备用号"
             }
             return
         }
 
         let busy = sessionBusyChecker()
         let decision = SeamlessSwitchEngine.evaluateAutoRelay(
-            enabled: autoRelayEnabled,
+            enabled: relayActive,
             accounts: accounts,
             recentRelayTimestamps: autoRelayTimestamps,
             sessionBusy: busy,
             now: now,
             strategy: autoRelayStrategy,
-            preferredAccountKey: preferredAccountKey
+            preferredAccountKey: preferredAccountKey,
+            activeAccountKeyOverride: effectiveActiveAccount?.uniqueID
         )
         switch decision {
         case .notNeeded:
@@ -1645,8 +1735,8 @@ final class AppModel: ObservableObject {
 
             if notificationAuthorized {
                 let content = UNMutableNotificationContent()
-                content.title = "⚡ 已自动安全接力切号"
-                content.body = "\(reason) · 检测到任务已空闲，已自动无感切换到 \(target.displayName)（剩余 \(target.headlineRemaining ?? 0)%）"
+                content.title = "⚡ 额度用完，已自动切到 \(target.displayName)"
+                content.body = "\(reason) · 备用号剩余 \(target.headlineRemaining ?? 0)%，回到 Codex 点重试或继续对话即可无缝接续"
                 content.sound = .default
                 addTiboNotification(id: "autorelay|\(Int(nowTs))", content: content)
             }
