@@ -57,9 +57,9 @@ private struct VisualEffectRepresentable: NSViewRepresentable {
     }
 }
 
-/// 面板内内容卡片材质（3.0 Liquid Cockpit 升级版）：
-/// - 保留克制中性表面，避免“玻璃叠玻璃”；
-/// - 增加顶部 1px 折光高光边（Specular Top Rim）与柔和景深投影，彻底告别平面灰框。
+/// 面板内内容卡片材质（3.0 Liquid Cockpit 精雕版）：
+/// - 在柔和液态氛围画布上浮起清晰高对比度磨砂白/深蓝玻璃面；
+/// - 顶部 1px 折光高光边（Specular Top Rim）+ 柔和景深双层投影，彻底告别平面灰框。
 struct SurfaceCardModifier: ViewModifier {
     var cornerRadius: CGFloat
     var highlighted: Bool
@@ -69,15 +69,15 @@ struct SurfaceCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let baseFill: Color = colorScheme == .dark
-            ? Color.white.opacity(highlighted ? 0.098 : 0.058)
-            : Color.white.opacity(highlighted ? 0.90 : 0.74)
+            ? Color(red: 0.11, green: 0.13, blue: 0.20).opacity(highlighted ? 0.86 : 0.72)
+            : Color.white.opacity(highlighted ? 0.96 : 0.88)
         let topRim: Color = {
-            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.65 : 0.50) }
-            return colorScheme == .dark ? Color.white.opacity(0.19) : Color.white.opacity(0.95)
+            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.72 : 0.52) }
+            return colorScheme == .dark ? Color.white.opacity(0.22) : Color.white.opacity(1.0)
         }()
         let bottomEdge: Color = {
-            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.34 : 0.28) }
-            return colorScheme == .dark ? Color.white.opacity(0.065) : Color.black.opacity(0.065)
+            if let tint, highlighted { return tint.opacity(colorScheme == .dark ? 0.36 : 0.24) }
+            return colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.085)
         }()
 
         content
@@ -88,8 +88,8 @@ struct SurfaceCardModifier: ViewModifier {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    tint.opacity(colorScheme == .dark ? (highlighted ? 0.14 : 0.07) : (highlighted ? 0.085 : 0.045)),
-                                    tint.opacity(colorScheme == .dark ? 0.03 : 0.015)
+                                    tint.opacity(colorScheme == .dark ? (highlighted ? 0.20 : 0.10) : (highlighted ? 0.11 : 0.055)),
+                                    tint.opacity(colorScheme == .dark ? 0.04 : 0.015)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -101,13 +101,13 @@ struct SurfaceCardModifier: ViewModifier {
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
-                    lineWidth: highlighted ? 1.05 : 0.75
+                    lineWidth: highlighted ? 1.15 : 0.85
                 )
             )
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.26 : 0.13) : (highlighted ? 0.075 : 0.035)),
-                radius: highlighted ? 12 : 5,
-                y: highlighted ? 5 : 2
+                color: Color.black.opacity(colorScheme == .dark ? (highlighted ? 0.34 : 0.20) : (highlighted ? 0.095 : 0.052)),
+                radius: highlighted ? 16 : 8,
+                y: highlighted ? 6 : 3
             )
     }
 }
@@ -332,38 +332,49 @@ struct RadarSweepRing: View {
     }
 }
 
-/// 方案 A 悬浮内嵌圆角毛玻璃侧栏浮岛材质
+/// 方案 A 悬浮内嵌圆角毛玻璃侧栏浮岛材质（四边独立圆角悬浮 + 顶部折光亮边 + 景深浮起投影）
 struct InsetSidebarSurfaceModifier: ViewModifier {
     let skin: SkinPackage
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let baseFill: Color = colorScheme == .dark
-            ? Color.white.opacity(0.055)
-            : Color.white.opacity(0.68)
-        let topRim: Color = colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95)
-        let bottomEdge: Color = colorScheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.07)
+            ? Color(red: 0.095, green: 0.115, blue: 0.185).opacity(0.84)
+            : Color.white.opacity(0.86)
+        let topRim: Color = colorScheme == .dark ? Color.white.opacity(0.22) : Color.white.opacity(1.0)
+        let bottomEdge: Color = colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.095)
 
         content
             .background(
                 ZStack {
                     shape.fill(baseFill)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                skin.accentColor.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                                Color.clear
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                     if skin.id != "classic" && skin.sidebarOpacity > 0.01 {
-                        shape.fill(skin.sidebarTintColor.opacity(skin.sidebarOpacity))
+                        shape.fill(skin.sidebarTintColor.opacity(min(0.32, skin.sidebarOpacity)))
                     }
                 }
             )
+            .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(colors: [topRim, bottomEdge], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.8
+                    lineWidth: 1.0
                 )
             )
             .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06),
-                radius: 12,
-                y: 4
+                color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.085),
+                radius: 18,
+                y: 6
             )
     }
 }

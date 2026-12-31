@@ -85,17 +85,19 @@ struct SessionExplorerPaneView: View {
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     sessionListColumn
-                        .frame(width: 320)
+                        .frame(width: 280)
                     if let cur = selectedSession {
                         sessionDetailColumn(cur)
-                            .frame(maxWidth: .infinity)
+                            .frame(minWidth: 0, maxWidth: .infinity)
                     }
                 }
-                .frame(maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             model.refreshSessionRecords()
             if let cur = selectedSession { loadTranscriptFor(cur) }
@@ -112,132 +114,193 @@ struct SessionExplorerPaneView: View {
         let totalMcp = list.reduce(0) { $0 + $1.mcpServers.values.reduce(0, +) }
 
         return HStack(spacing: 10) {
-            miniStatTile(title: "匹配会话", value: "\(list.count) 条", sub: "共 \(model.sessionRecords.count) 条索引", color: accent)
-            miniStatTile(title: "平均首响", value: avgFirst.map(SessionHistoryService.formatDuration) ?? "--", sub: "任务启动→首个输出/工具", color: Color.green)
-            miniStatTile(title: "平均输出速度", value: SessionHistoryService.formatSpeed(avgSpeed), sub: "按有效生成窗口估算", color: secondAccent)
-            miniStatTile(title: "技能 / MCP 调用", value: "\(totalSkills) 技能 · \(totalMcp) MCP", sub: "自动识别 SKILL.md 与 mcp__", color: amber)
+            miniStatTile(icon: "bubble.left.and.text.bubble.right.fill", title: "匹配会话", value: "\(list.count) 条", sub: "共 \(model.sessionRecords.count) 条索引", color: accent, index: 0)
+            miniStatTile(icon: "bolt.fill", title: "平均首响", value: avgFirst.map(SessionHistoryService.formatDuration) ?? "--", sub: "任务启动→首个输出/工具", color: Color.green, index: 1)
+            miniStatTile(icon: "gauge.with.dots.needle.67percent", title: "平均输出速度", value: SessionHistoryService.formatSpeed(avgSpeed), sub: "按有效生成窗口估算", color: secondAccent, index: 2)
+            miniStatTile(icon: "sparkles", title: "技能 / MCP 调用", value: "\(totalSkills) 技能 · \(totalMcp) MCP", sub: "自动识别 SKILL.md 与 mcp__", color: amber, index: 3)
         }
     }
 
-    private func miniStatTile(title: String, value: String, sub: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
+    private func miniStatTile(icon: String, title: String, value: String, sub: String, color: Color, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
+                        .frame(width: 22, height: 22)
+                    Image(systemName: icon)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(color)
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Text(value)
-                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
                 .monospacedDigit()
+                .lumoNumericRoll()
                 .foregroundStyle(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.76)
             Text(sub)
-                .font(.system(size: 9))
+                .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 11)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 14, tint: color)
+        .lumoCardHover(cornerRadius: 14, tint: color)
+        .lumoStagger(index: index)
     }
 
     private var filterControlsRow: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                if snapshotMode {
-                    Text("全文检索提示词、项目、技能名或 MCP…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                    Spacer()
-                } else {
-                    TextField("全文检索提示词、项目、技能名或 MCP…", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 11))
-                    if !searchText.isEmpty {
-                        Button(action: { searchText = "" }) {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.tertiary)
+        VStack(spacing: 7) {
+            // 第一行：弹性搜索框 + 项目筛选 + 审核开关 + 刷新（绝不超宽溢出！）
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    if snapshotMode {
+                        Text("全文检索提示词、项目、技能名或 MCP…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    } else {
+                        TextField("全文检索提示词、项目、技能名或 MCP…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11.5))
+                        if !searchText.isEmpty {
+                            Button(action: { searchText = "" }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6.5)
+                .frame(minWidth: 140, maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+                        )
+                )
+
+                if !snapshotMode {
+                    Menu {
+                        ForEach(allProjects, id: \.self) { proj in
+                            Button(proj) { projectFilter = proj }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(accent)
+                            Text(projectFilter)
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
+                                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+
+                Button(action: { showSubagents.toggle() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: showSubagents ? "eye.fill" : "eye.slash")
+                            .font(.system(size: 9.5))
+                        Text(showSubagents ? "含子审核" : "隐藏审核")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(showSubagents ? accent : .secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(showSubagents ? accent.opacity(0.14) : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.75)))
+                            .overlay(Capsule().strokeBorder((showSubagents ? accent : Color.primary).opacity(showSubagents ? 0.28 : 0.08), lineWidth: 0.7))
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("切换是否显示 Guardian 自动审核等子任务线程")
+
+                Button(action: { model.refreshSessionRecords(force: true) }) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle()
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.84))
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("重新扫描本地会话日志")
+            }
+
+            // 第二行：排序分段胶囊 + 实时匹配汇总（永远舒展不拥挤）
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach(SessionSortOption.allCases, id: \.self) { opt in
+                        let sel = sortOption == opt
+                        Button(action: { sortOption = opt }) {
+                            Text(opt.rawValue)
+                                .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(sel ? (colorScheme == .dark ? Color.white : accent) : Color.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule().fill(sel
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.98))
+                                        : Color.clear)
+                                    .shadow(color: sel ? accent.opacity(0.12) : .clear, radius: 3, y: 1)
+                                )
                         }
                         .buttonStyle(.plain)
                     }
                 }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5.5)
-            .frame(minWidth: 210)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.055)))
-
-            if !snapshotMode {
-                Menu {
-                    ForEach(allProjects, id: \.self) { proj in
-                        Button(proj) { projectFilter = proj }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "folder")
-                            .font(.system(size: 10))
-                        Text(projectFilter)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                }
-                .menuStyle(.borderlessButton)
+                .padding(2.5)
+                .background(
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.58))
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7))
+                )
                 .fixedSize()
-            }
 
-            HStack(spacing: 2) {
-                ForEach(SessionSortOption.allCases, id: \.self) { opt in
-                    let sel = sortOption == opt
-                    Button(action: { sortOption = opt }) {
-                        Text(opt.rawValue)
-                            .font(.system(size: 9.5, weight: sel ? .semibold : .regular))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundStyle(sel ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(sel
-                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
-                                : Color.clear))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(Capsule().fill(Color.primary.opacity(0.055)))
-            .fixedSize()
+                Spacer(minLength: 4)
 
-            Spacer(minLength: 4)
-
-            Button(action: { showSubagents.toggle() }) {
-                Text(showSubagents ? "含子审核" : "隐藏审核")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(showSubagents ? accent : .secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(showSubagents ? accent.opacity(0.14) : Color.primary.opacity(0.055)))
-            }
-            .buttonStyle(.plain)
-            .help("切换是否显示 Guardian 自动审核等子任务线程")
-
-            Button(action: { model.refreshSessionRecords(force: true) }) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10.5, weight: .semibold))
+                Text("显示 \(filteredSessions.count) / \(model.sessionRecords.count) 条")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .help("重新扫描本地会话日志")
         }
     }
 
@@ -334,8 +397,19 @@ struct SessionExplorerPaneView: View {
                     }
                 }
             }
-            .padding(10)
+            .padding(.leading, isSelected ? 13 : 10)
+            .padding(.trailing, 10)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(model.activeSkin.swatchGradient)
+                        .frame(width: 3.5)
+                        .padding(.vertical, 9)
+                        .padding(.leading, 4)
+                }
+            }
             .surfaceCard(cornerRadius: 13, highlighted: isSelected, tint: isSelected ? accent : nil)
             .lumoCardHover(cornerRadius: 13, tint: accent)
         }
@@ -358,40 +432,25 @@ struct SessionExplorerPaneView: View {
 
     private func sessionDetailInner(_ s: SessionRecord, acctName: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 标题 + 元信息 + Markdown 导出
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(s.title)
-                            .font(.system(size: 14, weight: .bold))
-                            .lineLimit(2)
-                        HStack(spacing: 6) {
-                            Label(s.projectName, systemImage: "folder.fill")
-                            Text("·")
-                            Text(acctName)
-                            Text("·")
-                            Text(s.model)
-                            if !s.originator.isEmpty {
-                                Text("·")
-                                Text(s.originator)
-                            }
-                        }
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
+            // 标题 + 操作按钮（首行） + 完整元信息胶囊条（次行全宽，彻底杜绝 "📁 } · 账... · gp..." 乱码截断！）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(s.title)
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(2)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
                     HStack(spacing: 6) {
                         Button(action: { copyMarkdown(for: s, accountName: acctName) }) {
                             Label("复制 MD", systemImage: "doc.on.doc")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
                         Button(action: { exportMarkdownFile(for: s, accountName: acctName) }) {
                             Label("导出复盘", systemImage: "square.and.arrow.up")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(accent)
@@ -400,14 +459,25 @@ struct SessionExplorerPaneView: View {
                     .fixedSize()
                 }
 
+                // 独立全宽元信息标签行：每个字段完整可读
+                HStack(spacing: 6) {
+                    metaChip(icon: "folder.fill", text: s.projectName, color: accent)
+                    metaChip(icon: "person.fill", text: acctName, color: secondAccent)
+                    metaChip(icon: "cpu", text: s.model, color: .purple)
+                    if !s.originator.isEmpty {
+                        metaChip(icon: "desktopcomputer", text: s.originator, color: .secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+
                 if let banner = exportBanner {
                     Text(banner)
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Color.green)
                 }
             }
-            .padding(12)
-            .surfaceCard(cornerRadius: 12)
+            .padding(13)
+            .surfaceCard(cornerRadius: 14, highlighted: true, tint: accent)
 
             // 6 宫格核心效率指标
             VStack(spacing: 8) {
@@ -455,13 +525,23 @@ struct SessionExplorerPaneView: View {
 
             // 调用技能 + MCP + 高频工具
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 5) {
                         Image(systemName: "wand.and.stars")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color.purple)
-                        Text("调用技能（Skills）")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("调用技能")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if !s.sortedSkills.isEmpty {
+                            Text("\(s.sortedSkills.count) 项")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.purple)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.purple.opacity(0.13)))
+                        }
                     }
                     if s.sortedSkills.isEmpty {
                         Text("本会话未显式加载 SKILL.md")
@@ -471,17 +551,26 @@ struct SessionExplorerPaneView: View {
                         FlowTagsWrap(items: s.sortedSkills.map { "\($0.name) ×\($0.count)" }, color: .purple)
                     }
                 }
-                .padding(11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .surfaceCard(cornerRadius: 12)
+                .padding(12)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .surfaceCard(cornerRadius: 13, tint: .purple)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 5) {
                         Image(systemName: "puzzlepiece.extension.fill")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(amber)
-                        Text("调用 MCP 与工具（共 \(s.totalToolCallCount) 次）")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("MCP 与工具")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(s.totalToolCallCount) 次")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(amber)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(amber.opacity(0.15)))
                     }
                     if !s.sortedMcpServers.isEmpty {
                         FlowTagsWrap(items: s.sortedMcpServers.map { "MCP:\($0.name) ×\($0.count)" }, color: amber)
@@ -495,9 +584,9 @@ struct SessionExplorerPaneView: View {
                         FlowTagsWrap(items: toolLabels, color: accent)
                     }
                 }
-                .padding(11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .surfaceCard(cornerRadius: 12)
+                .padding(12)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .surfaceCard(cornerRadius: 13, tint: amber)
             }
 
             // 对话摘录预览
@@ -558,32 +647,58 @@ struct SessionExplorerPaneView: View {
         }
     }
 
+    private func metaChip(icon: String, text: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(color)
+            Text(text)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color == .secondary ? Color.secondary : color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 3)
+        .background(
+            Capsule()
+                .fill(color.opacity(colorScheme == .dark ? 0.16 : 0.10))
+                .overlay(Capsule().strokeBorder(color.opacity(0.18), lineWidth: 0.6))
+        )
+    }
+
     private func detailMetricBox(icon: String, title: String, value: String, sub: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(color)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5.5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
+                        .frame(width: 20, height: 20)
+                    Image(systemName: icon)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(color)
+                }
                 Text(title)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(size: 16.5, weight: .heavy, design: .rounded))
                 .monospacedDigit()
+                .lumoNumericRoll()
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.78)
+                .minimumScaleFactor(0.75)
             Text(sub)
                 .font(.system(size: 9.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 11)
+        .padding(11)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 13, tint: color)
+        .lumoCardHover(cornerRadius: 13, tint: color)
     }
 
     private func loadTranscriptFor(_ s: SessionRecord) {

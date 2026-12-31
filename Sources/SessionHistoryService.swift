@@ -308,11 +308,12 @@ final class SessionHistoryService {
         for c in selected {
             guard let entry = store.files[c.path] else { continue }
             let idxTitle = threadNames[entry.sessionId]
-            let resolvedTitle: String = {
+            let rawTitle: String = {
                 if let t = idxTitle, !t.isEmpty { return t }
                 if !entry.titleFromPrompt.isEmpty { return entry.titleFromPrompt }
                 return URL(fileURLWithPath: c.path).deletingPathExtension().lastPathComponent
             }()
+            let resolvedTitle = sanitizeDisplayTitle(rawTitle)
             let isSub = entry.isSubagent || resolvedTitle == "Guardian review"
             let startTs = entry.startedAt > 0 ? entry.startedAt : c.mtime.timeIntervalSince1970
             let endTs = entry.endedAt > 0 ? max(entry.endedAt, startTs) : max(c.mtime.timeIntervalSince1970, startTs)
@@ -830,6 +831,32 @@ final class SessionHistoryService {
         ]
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return prefixes.contains { trimmed.hasPrefix($0) }
+    }
+
+    /// 清洗系统自动唤醒或注入的 XML 标签（如 `<wake reason="mention" current-time="...">`），避免会话标题暴露原始标签。
+    static func sanitizeDisplayTitle(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "未命名会话" }
+        var cleaned = trimmed
+        if cleaned.hasPrefix("<") {
+            // 剥离成对或单行开头的系统 XML 标签（<wake ...>、<system_... >、<environment_context> 等）
+            let stripped = cleaned.replacingOccurrences(
+                of: #"(?s)<(wake|system_[a-z_]+|environment_context|instructions|turn_aborted)\b[^>]*>(?:.*?</\1>)?"#,
+                with: " ",
+                options: .regularExpression
+            )
+            .replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stripped.isEmpty {
+                cleaned = stripped
+            } else if trimmed.lowercased().contains("<wake") {
+                return "定时 / 提及自动唤醒会话"
+            } else {
+                return "自动化系统会话"
+            }
+        }
+        return cleaned
     }
 
     private static func loadSessionIndexTitles(codexHome: URL) -> [String: String] {

@@ -227,9 +227,10 @@ public static class SessionHistoryService
         {
             if (!store.Files.TryGetValue(c.Path, out var e)) continue;
             var mtimeTs = new DateTimeOffset(c.MtimeUtc, TimeSpan.Zero).ToUnixTimeSeconds();
-            var resolvedTitle = (!string.IsNullOrEmpty(e.SessionId) && threadNames.TryGetValue(e.SessionId, out var idxTitle) && !string.IsNullOrEmpty(idxTitle))
+            var rawTitle = (!string.IsNullOrEmpty(e.SessionId) && threadNames.TryGetValue(e.SessionId, out var idxTitle) && !string.IsNullOrEmpty(idxTitle))
                 ? idxTitle
                 : (!string.IsNullOrEmpty(e.TitleFromPrompt) ? e.TitleFromPrompt : Path.GetFileNameWithoutExtension(c.Path));
+            var resolvedTitle = SanitizeDisplayTitle(rawTitle);
             bool isSub = e.IsSubagent || resolvedTitle == "Guardian review";
             double startTs = e.StartedAt > 0 ? e.StartedAt : mtimeTs;
             double endTs = e.EndedAt > 0 ? Math.Max(e.EndedAt, startTs) : Math.Max(mtimeTs, startTs);
@@ -701,6 +702,27 @@ public static class SessionHistoryService
         }
         catch { }
         return map;
+    }
+
+    /// <summary>清洗系统自动唤醒或注入的 XML 标签（如 &lt;wake reason="mention" ...&gt;），避免会话标题暴露原始标签。</summary>
+    public static string SanitizeDisplayTitle(string raw)
+    {
+        var trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "未命名会话";
+        if (trimmed.StartsWith('<'))
+        {
+            var stripped = System.Text.RegularExpressions.Regex.Replace(
+                trimmed,
+                @"<(wake|system_[a-z_]+|environment_context|instructions|turn_aborted)\b[^>]*>(?:.*?</\1>)?",
+                " ",
+                System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            stripped = System.Text.RegularExpressions.Regex.Replace(stripped, @"<[^>]+>", " ");
+            stripped = System.Text.RegularExpressions.Regex.Replace(stripped, @"\s+", " ").Trim();
+            if (!string.IsNullOrEmpty(stripped)) return stripped;
+            if (trimmed.Contains("<wake", StringComparison.OrdinalIgnoreCase)) return "定时 / 提及自动唤醒会话";
+            return "自动化系统会话";
+        }
+        return trimmed;
     }
 
     private static long GetLong(JsonElement obj, string key)

@@ -138,6 +138,10 @@ struct DashboardWindowView: View {
             VisualEffectBlur(material: .underWindowBackground, blendingMode: .behindWindow)
                 .ignoresSafeArea()
 
+            // 方案 A 3.0 液态氛围画布底衬：告别死板浅灰底，让悬浮毛玻璃侧栏与折光卡片瞬间立体浮起
+            luminousCanvasBackdrop
+                .ignoresSafeArea()
+
             // 方案 A：柔和液态氛围双光晕底衬（保持文字高对比度，给液态浮岛提供深度背景）
             ambientLiquidOrbs
                 .ignoresSafeArea()
@@ -153,10 +157,32 @@ struct DashboardWindowView: View {
             HStack(spacing: 12) {
                 leftSidebar
                 mainContentPane
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             }
-            .padding(10)
+            .padding(12)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
         .frame(minWidth: 900, minHeight: 620)
+    }
+
+    private var luminousCanvasBackdrop: some View {
+        LinearGradient(
+            colors: colorScheme == .dark
+                ? [
+                    Color(red: 0.045, green: 0.062, blue: 0.115).opacity(0.88),
+                    Color(red: 0.065, green: 0.088, blue: 0.155).opacity(0.84),
+                    Color(red: 0.048, green: 0.066, blue: 0.122).opacity(0.88)
+                ]
+                : [
+                    Color(red: 0.905, green: 0.935, blue: 0.985).opacity(0.84),
+                    Color(red: 0.955, green: 0.972, blue: 0.996).opacity(0.82),
+                    Color(red: 0.895, green: 0.928, blue: 0.978).opacity(0.84)
+                ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .allowsHitTesting(false)
     }
 
     private var ambientLiquidOrbs: some View {
@@ -165,22 +191,22 @@ struct DashboardWindowView: View {
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [brandBlue.opacity(colorScheme == .dark ? 0.16 : 0.09), Color.clear],
-                            center: .center, startRadius: 10, endRadius: 240
+                            colors: [brandBlue.opacity(colorScheme == .dark ? 0.28 : 0.20), Color.clear],
+                            center: .center, startRadius: 10, endRadius: 300
                         )
                     )
-                    .frame(width: 480, height: 480)
-                    .position(x: geo.size.width * 0.88, y: geo.size.height * 0.06)
+                    .frame(width: 600, height: 600)
+                    .position(x: geo.size.width * 0.86, y: geo.size.height * 0.05)
 
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [model.activeSkin.secondaryColor.opacity(colorScheme == .dark ? 0.12 : 0.075), Color.clear],
-                            center: .center, startRadius: 10, endRadius: 210
+                            colors: [model.activeSkin.secondaryColor.opacity(colorScheme == .dark ? 0.22 : 0.16), Color.clear],
+                            center: .center, startRadius: 10, endRadius: 270
                         )
                     )
-                    .frame(width: 420, height: 420)
-                    .position(x: geo.size.width * 0.28, y: geo.size.height * 0.96)
+                    .frame(width: 540, height: 540)
+                    .position(x: geo.size.width * 0.24, y: geo.size.height * 0.96)
             }
             .allowsHitTesting(false)
         }
@@ -191,36 +217,44 @@ struct DashboardWindowView: View {
     private var leftSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 顶部留出 macOS 红黄绿窗口按钮安全区
-            Color.clear.frame(height: 24)
+            Color.clear.frame(height: 22)
 
-            // 品牌标识
+            // 品牌标识（新 3.0 液态星环图标 + 清晰版本号胶囊）
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 30, height: 30)
-                    .shadow(color: brandBlue.opacity(colorScheme == .dark ? 0.35 : 0.18), radius: 5, y: 2)
-                VStack(alignment: .leading, spacing: 1.5) {
+                    .frame(width: 34, height: 34)
+                    .shadow(color: brandBlue.opacity(colorScheme == .dark ? 0.45 : 0.24), radius: 7, y: 2.5)
+                VStack(alignment: .leading, spacing: 2.5) {
                     Text("Lumo CodexDeck")
                         .font(.system(size: 13.5, weight: .bold))
                         .lineLimit(1)
-                    Text("智能号池驾驶舱 · v\(UpdateService.currentVersion)")
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text("液态驾驶舱")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("v\(UpdateService.currentVersion)")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(brandBlue)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(brandBlue.opacity(colorScheme == .dark ? 0.22 : 0.12)))
+                    }
+                    .lineLimit(1)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 14)
 
-            // 导航菜单项（核心运营 + 实用工具分组，带弹簧药丸滑块）
-            VStack(alignment: .leading, spacing: 2.5) {
+            // 导航菜单项（核心运营 + 实用工具分组，带立体光效药丸滑块）
+            VStack(alignment: .leading, spacing: 3) {
                 Text("核心运营")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 1)
+                    .padding(.bottom, 2)
 
                 sidebarNavItem(.workbench, badge: nil)
                 sidebarNavItem(.poolGrid, badge: "\(model.accounts.count)")
@@ -228,11 +262,11 @@ struct DashboardWindowView: View {
                 sidebarNavItem(.sessions, badge: model.sessionRecords.isEmpty ? nil : "\(model.sessionRecords.count)")
 
                 Text("实用工具")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 10)
-                    .padding(.top, 9)
-                    .padding(.bottom, 1)
+                    .padding(.top, 10)
+                    .padding(.bottom, 2)
 
                 sidebarNavItem(.skins, badge: "\(model.allInstalledCodexPacks.count)")
                 sidebarNavItem(.cleaner, badge: nil)
@@ -240,13 +274,13 @@ struct DashboardWindowView: View {
                 sidebarNavItem(.health, badge: (model.healthReport?.issueCount ?? 0) > 0 ? "\(model.healthReport?.issueCount ?? 0)" : nil)
                 sidebarNavItem(.settings, badge: model.readyUpdateVersion != nil ? "新" : nil)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
 
             Spacer(minLength: 8)
 
             // 左侧底部精简能量状态胶囊（无感呼吸脉冲 + 号池余量 + 简光署名）
             VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 5) {
                         PulseStatusDot(
                             color: model.isSeamlessHotSwitchActive ? Color.green : (model.seamlessModeEnabled ? tiboAmber : Color.secondary.opacity(0.45)),
@@ -260,10 +294,10 @@ struct DashboardWindowView: View {
                         Spacer(minLength: 2)
                         Button(action: { model.cycleAppearanceMode() }) {
                             Image(systemName: model.appearanceMode.icon)
-                                .font(.system(size: 9.5, weight: .medium))
+                                .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 20, height: 18)
-                                .background(Capsule().fill(Color.primary.opacity(0.065)))
+                                .frame(width: 22, height: 20)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
                         }
                         .buttonStyle(.plain)
                         .help("切换外观：\(model.appearanceMode.title)")
@@ -276,7 +310,7 @@ struct DashboardWindowView: View {
                             .lumoNumericRoll()
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.8)
                     } else {
                         Text("已绑定 \(model.accounts.count) 个账号")
                             .font(.system(size: 10.5, weight: .medium))
@@ -287,13 +321,13 @@ struct DashboardWindowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.75))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(
-                            (model.isSeamlessHotSwitchActive ? Color.green : Color.primary).opacity(model.isSeamlessHotSwitchActive ? 0.28 : 0.07),
-                            lineWidth: 0.7
+                            (model.isSeamlessHotSwitchActive ? Color.green : brandBlue).opacity(model.isSeamlessHotSwitchActive ? 0.32 : 0.14),
+                            lineWidth: 0.8
                         )
                 )
 
@@ -319,7 +353,7 @@ struct DashboardWindowView: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 10)
         }
-        .frame(width: 196)
+        .frame(width: 204)
         .lumoInsetSidebar(skin: model.activeSkin)
     }
 
@@ -332,41 +366,72 @@ struct DashboardWindowView: View {
             }
         }) {
             HStack(spacing: 8.5) {
-                Image(systemName: item.icon)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? brandBlue : .secondary)
-                    .frame(width: 18)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(
+                            selected
+                            ? AnyShapeStyle(model.activeSkin.swatchGradient)
+                            : AnyShapeStyle(Color.primary.opacity(hovered ? 0.08 : 0.05))
+                        )
+                        .frame(width: 23, height: 23)
+                        .shadow(color: selected ? brandBlue.opacity(0.32) : .clear, radius: 5, y: 1.5)
+                    Image(systemName: item.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
+                }
+
                 Text(item.rawValue)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Color.primary : Color.primary.opacity(hovered ? 0.95 : 0.78))
+                    .font(.system(size: 12.5, weight: selected ? .bold : .medium))
+                    .foregroundStyle(selected ? (colorScheme == .dark ? Color.white : brandBlue) : Color.primary.opacity(hovered ? 0.96 : 0.80))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if let badge {
                     Text(badge)
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(selected ? brandBlue : .secondary)
+                        .foregroundStyle(selected ? Color.white : Color.secondary)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 1.5)
-                        .background(Capsule().fill(selected ? brandBlue.opacity(0.15) : Color.primary.opacity(0.065)))
+                        .background(
+                            Capsule().fill(
+                                selected
+                                ? AnyShapeStyle(model.activeSkin.swatchGradient)
+                                : AnyShapeStyle(Color.primary.opacity(0.065))
+                            )
+                        )
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(colorScheme == .dark ? Color.white.opacity(0.13) : Color.white.opacity(0.95))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(brandBlue.opacity(colorScheme == .dark ? 0.30 : 0.16), lineWidth: 0.7)
-                        )
-                        .shadow(color: brandBlue.opacity(colorScheme == .dark ? 0.18 : 0.11), radius: 7, y: 2.5)
-                        .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarNavNS)
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        brandBlue.opacity(colorScheme == .dark ? 0.28 : 0.14),
+                                        model.activeSkin.secondaryColor.opacity(colorScheme == .dark ? 0.12 : 0.06)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(brandBlue.opacity(colorScheme == .dark ? 0.42 : 0.26), lineWidth: 0.9)
+                            )
+                            .shadow(color: brandBlue.opacity(colorScheme == .dark ? 0.22 : 0.10), radius: 8, y: 2.5)
+                        Capsule()
+                            .fill(model.activeSkin.swatchGradient)
+                            .frame(width: 3, height: 18)
+                            .padding(.leading, 2)
+                    }
+                    .matchedGeometryEffect(id: "sidebarActivePill", in: sidebarNavNS)
                 } else if hovered {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.045))
                 }
             }
             .contentShape(Rectangle())
@@ -420,6 +485,8 @@ struct DashboardWindowView: View {
                 }
             }
             .id(viewMode)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .clipped()
             .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 5)))
             .animation(reduceMotion ? .none : .easeOut(duration: 0.2), value: viewMode)
 
@@ -454,9 +521,9 @@ struct DashboardWindowView: View {
 
             HStack(alignment: .top, spacing: 14) {
                 leftColumn
-                    .frame(width: snapshotMode ? 336 : 362, alignment: .top)
+                    .frame(width: snapshotMode ? 326 : 344, alignment: .top)
                 rightColumn
-                    .frame(maxWidth: .infinity, alignment: .top)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .top)
             }
         }
         .padding(.bottom, 8)
@@ -471,16 +538,26 @@ struct DashboardWindowView: View {
         let monthForecast = model.tokenStats?.forecast.monthForecastUSD ?? 0
 
         return HStack(spacing: 16) {
-            // 左侧：动态能量弧形环
-            CockpitEnergyRing(
-                percentage: headlinePct,
-                label: active == nil ? "未绑定" : gaugeLabel,
-                accent: brandBlue,
-                secondaryAccent: model.activeSkin.secondaryColor,
-                size: 88,
-                lineWidth: 7.5,
-                pulseToken: active?.uniqueID ?? ""
-            )
+            // 左侧：带柔和光晕底衬的动态能量弧形环
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [brandBlue.opacity(colorScheme == .dark ? 0.30 : 0.16), Color.clear],
+                            center: .center, startRadius: 8, endRadius: 56
+                        )
+                    )
+                    .frame(width: 108, height: 108)
+                CockpitEnergyRing(
+                    percentage: headlinePct,
+                    label: active == nil ? "未绑定" : gaugeLabel,
+                    accent: brandBlue,
+                    secondaryAccent: model.activeSkin.secondaryColor,
+                    size: 92,
+                    lineWidth: 8,
+                    pulseToken: active?.uniqueID ?? ""
+                )
+            }
 
             // 中部：活跃账号焦点信息与关键读数
             VStack(alignment: .leading, spacing: 5) {
@@ -643,23 +720,46 @@ struct DashboardWindowView: View {
         .surfaceCard(cornerRadius: 18, highlighted: true, tint: brandBlue)
     }
 
-    // MARK: - Top Toolbar (Minimalist Single-Line Header)
+    // MARK: - Top Toolbar (Editorial 3.0 Liquid Glass Header)
 
     private var topToolbar: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(viewMode.rawValue)
-                    .font(.system(size: 18, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize()
-                if let date = model.lastRefreshDate {
-                    Text("更新于 \(AppFormat.time(date)) · 共 \(model.accounts.count) 个账号（\(availableAccountCount) 个可用）")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    brandBlue.opacity(colorScheme == .dark ? 0.28 : 0.15),
+                                    model.activeSkin.secondaryColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(brandBlue.opacity(colorScheme == .dark ? 0.36 : 0.22), lineWidth: 0.8)
+                        )
+                        .frame(width: 34, height: 34)
+                    Image(systemName: viewMode.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(brandBlue)
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(viewMode.rawValue)
+                        .font(.system(size: 18, weight: .bold))
                         .lineLimit(1)
-                        .fixedSize()
+                    if let date = model.lastRefreshDate {
+                        Text("更新于 \(AppFormat.time(date)) · 共 \(model.accounts.count) 个账号（\(availableAccountCount) 个可用）")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 8)
 
@@ -680,14 +780,14 @@ struct DashboardWindowView: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
+                        .foregroundStyle(selected ? (colorScheme == .dark ? Color.white : brandBlue) : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                         .background {
                             if selected {
                                 Capsule()
-                                    .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.96))
-                                    .shadow(color: Color.black.opacity(0.07), radius: 3, y: 1)
+                                    .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.98))
+                                    .shadow(color: brandBlue.opacity(0.12), radius: 4, y: 1.5)
                                     .matchedGeometryEffect(id: "modeTopPill", in: modePillNS)
                             }
                         }
@@ -696,11 +796,15 @@ struct DashboardWindowView: View {
                 }
             }
             .padding(2.5)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .background(
+                Capsule()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.white.opacity(0.62))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7))
+            )
             .fixedSize()
 
             // 主强调渐变刷新按钮 + 轻量绑定按钮
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Button(action: { model.refreshAction() }) {
                     HStack(spacing: 4.5) {
                         if model.isRefreshing {
@@ -715,10 +819,11 @@ struct DashboardWindowView: View {
                             .fixedSize()
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 13)
+                    .padding(.horizontal, 12)
                     .frame(height: 29)
                     .background(Capsule().fill(model.activeSkin.swatchGradient))
-                    .shadow(color: brandBlue.opacity(0.28), radius: 6, y: 2)
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
+                    .shadow(color: brandBlue.opacity(0.32), radius: 7, y: 2.5)
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isRefreshing || model.isSwitching)
@@ -732,13 +837,19 @@ struct DashboardWindowView: View {
                         Image(systemName: "plus")
                             .font(.system(size: 10.5, weight: .semibold))
                         Text("绑定")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .lineLimit(1)
                             .fixedSize()
                     }
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 11)
                     .frame(height: 29)
-                    .appleGlassCapsule(interactive: true)
+                    .background(
+                        Capsule()
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.11) : Color.white.opacity(0.86))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05), radius: 4, y: 1.5)
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isSwitching)
