@@ -46,7 +46,7 @@ enum AccountSortOption: String, CaseIterable {
 /// - 左侧导航栏：工作台、号池管理（带账号数量角标）、偏好设置，底部常驻账号池总余量与简光署名；
 /// - 工作台：左账号列表 + 右用量/电量趋势/Tibo 双栏同屏；
 /// - 号池管理：3 列自适应高密度卡片，配备搜索、状态筛选与最快重置排序，流畅承载 10–50+ 账号；
-/// - 关闭窗口后自动退回顶部菜单栏常驻，绝不退出后台监控与自动调度。
+/// - 关窗后保留 Dock 和菜单栏入口，后台监控与自动调度继续运行。
 struct DashboardWindowView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -1171,6 +1171,15 @@ struct DashboardWindowView: View {
 
     // MARK: - Pool Grid View (10–50+ accounts)
 
+    @ViewBuilder
+    private func poolCard(_ account: AccountInfo) -> some View {
+        if isCodexNativeSkin {
+            PoolAccountCard(account: account, model: model)
+        } else {
+            AccountCardView(account: account, model: model)
+        }
+    }
+
     private var poolGridBody: some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
@@ -1199,14 +1208,14 @@ struct DashboardWindowView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .frame(width: 200)
+                .frame(minWidth: 130, idealWidth: 220, maxWidth: 280)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.055)))
 
                 HStack(spacing: 3) {
                     filterPill(.all, count: model.accounts.count)
                     filterPill(.available, count: availableAccountCount)
                     filterPill(.exhausted, count: exhaustedAccountCount)
-                    if reloginAccountCount > 0 {
+                    if reloginAccountCount > 0 || filterTab == .relogin {
                         filterPill(.relogin, count: reloginAccountCount)
                     }
                 }
@@ -1215,30 +1224,16 @@ struct DashboardWindowView: View {
 
                 Spacer(minLength: 6)
 
-                HStack(spacing: 4) {
-                    Text("排序")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 2) {
-                        ForEach(AccountSortOption.allCases, id: \.self) { opt in
-                            let sel = sortOption == opt
-                            Button(action: { sortOption = opt }) {
-                                Text(opt.rawValue)
-                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .foregroundStyle(sel ? .primary : .secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(sel
-                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
-                                        : Color.clear))
-                            }
-                            .buttonStyle(.plain)
+                if snapshotMode {
+                    Text(sortOption.rawValue).font(.system(size: 12, weight: .medium))
+                } else {
+                    Picker("排序", selection: $sortOption) {
+                        ForEach(AccountSortOption.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
                         }
                     }
-                    .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                    .pickerStyle(.menu)
+                    .frame(width: 146)
                 }
             }
 
@@ -1277,11 +1272,11 @@ struct DashboardWindowView: View {
             let items = filteredAccounts
             if snapshotMode {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 268, maximum: 360), spacing: 11, alignment: .top)],
-                    spacing: 11
+                    columns: [GridItem(.adaptive(minimum: 285), spacing: 16, alignment: .top)],
+                    spacing: 16
                 ) {
                     ForEach(items, id: \.uniqueID) { account in
-                        AccountCardView(account: account, model: model)
+                        poolCard(account)
                     }
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -1303,11 +1298,11 @@ struct DashboardWindowView: View {
                         .padding(.vertical, 44)
                     } else {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 268, maximum: 360), spacing: 11, alignment: .top)],
-                            spacing: 11
+                            columns: [GridItem(.adaptive(minimum: 285), spacing: 16, alignment: .top)],
+                            spacing: 16
                         ) {
                             ForEach(items, id: \.uniqueID) { account in
-                                AccountCardView(account: account, model: model)
+                                poolCard(account)
                             }
                         }
                         .padding(.bottom, 8)
@@ -1323,16 +1318,14 @@ struct DashboardWindowView: View {
         let sel = filterTab == tab
         return Button(action: { filterTab = tab }) {
             Text("\(tab.rawValue) \(count)")
-                .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
+                .font(.system(size: 11.5, weight: sel ? .semibold : .regular))
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(sel ? .primary : .secondary)
+                .foregroundStyle(sel ? onPrimaryInk : CodexPalette.mutedText(colorScheme))
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(sel
-                    ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
-                    : Color.clear))
+                .padding(.vertical, 6)
+                .background(Capsule().fill(sel ? primaryInk : Color.clear))
         }
         .buttonStyle(.plain)
     }
@@ -2362,6 +2355,110 @@ struct DashboardWindowView: View {
     private var settingsPaneBody: some View {
         DesktopSettingsPaneView(model: model) {
             withAnimation(.easeOut(duration: 0.14)) { viewMode = .skins }
+        }
+    }
+}
+
+/// 号池卡片只展示当前账号自己的额度与时间，不为单窗口套餐补造另一项额度。
+private struct PoolAccountCard: View {
+    let account: AccountInfo
+    @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.lumoSnapshotMode) private var snapshot
+    private var current: Bool { model.effectiveActiveAccount?.uniqueID == account.uniqueID }
+    private var preferred: Bool { model.preferredAccountKey == account.uniqueID }
+    private var exhausted: Bool { SeamlessSwitchEngine.isAccountExhausted(account) }
+    private var pending: Bool { model.isDesktopAuthDesynced && !current && account.isVerifiedActive(in: model.accounts) }
+    private var ink: Color { CodexPalette.primaryInk(scheme) }
+    private var muted: Color { CodexPalette.mutedText(scheme) }
+    private var status: String {
+        if account.needsRelogin { return "需重登" }
+        if pending { return "待重启" }
+        if exhausted { return current ? "当前 · 已耗尽" : "冷却中" }
+        if current { return "当前" }
+        return account.headlineRemaining == nil ? "待刷新" : "可用"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 6) {
+                Text(account.displayName).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(account.displayName)
+                Text(account.planDisplay).font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(CodexPalette.insetBg(scheme), in: Capsule()).lineLimit(1)
+                if preferred { Image(systemName: "star.fill").font(.caption).accessibilityLabel("优先消耗") }
+                Spacer(minLength: 0)
+                Text(status).font(.system(size: 12, weight: .medium)).fixedSize()
+                    .foregroundStyle(account.needsRelogin ? CodexPalette.crimson(scheme) : (current && !exhausted ? CodexPalette.emerald(scheme) : muted))
+            }
+            Text(account.email).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).truncationMode(.middle).help(account.email).padding(.top, -9)
+            VStack(alignment: .leading, spacing: 12) {
+                if account.needsRelogin {
+                    Label("登录已失效", systemImage: "exclamationmark.circle").foregroundStyle(CodexPalette.crimson(scheme))
+                    Text("重新登录后可刷新额度并恢复调度。").foregroundStyle(muted)
+                } else {
+                    if account.fiveHourRemaining != nil || !account.headlineIsWeekly {
+                        quota("5 小时额度", account.fiveHourRemaining, account.fiveHourResetsAt, CodexPalette.emerald(scheme))
+                    }
+                    if account.weeklyRemaining != nil || account.weeklyResetsAt != nil {
+                        quota("周额度", account.weeklyRemaining, account.weeklyResetsAt, ink)
+                    }
+                }
+            }.font(.system(size: 12)).frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+            Divider()
+            HStack(spacing: 10) {
+                if account.needsRelogin {
+                    Button("重新登录") { model.beginRelogin(account) }
+                } else if current && model.isDesktopAuthDesynced {
+                    Button("同步凭据") { model.syncAuthToLiveDesktopAccount() }
+                } else if exhausted || account.headlineRemaining == nil {
+                    Button(exhausted ? "检测恢复" : "刷新额度") { model.refreshAction() }.disabled(model.isRefreshing)
+                } else if current || pending {
+                    Text(pending ? "待重启" : (model.usageMode == .desktop ? "桌面端使用中" : "CLI 使用中")).foregroundStyle(muted)
+                } else {
+                    Button { model.switchAccount(account) } label: {
+                        Text("切至此号").padding(.horizontal, 12).padding(.vertical, 6)
+                            .foregroundStyle(CodexPalette.onPrimary(scheme)).background(ink, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                }
+                Spacer(minLength: 0)
+                if !account.needsRelogin {
+                    Button(preferred ? "取消优先" : "设为优先") { model.togglePreferredAccount(account) }
+                }
+                if !snapshot {
+                    Menu("更多") { actions }.menuStyle(.borderlessButton).fixedSize()
+                }
+            }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).lineLimit(1).frame(height: 30)
+        }
+        .padding(16).background(CodexPalette.cardBg(scheme), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(current ? ink : CodexPalette.border(scheme), lineWidth: current ? 1.5 : 1))
+        .contextMenu { actions }.disabled(model.isSwitching)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if !current && !account.needsRelogin { Button("切换到此账号") { model.switchAccount(account) } }
+        Button("重命名备注…") { model.promptRenameAccount(account) }
+        if account.resetCredits > 0 {
+            Button("使用重置卡（剩余 \(account.resetCredits) 张）") { model.promptRedeemResetCredit(account) }
+        }
+        Button("重新登录") { model.beginRelogin(account) }
+        Divider()
+        Button("移除账号", role: .destructive) { model.promptRemoveAccount(account) }
+    }
+
+    private func quota(_ label: String, _ value: Int?, _ reset: TimeInterval?, _ color: Color) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Text(label).foregroundStyle(muted)
+                Spacer(minLength: 0)
+                Text(value.map { "\($0)%" } ?? "—").fontWeight(.semibold)
+                if let text = AppFormat.resetText(reset) { Text("· \(text)").foregroundStyle(muted).font(.system(size: 11)) }
+            }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            GeometryReader { proxy in
+                Capsule().fill(CodexPalette.insetBg(scheme)).overlay(alignment: .leading) {
+                    Capsule().fill(color).frame(width: proxy.size.width * CGFloat(value ?? 0) / 100)
+                }
+            }.frame(height: 5)
         }
     }
 }

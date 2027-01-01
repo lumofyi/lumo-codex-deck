@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-"""
-Lumo CodexDeck 品牌图标全端构建脚本（极简立体叠层 Deck 几何美学）
-- 设计语言：克制、高级、零花哨霓虹——深邃 Apple 钛金曜石底 + 三层悬浮等轴测液态玻璃叠卡（Deck）
-- 完美兼容所有皮肤配色（经典蓝 / 青黛竹韵 / 樱花 / 黑金），16px~1024px 全尺寸极简高辨识度
-- 生成 Apple Icon Composer 矢量分层包 (icons/AppIcon.icon)
-- 调用 Xcode actool 编译 macOS 26/27 原生 Liquid Glass Assets.car（零灰框）+ AppIcon.icns
-- 导出同源极简三叠层菜单栏模板图标 (MenuBarIcon@1x/2x/3x.png) 与 Windows AppIcon.ico/png
-"""
+"""从双卡叠台设计生成 macOS 原生图标、菜单栏模板与 Windows 图标。"""
 
 import argparse
 import json
-import math
 import os
 import shutil
 import struct
@@ -23,254 +15,63 @@ ROOT = Path(__file__).resolve().parent.parent
 XCODE_DEV = Path.home() / "Applications/Xcode-27.3/Xcode.app/Contents/Developer"
 ICTOOL = Path.home() / "Applications/Xcode-27.3/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
 
-CX, CY = 512.0, 512.0
+# 保留方案 2 的 220 × 220 坐标，外框由 macOS 原生蒙版处理。
+BACK = '<rect x="68" y="38" width="114" height="118" rx="22" fill="#2C2C2C" stroke="#454545" stroke-width="1.5"/>'
+FRONT = """<rect x="38" y="64" width="120" height="118" rx="22" fill="#FFFFFF"/>
+  <path d="M66 104L90 122L66 140 M100 141H132" fill="none" stroke="#0D0D0D" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="136" cy="84" r="5.5" fill="#00A240"/>"""
 
 
-def rounded_polygon_path(pts: list[tuple[float, float]], corner_r: float) -> str:
-    """将任意凸多边形顶点平滑倒圆角为精确连续闭合 SVG 路径。"""
-    n = len(pts)
-    cmds = []
-    for i in range(n):
-        p_prev = pts[(i - 1) % n]
-        p_curr = pts[i]
-        p_next = pts[(i + 1) % n]
-
-        v1x, v1y = p_prev[0] - p_curr[0], p_prev[1] - p_curr[1]
-        v2x, v2y = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
-        l1 = math.hypot(v1x, v1y)
-        l2 = math.hypot(v2x, v2y)
-        r = min(corner_r, l1 * 0.42, l2 * 0.42)
-
-        a = (p_curr[0] + v1x / l1 * r, p_curr[1] + v1y / l1 * r)
-        b = (p_curr[0] + v2x / l2 * r, p_curr[1] + v2y / l2 * r)
-
-        if i == 0:
-            cmds.append(f"M {a[0]:.2f} {a[1]:.2f}")
-        else:
-            cmds.append(f"L {a[0]:.2f} {a[1]:.2f}")
-        cmds.append(f"Q {p_curr[0]:.2f} {p_curr[1]:.2f} {b[0]:.2f} {b[1]:.2f}")
-    cmds.append("Z")
-    return " ".join(cmds)
-
-
-def iso_card_points(cx: float, cy: float, rx: float, ry: float) -> list[tuple[float, float]]:
-    """标准等轴测菱形圆角板（水平半宽 rx，垂直半高 ry）。"""
-    return [
-        (cx, cy - ry),       # 顶
-        (cx + rx, cy),       # 右
-        (cx, cy + ry),       # 底
-        (cx - rx, cy),       # 左
-    ]
-
-
-def superellipse_path(cx: float, cy: float, half_size: float, n: float = 4.8, steps: int = 128) -> str:
-    pts = []
-    for i in range(steps):
-        t = 2.0 * math.pi * i / steps
-        ct, st = math.cos(t), math.sin(t)
-        x = cx + half_size * (1 if ct >= 0 else -1) * (abs(ct) ** (2.0 / n))
-        y = cy + half_size * (1 if st >= 0 else -1) * (abs(st) ** (2.0 / n))
-        pts.append(f"{x:.2f} {y:.2f}")
-    return "M " + " L ".join(pts) + " Z"
+def svg(content: str) -> str:
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="1024" height="1024">
+  {content}
+</svg>
+"""
 
 
 def build_layer_svgs() -> dict[str, str]:
-    """
-    三层极简悬浮等轴测玻璃叠卡（Pure Architectural Stacked Deck）：
-    - 无任何多余中心色块/贴纸/字符——纯靠三片精雕等轴测玻璃平面与空间光感成就高级辨识度
-    - Bottom Deck: 沉稳深钛灰半透明基底
-    - Middle Deck: 清透光学蓝银玻璃夹层（自带一抹克制的简光冷调折射）
-    - Top Deck: 纯净无瑕陶瓷白主工作台面
-    """
-    rx = 336.0
-    ry = 190.0
-    cr = 66.0
-
-    # 垂直居中三层错落：y = 636 (底), 514 (中), 392 (顶)
-    bot_d = rounded_polygon_path(iso_card_points(CX, 636.0, rx, ry), cr)
-    mid_d = rounded_polygon_path(iso_card_points(CX, 514.0, rx, ry), cr)
-    top_d = rounded_polygon_path(iso_card_points(CX, 392.0, rx, ry), cr)
-
-    layer_bottom = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="botGrad" x1="200" y1="490" x2="820" y2="800" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#586780"/>
-      <stop offset="100%" stop-color="#2D3648"/>
-    </linearGradient>
-  </defs>
-  <path d="{bot_d}" fill="url(#botGrad)"/>
-</svg>
-"""
-
-    layer_middle = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="midGrad" x1="220" y1="350" x2="820" y2="680" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A5C8FF"/>
-      <stop offset="52%" stop-color="#6B94D8"/>
-      <stop offset="100%" stop-color="#4565A3"/>
-    </linearGradient>
-  </defs>
-  <path d="{mid_d}" fill="url(#midGrad)"/>
-</svg>
-"""
-
-    layer_top = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="topGrad" x1="260" y1="210" x2="760" y2="570" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="68%" stop-color="#F2F6FC"/>
-      <stop offset="100%" stop-color="#DDE6F3"/>
-    </linearGradient>
-  </defs>
-  <path d="{top_d}" fill="url(#topGrad)"/>
-</svg>
-"""
-
-    return {
-        "deck-bottom.svg": layer_bottom,
-        "deck-middle.svg": layer_middle,
-        "deck-top.svg": layer_top,
-    }
+    return {"deck-top.svg": svg(FRONT), "deck-bottom.svg": svg(BACK)}
 
 
 def build_icon_json() -> dict:
-    """
-    Apple Icon Composer 26/27 原生分层配置：
-    - 满幅钛金深空石墨渐变底板（中性高级、百搭所有主题，零灰框！）
-    - 纯粹 3 层独立 Liquid Glass 折射叠卡，无多余装饰，原生呈现空间纵深与折光高光
-    """
     return {
-        "fill-specializations": [
-            {
-                "value": {
-                    "linear-gradient": [
-                        "display-p3:0.13500,0.15000,0.18800,1.00000",
-                        "display-p3:0.06200,0.07000,0.09200,1.00000",
-                    ]
-                }
-            },
-            {
-                "appearance": "dark",
-                "value": {
-                    "linear-gradient": [
-                        "display-p3:0.09500,0.10500,0.13200,1.00000",
-                        "display-p3:0.03600,0.04000,0.05500,1.00000",
-                    ]
-                },
-            },
-            {
-                "appearance": "tinted",
-                "value": {
-                    "linear-gradient": [
-                        "display-p3:0.14000,0.15500,0.18500,1.00000",
-                        "display-p3:0.06500,0.07200,0.09000,1.00000",
-                    ]
-                },
-            },
-        ],
+        "fill-specializations": [{"value": {"linear-gradient": [
+            "display-p3:0.10588,0.10588,0.10588,1.00000",
+            "display-p3:0.05490,0.05490,0.05490,1.00000",
+        ]}}],
         "groups": [
-            # 顶层主卡：纯净陶瓷白悬浮工作台
             {
-                "name": "DeckTop",
+                "name": name,
                 "lighting": "combined",
-                "specular": True,
-                "shadow": {"kind": "neutral", "opacity": 0.48},
+                "specular": False,
+                "shadow": {"kind": "neutral", "opacity": 0.0},
                 "translucency": {"enabled": False, "value": 0.0},
-                "layers": [
-                    {
-                        "image-name": "deck-top.svg",
-                        "name": "deck-top",
-                        "glass": True,
-                        "opacity": 1.0,
-                    }
-                ],
-            },
-            # 中层卡：清透光学蓝银玻璃夹层
-            {
-                "name": "DeckMiddle",
-                "lighting": "combined",
-                "specular": True,
-                "shadow": {"kind": "layer-color", "opacity": 0.48},
-                "translucency": {"enabled": True, "value": 0.30},
-                "layers": [
-                    {
-                        "image-name": "deck-middle.svg",
-                        "name": "deck-middle",
-                        "glass": True,
-                        "opacity": 0.92,
-                    }
-                ],
-            },
-            # 底层卡：钛灰基底景深层
-            {
-                "name": "DeckBottom",
-                "lighting": "combined",
-                "specular": True,
-                "shadow": {"kind": "neutral", "opacity": 0.42},
-                "translucency": {"enabled": True, "value": 0.42},
-                "layers": [
-                    {
-                        "image-name": "deck-bottom.svg",
-                        "name": "deck-bottom",
-                        "glass": True,
-                        "opacity": 0.84,
-                    }
-                ],
-            },
+                "layers": [{"image-name": name + ".svg", "name": name, "glass": False}],
+            }
+            for name in ("deck-top", "deck-bottom")
         ],
-        "supported-platforms": {
-            "squares": ["macOS"],
-        },
+        "supported-platforms": {"squares": ["macOS"]},
     }
 
 
 def build_standalone_svg() -> str:
-    rx, ry, cr = 336.0, 190.0, 66.0
-    bot_d = rounded_polygon_path(iso_card_points(CX, 636.0, rx, ry), cr)
-    mid_d = rounded_polygon_path(iso_card_points(CX, 514.0, rx, ry), cr)
-    top_d = rounded_polygon_path(iso_card_points(CX, 392.0, rx, ry), cr)
-    outer_squircle = superellipse_path(CX, CY, half_size=462.0, n=4.8)
-
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <clipPath id="squircleClip"><path d="{outer_squircle}"/></clipPath>
-    <linearGradient id="bgGrad" x1="512" y1="50" x2="512" y2="974" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#222630"/>
-      <stop offset="100%" stop-color="#101218"/>
-    </linearGradient>
-    <linearGradient id="botGrad" x1="200" y1="490" x2="820" y2="800" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#586780"/>
-      <stop offset="100%" stop-color="#2D3648"/>
-    </linearGradient>
-    <linearGradient id="midGrad" x1="220" y1="350" x2="820" y2="680" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A5C8FF"/>
-      <stop offset="52%" stop-color="#6B94D8"/>
-      <stop offset="100%" stop-color="#4565A3"/>
-    </linearGradient>
-    <linearGradient id="topGrad" x1="260" y1="210" x2="760" y2="570" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#DDE6F3"/>
+    return svg(f"""<defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1B1B1B"/>
+      <stop offset="100%" stop-color="#0E0E0E"/>
     </linearGradient>
   </defs>
-  <g clip-path="url(#squircleClip)">
-    <rect width="1024" height="1024" fill="url(#bgGrad)"/>
-    <path d="{bot_d}" fill="url(#botGrad)" opacity="0.86"/>
-    <path d="{mid_d}" fill="url(#midGrad)" opacity="0.92"/>
-    <path d="{top_d}" fill="url(#topGrad)"/>
-  </g>
-</svg>
-"""
+  <rect width="220" height="220" rx="50" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="218.5" height="218.5" rx="49.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  {BACK}
+  {FRONT}""")
 
 
 def build_menubar_template_svg() -> str:
-    """
-    同源极简三叠层菜单栏单色模板图标（17pt 光学加粗，像原生 Apple SF Symbol 一样干净锐利）。
-    """
-    top_d = rounded_polygon_path(iso_card_points(512.0, 344.0, 380.0, 212.0), 68.0)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <path d="{top_d}" fill="#000000"/>
-  <path d="M 164 532 L 512 728 L 860 532" fill="none" stroke="#000000" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 164 708 L 512 904 L 860 708" fill="none" stroke="#000000" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
+    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M5.5 4.5V3.5C5.5 2.7 6.2 2 7 2H14.5C15.3 2 16 2.7 16 3.5V11C16 11.8 15.3 12.5 14.5 12.5H13.5"/>
+  <rect x="2" y="5.5" width="10.5" height="10.5" rx="2.2" stroke-width="1.5"/>
+  <path d="M4.6 9L6.8 10.7L4.6 12.4 M7.8 12.5H10"/>
 </svg>
 """
 
@@ -522,7 +323,7 @@ try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWith
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--preview-only", action="store_true")
-    parser.add_argument("--preview-dir", type=Path, default=Path("/tmp/codexdeck-icon-preview"))
+    parser.add_argument("--preview-dir", type=Path, default=ROOT / "build/icon-preview")
     args = parser.parse_args()
 
     if args.preview_only:

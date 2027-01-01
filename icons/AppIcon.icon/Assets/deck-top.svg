@@ -1,10 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="topGrad" x1="260" y1="210" x2="760" y2="570" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="68%" stop-color="#F2F6FC"/>
-      <stop offset="100%" stop-color="#DDE6F3"/>
-    </linearGradient>
-  </defs>
-  <path d="M 454.55 234.49 Q 512.00 202.00 569.45 234.49 L 790.55 359.51 Q 848.00 392.00 790.55 424.49 L 569.45 549.51 Q 512.00 582.00 454.55 549.51 L 233.45 424.49 Q 176.00 392.00 233.45 359.51 Z" fill="url(#topGrad)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="1024" height="1024">
+  <rect x="38" y="64" width="120" height="118" rx="22" fill="#FFFFFF"/>
+  <path d="M66 104L90 122L66 140 M100 141H132" fill="none" stroke="#0D0D0D" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="136" cy="84" r="5.5" fill="#00A240"/>
 </svg>

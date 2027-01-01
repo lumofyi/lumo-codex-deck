@@ -96,24 +96,24 @@ public sealed partial class MainWindow
                 Padding = new Thickness(10, 8, 10, 8),
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Brush)Application.Current.Resources[isSel ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush"]
+                BorderBrush = DeckBrush(isSel ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush")
             };
             var st = new StackPanel { Spacing = 3 };
             var r1 = new Grid();
             r1.Children.Add(new TextBlock { Text = sess.Title, FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 56, 0) });
-            r1.Children.Add(new TextBlock { Text = TokenStatsService.FormatUsd(sess.EstimatedCostUsd), FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right });
+            r1.Children.Add(new TextBlock { Text = TokenStatsService.FormatUsd(sess.EstimatedCostUsd), FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right });
             st.Children.Add(r1);
             st.Children.Add(new TextBlock
             {
                 Text = $"{sess.ProjectName} · {sess.Model} · {TokenStatsService.FormatTokens(sess.TotalTokens)}",
-                FontSize = 10,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                FontSize = 11,
+                Foreground = DeckBrush("TextFillColorSecondaryBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             var metaLine = $"首响 {(sess.AvgFirstResponseSeconds is double f ? SessionHistoryService.FormatDuration(f) : "--")} · {SessionHistoryService.FormatSpeed(sess.OutputTokensPerSecond)} · 活跃 {SessionHistoryService.FormatDuration(sess.ActiveDurationSeconds)}";
             if (sess.Skills.Count > 0) metaLine += $" · 技能{sess.Skills.Count}";
             if (sess.McpServers.Count > 0) metaLine += $" · MCP{sess.McpServers.Count}";
-            st.Children.Add(new TextBlock { Text = metaLine, FontSize = 9.5, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"], TextTrimming = TextTrimming.CharacterEllipsis });
+            st.Children.Add(new TextBlock { Text = metaLine, FontSize = 11, Foreground = DeckBrush("TextFillColorTertiaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
             card.Content = st;
             var capturedId = sess.Id;
             card.Click += (_, _) => { _selectedSessionId = capturedId; RenderSessionsView(); };
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
         SessionDetailPanel.Children.Clear();
         if (selected is null)
         {
-            SessionDetailPanel.Children.Add(new TextBlock { Text = "暂无可展示的会话记录", Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            SessionDetailPanel.Children.Add(new TextBlock { Text = "暂无可展示的会话记录", Foreground = DeckBrush("TextFillColorSecondaryBrush") });
             return;
         }
         RenderSessionDetail(selected);
@@ -136,8 +136,8 @@ public sealed partial class MainWindow
 
         var headCard = new Border
         {
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = DeckBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12)
@@ -146,8 +146,8 @@ public sealed partial class MainWindow
         headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var info = new StackPanel { Spacing = 3 };
-        info.Children.Add(new TextBlock { Text = s.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap });
-        info.Children.Add(new TextBlock { Text = $"{s.ProjectName} · {acctName} · {s.Model} · 日志 {CodexCleanerService.FormatBytes(s.FileSizeBytes)}", FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        info.Children.Add(new TextBlock { Text = s.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        info.Children.Add(new TextBlock { Text = $"{s.ProjectName} · {acctName} · {s.Model} · 日志 {CodexCleanerService.FormatBytes(s.FileSizeBytes)}", TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
         Grid.SetColumn(info, 0);
         headGrid.Children.Add(info);
 
@@ -201,15 +201,15 @@ public sealed partial class MainWindow
     {
         var b = new Border
         {
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = DeckBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12)
         };
         var st = new StackPanel { Spacing = 5 };
         st.Children.Add(new TextBlock { Text = title, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        st.Children.Add(new TextBlock { Text = body, FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        st.Children.Add(new TextBlock { Text = body, FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
         b.Child = st;
         return b;
     }
@@ -249,8 +249,8 @@ public sealed partial class MainWindow
         {
             var rowBorder = new Border
             {
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+                BorderBrush = DeckBrush("CardStrokeColorDefaultBrush"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(11)
@@ -269,18 +269,18 @@ public sealed partial class MainWindow
 
             var mid = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             mid.Children.Add(new TextBlock { Text = $"{cat.Title}（{cat.TotalItems} 项）", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            mid.Children.Add(new TextBlock { Text = cat.Subtitle, FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            mid.Children.Add(new TextBlock { Text = cat.Subtitle, TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
             Grid.SetColumn(mid, 1);
             grid.Children.Add(mid);
 
             var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            right.Children.Add(new TextBlock { Text = CodexCleanerService.FormatBytes(cat.TotalBytes), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, HorizontalTextAlignment = TextAlignment.Right });
+            right.Children.Add(new TextBlock { Text = CodexCleanerService.FormatBytes(cat.TotalBytes), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalTextAlignment = TextAlignment.Right });
             right.Children.Add(new TextBlock
             {
                 Text = cat.ReclaimableBytes > 0 ? $"可释 {CodexCleanerService.FormatBytes(cat.ReclaimableBytes)}" : "无可清项",
-                FontSize = 10,
+                FontSize = 11,
                 HorizontalTextAlignment = TextAlignment.Right,
-                Foreground = new SolidColorBrush(cat.ReclaimableBytes > 0 ? Color.FromArgb(255, 22, 163, 74) : Colors.Gray)
+                Foreground = cat.ReclaimableBytes > 0 ? Ink : MutedInk
             });
             Grid.SetColumn(right, 2);
             grid.Children.Add(right);
@@ -338,7 +338,7 @@ public sealed partial class MainWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(new TextBlock { Text = $"{srv.Name}  [{srv.Transport}]", FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            left.Children.Add(new TextBlock { Text = srv.Target, FontSize = 10, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"], TextTrimming = TextTrimming.CharacterEllipsis });
+            left.Children.Add(new TextBlock { Text = srv.Target, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush"), TextTrimming = TextTrimming.CharacterEllipsis });
             Grid.SetColumn(left, 0);
             row.Children.Add(left);
 
@@ -354,7 +354,7 @@ public sealed partial class MainWindow
             ConfigMcpListPanel.Children.Add(row);
         }
         if (_configSnapshot.McpServers.Count == 0)
-            ConfigMcpListPanel.Children.Add(new TextBlock { Text = "未检测到 [mcp_servers.*] 配置项", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            ConfigMcpListPanel.Children.Add(new TextBlock { Text = "未检测到 [mcp_servers.*] 配置项", FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
     }
 
     private void OnSaveCoreModelClicked(object sender, RoutedEventArgs e)
@@ -402,8 +402,8 @@ public sealed partial class MainWindow
         {
             var card = new Border
             {
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+                BorderBrush = DeckBrush("CardStrokeColorDefaultBrush"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12)
@@ -413,9 +413,9 @@ public sealed partial class MainWindow
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var st = new StackPanel { Spacing = 2 };
-            var prefix = item.Severity == HealthSeverity.Ok ? "✅ " : (item.Severity == HealthSeverity.Warning ? "⚠️ " : "❌ ");
+            var prefix = item.Severity == HealthSeverity.Ok ? "✓  正常 · " : (item.Severity == HealthSeverity.Warning ? "!  注意 · " : "×  异常 · ");
             st.Children.Add(new TextBlock { Text = prefix + item.Title, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            st.Children.Add(new TextBlock { Text = item.Detail, FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            st.Children.Add(new TextBlock { Text = item.Detail, FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
             Grid.SetColumn(st, 0);
             grid.Children.Add(st);
 
@@ -509,8 +509,8 @@ public sealed partial class MainWindow
 
         var border = new Border
         {
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = isApplied ? new SolidColorBrush(ParseHexColor(pack.Accent)) : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = isApplied ? Ink : DeckBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(isApplied ? 1.5 : 1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(11)
@@ -544,7 +544,7 @@ public sealed partial class MainWindow
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var modeTag = pack.IsDark ? "暗黑" : "浅色";
         info.Children.Add(new TextBlock { Text = $"{pack.Name}  ·  {modeTag} · {pack.CodeThemeId}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        info.Children.Add(new TextBlock { Text = pack.Subtitle, FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        info.Children.Add(new TextBlock { Text = pack.Subtitle, TextWrapping = TextWrapping.Wrap, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
         Grid.SetColumn(info, 1);
         grid.Children.Add(info);
 

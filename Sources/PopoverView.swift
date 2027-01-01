@@ -98,6 +98,11 @@ struct PopoverView: View {
     }
 
     private let panelWidth: CGFloat = 368
+    @State private var tiboExpanded = false
+    private var classic: Bool { model.activeSkin.id == "classic" && model.customWallpaperPath == nil }
+    private var ink: Color { CodexPalette.primaryInk(colorScheme) }
+    private var inverseInk: Color { CodexPalette.onPrimary(colorScheme) }
+    private var inset: Color { colorScheme == .dark ? CodexPalette.sidebarBg(colorScheme) : CodexPalette.insetBg(colorScheme) }
     private var brandBlue: Color { model.activeSkin.accentColor }
     private let tiboAmber = Color(red: 0.92, green: 0.58, blue: 0.12)
 
@@ -161,7 +166,7 @@ struct PopoverView: View {
     // MARK: - Main panel
 
     private var mainContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: classic ? 12 : 10) {
             header
                 .onHover { updateHoveredSection("header", inside: $0) }
                 .zIndex(hoveredSection == "header" ? 500 : 60)
@@ -177,7 +182,7 @@ struct PopoverView: View {
             insightsCard
                 .onHover { updateHoveredSection("insights", inside: $0) }
                 .zIndex(hoveredSection == "insights" ? 500 : 42)
-            tiboCard
+            tiboSection
                 .onHover { updateHoveredSection("tibo", inside: $0) }
                 .zIndex(hoveredSection == "tibo" ? 500 : 45)
             footer
@@ -191,8 +196,9 @@ struct PopoverView: View {
                 .onHover { updateHoveredSection("brand", inside: $0) }
                 .zIndex(hoveredSection == "brand" ? 500 : 25)
         }
-        .padding(14)
+        .padding(classic ? 16 : 14)
         .frame(width: panelWidth, alignment: .top)
+        .background(classic ? Color(white: colorScheme == .dark ? 0.11 : 1) : Color.clear)
     }
 
     private func updateHoveredSection(_ id: String, inside: Bool) {
@@ -233,13 +239,13 @@ struct PopoverView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 5) {
+            HStack(spacing: classic ? 2 : 5) {
                 Button(action: { model.openDashboardWindow() }) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.primary.opacity(0.82))
-                        .frame(width: 26, height: 26)
-                        .appleGlassCircle()
+                        .frame(width: classic ? 28 : 26, height: classic ? 28 : 26)
+                        .modifier(PanelToolIcon(classic: classic))
                 }
                 .buttonStyle(.plain)
                 .instantTooltip("打开独立主窗口仪表盘", placement: .bottomTrailing)
@@ -253,8 +259,8 @@ struct PopoverView: View {
                     Image(systemName: model.dailyWakeUpEnabled ? "alarm.fill" : "alarm")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(model.dailyWakeUpEnabled ? tiboAmber : .primary.opacity(0.75))
-                        .frame(width: 26, height: 26)
-                        .appleGlassCircle()
+                        .frame(width: classic ? 28 : 26, height: classic ? 28 : 26)
+                        .modifier(PanelToolIcon(classic: classic))
                 }
                 .buttonStyle(.plain)
                 .instantTooltip(
@@ -270,8 +276,8 @@ struct PopoverView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.primary.opacity(0.82))
-                        .frame(width: 26, height: 26)
-                        .appleGlassCircle()
+                        .frame(width: classic ? 28 : 26, height: classic ? 28 : 26)
+                        .modifier(PanelToolIcon(classic: classic))
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isSwitching)
@@ -286,8 +292,8 @@ struct PopoverView: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.82))
-                        .frame(width: 26, height: 26)
-                        .appleGlassCircle()
+                        .frame(width: classic ? 28 : 26, height: classic ? 28 : 26)
+                        .modifier(PanelToolIcon(classic: classic))
                 }
                 .buttonStyle(.plain)
                 .instantTooltip("设置与更新", placement: .bottomTrailing)
@@ -315,7 +321,7 @@ struct PopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: mode.icon)
                             .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                        Text(mode.title)
+                        Text(classic && mode == .cli ? "CLI 终端" : mode.title)
                             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                         if mode == .cli && !model.cliInfo.isInstalled {
                             Text("未安装")
@@ -353,7 +359,7 @@ struct PopoverView: View {
         .padding(3)
         .background(
             RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                .fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.055))
+                .fill(classic ? inset : (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.055)))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10.5, style: .continuous)
@@ -372,7 +378,7 @@ struct PopoverView: View {
         }
         if model.isRefreshing { return "正在刷新额度…" }
         if let date = model.lastRefreshDate {
-            if let pool = model.poolSummaryCompactText {
+            if !classic, let pool = model.poolSummaryCompactText {
                 return "\(AppFormat.time(date)) · \(pool)"
             }
             return "更新于 \(AppFormat.time(date))"
@@ -497,6 +503,15 @@ struct PopoverView: View {
                     .surfaceCard(cornerRadius: 14)
                 }
             } else {
+                if classic {
+                    HStack {
+                        Text("已绑定账号").font(.system(size: 12, weight: .medium))
+                        Spacer()
+                        if let pool = model.poolSummaryCompactText {
+                            Text(pool).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 if model.accounts.count > 4 {
                     HStack(spacing: 6) {
                         HStack(spacing: 4) {
@@ -552,7 +567,7 @@ struct PopoverView: View {
                 } else {
                     LazyVStack(spacing: 8) {
                         ForEach(shownAccounts, id: \.uniqueID) { account in
-                            AccountCardView(account: account, model: model)
+                            AccountCardView(account: account, model: model, classicPanel: classic)
                         }
                     }
                 }
@@ -611,18 +626,20 @@ struct PopoverView: View {
                         let tint: Color = (tab == .usage) ? brandBlue : Color.green
                         Button(action: { selectInsightsTab(tab) }) {
                             HStack(spacing: 3.5) {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(selected ? tint : .secondary)
+                                if !classic {
+                                    Image(systemName: tab.icon)
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(selected ? tint : .secondary)
+                                }
                                 Text(tab.rawValue)
-                                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                    .font(.system(size: classic ? 11.5 : 10.5, weight: selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? .primary : .secondary)
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, classic ? 9 : 7)
+                            .padding(.vertical, classic ? 4 : 3)
                             .background {
                                 if selected {
-                                    Capsule()
+                                    RoundedRectangle(cornerRadius: classic ? 6 : 20)
                                         .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
                                         .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: 2, y: 1)
                                         .matchedGeometryEffect(id: "insightsTabIndicator", in: insightsTabNamespace)
@@ -633,7 +650,7 @@ struct PopoverView: View {
                     }
                 }
                 .padding(2)
-                .background(Capsule().fill(Color.primary.opacity(0.055)))
+                .background(RoundedRectangle(cornerRadius: classic ? 8 : 20).fill(classic ? inset : Color.primary.opacity(0.055)))
 
                 Spacer(minLength: 4)
 
@@ -653,13 +670,13 @@ struct PopoverView: View {
                                 }
                             }) {
                                 Text(r.rawValue)
-                                    .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? .primary : .secondary)
+                                    .font(.system(size: classic ? 11 : 9.5, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? (classic ? inverseInk : Color.primary) : Color.secondary)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 2)
                                     .background(
-                                        Capsule().fill(selected
-                                            ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                        RoundedRectangle(cornerRadius: classic ? 6 : 20).fill(selected
+                                            ? (classic ? ink : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92)))
                                             : Color.clear)
                                     )
                             }
@@ -667,7 +684,7 @@ struct PopoverView: View {
                         }
                     }
                     .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                    .background(Capsule().fill(classic ? Color.clear : Color.primary.opacity(0.055)))
                 } else {
                     if availableMetrics.count > 1 {
                         HStack(spacing: 1.5) {
@@ -681,12 +698,12 @@ struct PopoverView: View {
                                 }) {
                                     Text(m.rawValue)
                                         .font(.system(size: 9, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? .primary : .secondary)
+                                        .foregroundStyle(selected ? (classic ? inverseInk : Color.primary) : Color.secondary)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
                                         .background(
-                                            Capsule().fill(selected
-                                                ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                            RoundedRectangle(cornerRadius: classic ? 6 : 20).fill(selected
+                                                ? (classic ? ink : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92)))
                                                 : Color.clear)
                                         )
                                 }
@@ -694,7 +711,7 @@ struct PopoverView: View {
                             }
                         }
                         .padding(1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.055)))
+                        .background(Capsule().fill(classic ? Color.clear : Color.primary.opacity(0.055)))
                     }
 
                     HStack(spacing: 1.5) {
@@ -707,13 +724,13 @@ struct PopoverView: View {
                                 }
                             }) {
                                 Text(r.rawValue)
-                                    .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? .primary : .secondary)
+                                    .font(.system(size: classic ? 11 : 9.5, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? (classic ? inverseInk : Color.primary) : Color.secondary)
                                     .padding(.horizontal, 5.5)
                                     .padding(.vertical, 2)
                                     .background(
-                                        Capsule().fill(selected
-                                            ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92))
+                                        RoundedRectangle(cornerRadius: classic ? 6 : 20).fill(selected
+                                            ? (classic ? ink : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.92)))
                                             : Color.clear)
                                     )
                             }
@@ -721,7 +738,7 @@ struct PopoverView: View {
                         }
                     }
                     .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.055)))
+                    .background(Capsule().fill(classic ? Color.clear : Color.primary.opacity(0.055)))
                 }
             }
             .zIndex(5)
@@ -738,7 +755,7 @@ struct PopoverView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 14)
+        .surfaceCard(cornerRadius: classic ? 12 : 14)
     }
 
     // MARK: - Token usage tab body
@@ -794,99 +811,108 @@ struct PopoverView: View {
             }()
 
             VStack(alignment: .leading, spacing: 7) {
-                // 副状态条：当前查看日期/周期 + Prompt Cache 命中率
-                HStack(spacing: 5) {
-                    Text(headerTitle)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(isInspectingBar ? brandBlue : .secondary)
-                        .lineLimit(1)
+                if !classic {
+                    // 副状态条：当前查看日期/周期 + Prompt Cache 命中率
+                    HStack(spacing: 5) {
+                        Text(headerTitle)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(isInspectingBar ? brandBlue : .secondary)
+                            .lineLimit(1)
 
-                    if (tokenRange == .today || isInspectingBar),
-                       let hitRate = activeDay.cacheHitRate, activeDay.inputTokens > 0 {
-                        Text("缓存 \(hitRate)%")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.055)))
-                            .instantTooltip("输入 Token 中命中的 Prompt Cache 比例（缓存命中计费约为标准输入的 10%）", placement: .topCenter, maxWidth: 200)
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .zIndex(10)
-
-                // 核心数值
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(TokenStatsService.formatTokens(displayTokens))
-                            .font(.system(size: 18, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                        Text("Tokens")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .instantTooltip(
-                        (tokenRange == .today || isInspectingBar)
-                            ? tokenDetailTooltip(for: activeDay, label: "\(TokenStatsService.shortDayLabel(for: activeDay.dayKey))明细")
-                            : "\(headerTitle)：共 \(TokenStatsService.formatTokens(displayTokens)) Tokens",
-                        placement: .topLeading,
-                        maxWidth: 220
-                    )
-
-                    Spacer(minLength: 4)
-
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text("≈ \(TokenStatsService.formatUSD(displayCostUSD))")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(brandBlue)
-                        Text("(\(TokenStatsService.formatCNY(displayCostUSD)))")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .instantTooltip("按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）", placement: .topTrailing, maxWidth: 215)
-                }
-                .zIndex(20)
-
-                // 近 7 天趋势柱（悬停柱子实时联动上方数值）
-                let chronoDays = Array(summary.days7.reversed())
-                let maxTokens = max(Int64(1), summary.maxDailyTokens7d)
-                HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(chronoDays) { day in
-                        let isSelected = isInspectingBar ? (day.dayKey == activeDay.dayKey) : (day.dayKey == today.dayKey)
-                        let ratio = Double(day.totalTokens) / Double(maxTokens)
-                        let barHeight = day.totalTokens > 0 ? max(4.5, CGFloat(sqrt(ratio)) * 24.0) : 2.5
-                        let barColor: Color = isSelected
-                            ? brandBlue
-                            : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08)
-                        VStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(barColor)
-                                .frame(height: barHeight)
-                            Text(TokenStatsService.shortDayLabel(for: day.dayKey))
-                                .font(.system(size: 8.5, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
-                                .lineLimit(1)
+                        if (tokenRange == .today || isInspectingBar),
+                           let hitRate = activeDay.cacheHitRate, activeDay.inputTokens > 0 {
+                            Text("缓存 \(hitRate)%")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color.primary.opacity(0.055)))
+                                .instantTooltip("输入 Token 中命中的 Prompt Cache 比例（缓存命中计费约为标准输入的 10%）", placement: .topCenter, maxWidth: 200)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 38, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            withAnimation(.easeOut(duration: 0.12)) {
-                                if inside {
-                                    hoveredTokenDayKey = day.dayKey
-                                } else if hoveredTokenDayKey == day.dayKey {
-                                    hoveredTokenDayKey = nil
+
+                        Spacer(minLength: 4)
+                    }
+                    .zIndex(10)
+
+                    // 核心数值
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(TokenStatsService.formatTokens(displayTokens))
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                            Text("Tokens")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .instantTooltip(
+                            (tokenRange == .today || isInspectingBar)
+                                ? tokenDetailTooltip(for: activeDay, label: "\(TokenStatsService.shortDayLabel(for: activeDay.dayKey))明细")
+                                : "\(headerTitle)：共 \(TokenStatsService.formatTokens(displayTokens)) Tokens",
+                            placement: .topLeading,
+                            maxWidth: 220
+                        )
+
+                        Spacer(minLength: 4)
+
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("≈ \(TokenStatsService.formatUSD(displayCostUSD))")
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(brandBlue)
+                            Text("(\(TokenStatsService.formatCNY(displayCostUSD)))")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        .instantTooltip("按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）", placement: .topTrailing, maxWidth: 215)
+                    }
+                    .zIndex(20)
+
+                    // 近 7 天趋势柱（悬停柱子实时联动上方数值）
+                    let chronoDays = Array(summary.days7.reversed())
+                    let maxTokens = max(Int64(1), summary.maxDailyTokens7d)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(chronoDays) { day in
+                            let isSelected = isInspectingBar ? (day.dayKey == activeDay.dayKey) : (day.dayKey == today.dayKey)
+                            let ratio = Double(day.totalTokens) / Double(maxTokens)
+                            let barHeight = day.totalTokens > 0 ? max(4.5, CGFloat(sqrt(ratio)) * 24.0) : 2.5
+                            let barColor: Color = isSelected
+                                ? brandBlue
+                                : Color.primary.opacity(day.totalTokens > 0 ? 0.22 : 0.08)
+                            VStack(spacing: 3) {
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(barColor)
+                                    .frame(height: barHeight)
+                                Text(TokenStatsService.shortDayLabel(for: day.dayKey))
+                                    .font(.system(size: 8.5, weight: isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 38, alignment: .bottom)
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    if inside {
+                                        hoveredTokenDayKey = day.dayKey
+                                    } else if hoveredTokenDayKey == day.dayKey {
+                                        hoveredTokenDayKey = nil
+                                    }
                                 }
                             }
                         }
                     }
+                    .zIndex(25)
+                } else {
+                    PanelCostChart(days: Array(summary.days7.reversed()), cost: displayCostUSD,
+                                   tokens: displayTokens, hoveredDay: $hoveredTokenDayKey,
+                                   details: tokenRange == .today || isInspectingBar
+                                       ? tokenDetailTooltip(for: activeDay, label: headerTitle)
+                                       : "\(headerTitle) · \(TokenStatsService.formatTokens(displayTokens)) tokens")
+                        .zIndex(25)
                 }
-                .zIndex(25)
 
                 // 7天 / 本月视角下展示按模型消耗 Top 3
-                if !activeModels.isEmpty {
+                if !activeModels.isEmpty && (!classic || showTokenDailyDetails) {
                     Divider()
                         .overlay(Color.primary.opacity(0.06))
                     VStack(spacing: 4) {
@@ -1020,7 +1046,8 @@ struct PopoverView: View {
         let uncached = TokenStatsService.formatTokens(stat.uncachedInputTokens)
         let cached = TokenStatsService.formatTokens(stat.cachedInputTokens)
         let output = TokenStatsService.formatTokens(stat.outputTokens)
-        return "\(label)\n未缓存输入 \(uncached) · 缓存命中 \(cached)\n输出 \(output)（含推理）"
+        let rate = stat.cacheHitRate.map { " · 缓存命中率 \($0)%" } ?? ""
+        return "\(label)\(rate)\n未缓存输入 \(uncached) · 缓存命中 \(cached)\n输出 \(output)（含推理）"
     }
 
     // MARK: - Quota trend tab body (24H / 7D battery-style chart)
@@ -1040,6 +1067,9 @@ struct PopoverView: View {
                         .foregroundStyle(pt.isResetPeak ? Color.green : (pt.remaining <= 15 ? Color.red : Color.primary))
                         .lineLimit(1)
                 } else {
+                    if classic, let latest = series.latestPoint {
+                        Text("\(latest.remaining)%").font(.system(size: 22, weight: .semibold, design: .monospaced))
+                    }
                     let rangeLabel = quotaRange == .hours24 ? "过去 24 小时" : "过去 7 天"
                     let metricLabel = effectiveMetric == .fiveHour ? "5h" : "周额度"
                     let accountPrefix: String = {
@@ -1048,7 +1078,7 @@ struct PopoverView: View {
                         }
                         return ""
                     }()
-                    Text("\(rangeLabel) · \(accountPrefix)\(metricLabel)")
+                    Text(classic ? "\(accountPrefix)\(metricLabel)" : "\(rangeLabel) · \(accountPrefix)\(metricLabel)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1089,10 +1119,10 @@ struct PopoverView: View {
                 QuotaTrendChartView(
                     series: series,
                     hoveredPoint: $hoveredQuotaPoint,
-                    lineColor: Color.green,
-                    resetColor: tiboAmber
+                    lineColor: classic ? CodexPalette.emerald(colorScheme) : Color.green,
+                    resetColor: classic ? ink : tiboAmber
                 )
-                .frame(height: 86)
+                .frame(height: classic ? 96 : 86)
 
                 // 底部精炼通宵复盘摘要
                 HStack(spacing: 6) {
@@ -1162,6 +1192,36 @@ struct PopoverView: View {
     }
 
     // MARK: - Tibo global reset (compact, no nested boxes)
+
+    @ViewBuilder
+    private var tiboSection: some View {
+        if classic, let status = model.tibo {
+            VStack(spacing: 6) {
+                Button { tiboExpanded.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Circle().fill(status.isPromised ? CodexPalette.emerald(colorScheme) : ink).frame(width: 6, height: 6)
+                        Text("Tibo 全员重置").font(.system(size: 12, weight: .medium))
+                        Text("下轮同步预测").foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if let date = status.windowTargetAt ?? status.windowEnd {
+                            Text(PanelCountdown.label(date, now: model.now))
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                        } else if let probability = status.probability24 {
+                            Text("24H \(probability)%").monospacedDigit()
+                        }
+                        Image(systemName: tiboExpanded ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 11)).lineLimit(1)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(inset, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                if tiboExpanded { tiboCard }
+            }
+        } else {
+            tiboCard
+        }
+    }
 
     private var tiboCard: some View {
         Group {
@@ -1390,7 +1450,7 @@ struct PopoverView: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
-                .appleGlassCapsule(tint: brandBlue, interactive: true)
+                .modifier(PanelRefreshStyle(classic: classic, tint: brandBlue))
             }
             .buttonStyle(RefreshGlassButtonStyle())
             .disabled(model.isRefreshing || model.isSwitching)
@@ -1402,7 +1462,7 @@ struct PopoverView: View {
                     HStack(spacing: 4.5) {
                         Image(systemName: model.isSeamlessHotSwitchActive ? "bolt.horizontal.fill" : "arrow.up.forward.app")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(model.isSeamlessHotSwitchActive ? Color.green : .primary.opacity(0.85))
+                            .foregroundStyle(classic ? inverseInk : (model.isSeamlessHotSwitchActive ? Color.green : .primary.opacity(0.85)))
                         Text(model.seamlessModeEnabled
                              ? (model.isSeamlessHotSwitchActive
                                 ? "无感运行中"
@@ -1410,10 +1470,11 @@ struct PopoverView: View {
                              : "打开桌面端")
                             .font(.system(size: 11.5, weight: .medium))
                     }
-                    .foregroundStyle(.primary.opacity(0.85))
+                    .foregroundStyle(classic ? inverseInk : Color.primary.opacity(0.85))
+                    .frame(maxWidth: classic ? .infinity : nil)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Capsule().fill(model.isSeamlessHotSwitchActive ? Color.green.opacity(0.11) : Color.primary.opacity(0.06)))
+                    .background(Capsule().fill(classic ? ink : (model.isSeamlessHotSwitchActive ? Color.green.opacity(0.11) : Color.primary.opacity(0.06))))
                     .overlay(Capsule().strokeBorder(model.isSeamlessHotSwitchActive ? Color.green.opacity(0.26) : Color.primary.opacity(0.08), lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
@@ -1436,10 +1497,11 @@ struct PopoverView: View {
                         Text(model.cliInfo.isInstalled ? "启动 CLI 终端" : "安装 CLI")
                             .font(.system(size: 11.5, weight: .medium))
                     }
-                    .foregroundStyle(.primary.opacity(0.85))
+                    .foregroundStyle(classic ? inverseInk : Color.primary.opacity(0.85))
+                    .frame(maxWidth: classic ? .infinity : nil)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .background(Capsule().fill(classic ? ink : Color.primary.opacity(0.06)))
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
                 }
                 .buttonStyle(.plain)
@@ -1452,15 +1514,24 @@ struct PopoverView: View {
                 )
             }
 
-            Spacer(minLength: 0)
+            if !classic {
+                Spacer(minLength: 0)
+            }
 
             Button(action: { model.quit() }) {
-                Image(systemName: "power")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(hoveringQuit ? Color.red : Color.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(hoveringQuit ? Color.red.opacity(0.12) : Color.primary.opacity(0.055)))
-                    .overlay(Circle().strokeBorder(hoveringQuit ? Color.red.opacity(0.24) : Color.primary.opacity(0.07), lineWidth: 0.5))
+                if !classic {
+                    Image(systemName: "power")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(hoveringQuit ? Color.red : Color.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(hoveringQuit ? Color.red.opacity(0.12) : Color.primary.opacity(0.055)))
+                        .overlay(Circle().strokeBorder(hoveringQuit ? Color.red.opacity(0.24) : Color.primary.opacity(0.07), lineWidth: 0.5))
+                } else {
+                    Label("退出", systemImage: "power")
+                        .font(.system(size: 12)).foregroundStyle(hoveringQuit ? Color.red : Color.secondary)
+                        .padding(.horizontal, 11).frame(height: 30)
+                        .overlay(Capsule().strokeBorder(CodexPalette.border(colorScheme)))
+                }
             }
             .buttonStyle(.plain)
             .onHover { hoveringQuit = $0 }
@@ -1471,26 +1542,38 @@ struct PopoverView: View {
         .frame(height: 32)
     }
 
+    @ViewBuilder
     private var brandCreditFooter: some View {
-        Button(action: { model.openExternalURL("https://lumofyi.com") }) {
-            HStack(spacing: 3.5) {
-                Text("简光")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text("lumofyi.com")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(brandBlue)
-                Text("出品")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
+        if !classic {
+            Button(action: { model.openExternalURL("https://lumofyi.com") }) {
+                HStack(spacing: 3.5) {
+                    Text("简光")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("lumofyi.com")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(brandBlue)
+                    Text("出品")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .instantTooltip("访问简光导航（https://lumofyi.com）", placement: .topCenter, maxWidth: 210)
+        } else {
+            HStack(spacing: 5) {
+                Button("简光 lumofyi.com") { model.openExternalURL("https://lumofyi.com") }
+                Text("·")
+                Button("GitHub") { model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck") }
+                Spacer()
+                Text("v\(UpdateService.currentVersion)").monospacedDigit()
+            }
+            .font(.system(size: 11)).buttonStyle(.plain).foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .instantTooltip("访问简光导航（https://lumofyi.com）", placement: .topCenter, maxWidth: 210)
     }
 
     // MARK: - Bottom update card (with release notes & prominent button)
@@ -2150,6 +2233,16 @@ struct RefreshGlassButtonStyle: ButtonStyle {
 struct AccountCardView: View {
     let account: AccountInfo
     @ObservedObject var model: AppModel
+    var classicPanel = false
+    private var recovery: String? {
+        guard classicPanel, !isVisuallyActive, !isPendingRestartAuthAccount, !invalid,
+              account.resetCredits == 0, model.preferredAccountKey != account.uniqueID else { return nil }
+        let exhausted = [(account.fiveHourRemaining, account.fiveHourResetsAt),
+                         (account.weeklyRemaining, account.weeklyResetsAt)].filter { $0.0 == 0 }
+        let dates = exhausted.compactMap { $0.1 }
+        guard dates.count == exhausted.count, let last = dates.max(), last > model.now.timeIntervalSince1970 else { return nil }
+        return AppFormat.resetText(last, now: model.now)?.replacingOccurrences(of: "重置", with: "恢复")
+    }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
@@ -2171,21 +2264,24 @@ struct AccountCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             topRow
-            VStack(spacing: 6) {
-                if account.hasFiveHourWindow || !account.hasWeeklyWindow {
-                    usageRow(label: "5 小时", remaining: account.fiveHourRemaining, resetsAt: account.fiveHourResetsAt)
-                }
-                if account.hasWeeklyWindow {
-                    usageRow(label: "周额度", remaining: account.weeklyRemaining, resetsAt: account.weeklyResetsAt)
+            if recovery == nil {
+                VStack(spacing: 6) {
+                    if account.hasFiveHourWindow || !account.hasWeeklyWindow {
+                        usageRow(label: "5 小时", remaining: account.fiveHourRemaining, resetsAt: account.fiveHourResetsAt)
+                    }
+                    if account.hasWeeklyWindow {
+                        usageRow(label: "周额度", remaining: account.weeklyRemaining, resetsAt: account.weeklyResetsAt)
+                    }
                 }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, recovery == nil ? 12 : 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surfaceCard(
-            cornerRadius: 14,
-            highlighted: isVisuallyActive || isPendingRestartAuthAccount || hovering || invalid,
-            tint: invalid ? .red : (isVisuallyActive ? Color.green : (isPendingRestartAuthAccount ? Color(red: 0.92, green: 0.58, blue: 0.12) : nil))
+            cornerRadius: classicPanel ? 12 : 14,
+            highlighted: (isVisuallyActive && !classicPanel) || isPendingRestartAuthAccount || hovering || invalid,
+            tint: invalid ? .red : (isVisuallyActive && !classicPanel ? Color.green : (isPendingRestartAuthAccount ? Color(red: 0.92, green: 0.58, blue: 0.12) : nil))
         )
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onTapGesture {
@@ -2240,28 +2336,39 @@ struct AccountCardView: View {
 
     private var topRow: some View {
         HStack(spacing: 9) {
-            ZStack {
-                Circle()
-                    .fill(isVisuallyActive ? Color.green.opacity(0.16) : Color.primary.opacity(0.065))
-                Text("\(account.number)")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(isVisuallyActive ? Color.green : Color.primary.opacity(0.75))
+            if !classicPanel {
+                ZStack {
+                    Circle()
+                        .fill(isVisuallyActive ? Color.green.opacity(0.16) : Color.primary.opacity(0.065))
+                    Text("\(account.number)")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(isVisuallyActive ? Color.green : Color.primary.opacity(0.75))
+                }
+                .frame(width: 28, height: 28)
+            } else {
+                if recovery != nil {
+                    Circle().fill(CodexPalette.crimson(colorScheme)).frame(width: 6, height: 6)
+                }
             }
-            .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 5) {
-                    Text(account.displayName)
+                    Text(account.displayName).help(account.email)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text(account.planDisplay)
-                        .font(.system(size: 9, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    if !classicPanel {
+                        Text(account.planDisplay)
+                            .font(.system(size: 9, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    } else {
+                        Text(account.planDisplay)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     if model.preferredAccountKey == account.uniqueID {
                         Text("★ 优先")
                             .font(.system(size: 9, weight: .semibold))
@@ -2292,10 +2399,12 @@ struct AccountCardView: View {
                         .help("点击使用重置卡立即回满额度")
                     }
                 }
-                Text(account.email)
-                    .font(.system(size: 10.5, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if !classicPanel || invalid {
+                    Text(account.email)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if invalid {
                     Text("登录已失效 · 点按重新登录")
                         .font(.system(size: 10, weight: .medium))
@@ -2306,6 +2415,10 @@ struct AccountCardView: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 4) {
+                if let recovery {
+                    Text(recovery).font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(CodexPalette.crimson(colorScheme)).fixedSize()
+                }
                 trailingBadge
                 if snapshotMode {
                     Image(systemName: "ellipsis")
@@ -2375,6 +2488,12 @@ struct AccountCardView: View {
                 .padding(.vertical, 3.5)
                 .background(Capsule().fill(Color.orange.opacity(0.13)))
                 .help("本地 auth.json 指向此账号，但当前运行的 Codex 桌面端尚未重启生效")
+        } else if classicPanel && account.active {
+            HStack(spacing: 5) {
+                Circle().fill(CodexPalette.emerald(colorScheme)).frame(width: 6, height: 6)
+                Text("当前").font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color(lumoHex: colorScheme == .dark ? "72E09D" : "006B2A") ?? .green)
+            }
         } else if account.active {
             HStack(spacing: 4.5) {
                 PulsingDot(color: .green)
@@ -2387,55 +2506,60 @@ struct AccountCardView: View {
             .background(Capsule().fill(Color.green.opacity(0.12)))
         } else {
             Text("切换")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: classicPanel ? 11 : 10.5, weight: .medium))
                 .foregroundStyle(hovering ? .primary : .secondary)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, classicPanel ? 2 : 10)
                 .padding(.vertical, 3.5)
-                .background(Capsule().fill(Color.primary.opacity(hovering ? 0.12 : 0.06)))
+                .background(Capsule().fill(Color.primary.opacity(classicPanel ? 0 : (hovering ? 0.12 : 0.06))))
         }
     }
 
+    @ViewBuilder
     private func usageRow(label: String, remaining: Int?, resetsAt: TimeInterval?) -> some View {
         let color = usageColor(remaining)
         let reset = remaining == nil ? "—" : (AppFormat.resetText(resetsAt) ?? "—")
-        return HStack(spacing: 7) {
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 36, alignment: .leading)
+        if !classicPanel {
+            HStack(spacing: 7) {
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .leading)
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.09))
-                    if let remaining, remaining > 0 {
-                        Capsule()
-                            .fill(color)
-                            .frame(width: max(4, geo.size.width * CGFloat(min(100, remaining)) / 100.0))
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.09))
+                        if let remaining, remaining > 0 {
+                            Capsule()
+                                .fill(color)
+                                .frame(width: max(4, geo.size.width * CGFloat(min(100, remaining)) / 100.0))
+                        }
                     }
+                    .frame(height: 5)
+                    .frame(maxHeight: .infinity, alignment: .center)
                 }
-                .frame(height: 5)
-                .frame(maxHeight: .infinity, alignment: .center)
+                .frame(minWidth: 52, maxWidth: .infinity)
+                .frame(height: 7)
+
+                Text(remaining.map { "\($0)%" } ?? "--")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(remaining == nil ? Color.secondary : color)
+                    .frame(width: 34, alignment: .trailing)
+                    .layoutPriority(2)
+
+                Text(reset)
+                    .font(.system(size: 10, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(minWidth: 88, alignment: .trailing)
+                    .layoutPriority(1)
             }
-            .frame(minWidth: 52, maxWidth: .infinity)
-            .frame(height: 7)
-
-            Text(remaining.map { "\($0)%" } ?? "--")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(remaining == nil ? Color.secondary : color)
-                .frame(width: 34, alignment: .trailing)
-                .layoutPriority(2)
-
-            Text(reset)
-                .font(.system(size: 10, weight: .regular))
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(minWidth: 88, alignment: .trailing)
-                .layoutPriority(1)
+            .frame(height: 16)
+        } else {
+            PanelQuotaRow(label: label, remaining: remaining, reset: reset)
         }
-        .frame(height: 16)
     }
 
     private func usageColor(_ remaining: Int?) -> Color {
@@ -2694,5 +2818,135 @@ struct PillButtonStyle: ButtonStyle {
                 Capsule().strokeBorder(emphasized ? Color.white.opacity(0.18) : tint.opacity(0.14), lineWidth: 0.7)
             )
             .opacity(isEnabled ? 1.0 : 0.5)
+    }
+}
+
+// MARK: - 菜单栏经典皮肤
+
+private struct PanelToolIcon: ViewModifier {
+    let classic: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        if classic {
+            content.contentShape(Rectangle())
+                .background(Color.primary.opacity(hovered ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 8))
+                .onHover { hovered = $0 }
+        } else {
+            content.appleGlassCircle()
+        }
+    }
+}
+
+private struct PanelRefreshStyle: ViewModifier {
+    let classic: Bool
+    let tint: Color
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if classic {
+            content.overlay(Capsule().strokeBorder(CodexPalette.border(scheme)))
+        } else {
+            content.appleGlassCapsule(tint: tint, interactive: true)
+        }
+    }
+}
+
+private enum PanelCountdown {
+    static func label(_ date: Date, now: Date) -> String {
+        let seconds = Int(date.timeIntervalSince(now))
+        guard seconds > 0 else { return "等待生效" }
+        if seconds >= 86400 { return String(format: "T-%dd %02dh", seconds / 86400, seconds / 3600 % 24) }
+        return String(format: "T-%02dh %02dm", seconds / 3600, seconds / 60 % 60)
+    }
+}
+
+private struct PanelQuotaRow: View {
+    let label: String
+    let remaining: Int?
+    let reset: String
+    @Environment(\.colorScheme) private var scheme
+
+    private var tint: Color {
+        guard let remaining else { return .secondary }
+        if remaining <= 10 { return CodexPalette.crimson(scheme) }
+        if remaining <= 25 { return .orange }
+        return remaining == 100 ? CodexPalette.emerald(scheme) : CodexPalette.primaryInk(scheme)
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Text(label)
+                Spacer()
+                Text(remaining.map { "\($0)%" } ?? "—").fontWeight(.semibold)
+                    .foregroundStyle(remaining == 100 && scheme == .light ? (Color(lumoHex: "006B2A") ?? tint) : tint)
+                Text("· \(reset)")
+            }
+            .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(CodexPalette.mutedText(scheme))
+            GeometryReader { geometry in
+                Capsule().fill(Color.primary.opacity(0.07))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(tint).frame(width: geometry.size.width * CGFloat(max(0, min(100, remaining ?? 0))) / 100)
+                    }
+            }
+            .frame(height: 6)
+        }
+    }
+}
+
+private struct PanelCostChart: View {
+    let days: [DailyTokenStat]
+    let cost: Double
+    let tokens: Int64
+    @Binding var hoveredDay: String?
+    let details: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let peak = days.max { $0.estimatedCostUSD < $1.estimatedCostUSD }
+        let maximum = peak?.estimatedCostUSD ?? 0
+        let ink = CodexPalette.primaryInk(scheme)
+        VStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(TokenStatsService.formatUSD(cost))
+                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
+                    .instantTooltip("按 OpenAI 官方 API 公开费率估算，非实际扣费", placement: .topLeading)
+                Spacer(minLength: 4)
+                Text("≈ \(TokenStatsService.formatCNY(cost)) · \(TokenStatsService.formatTokens(tokens)) tokens")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    .instantTooltip(details, placement: .topTrailing, maxWidth: 220)
+            }
+            .lineLimit(1).minimumScaleFactor(0.8).zIndex(1)
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(days) { day in
+                    let selected = day.dayKey == (hoveredDay ?? peak?.dayKey) && maximum > 0
+                    let ratio = maximum > 0 ? day.estimatedCostUSD / maximum : 0
+                    VStack(spacing: 4) {
+                        if selected {
+                            Text(TokenStatsService.formatUSD(day.estimatedCostUSD))
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .padding(.horizontal, 3).padding(.vertical, 2)
+                                .foregroundStyle(CodexPalette.onPrimary(scheme)).background(ink, in: Capsule())
+                        }
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(selected ? ink : Color(white: scheme == .dark ? 0.24 : 0.89))
+                            .frame(width: 16, height: max(2, CGFloat(ratio) * 58))
+                        Text(TokenStatsService.shortDayLabel(for: day.dayKey))
+                            .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside { hoveredDay = day.dayKey }
+                        else if hoveredDay == day.dayKey { hoveredDay = nil }
+                    }
+                    .accessibilityLabel("\(day.dayKey) 估算费用 \(TokenStatsService.formatUSD(day.estimatedCostUSD))")
+                }
+            }
+            .help("近 7 天折算 API 费用，悬停查看每日用量")
+        }
     }
 }

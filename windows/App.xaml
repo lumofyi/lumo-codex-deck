@@ -7,8 +7,82 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
-            <!-- Fluent 2 规范全局圆角与卡片间距 -->
-            <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+            <!-- 按钮、开关与复选框共用同一组黑白交互状态，高对比度模式沿用系统资源。 -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="DeckCanvas" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="DeckSidebar" Color="#F7F7F7" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#EFFFFFFF" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#E4E4E4" />
+                    <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#E4E4E4" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#606060" />
+                    <SolidColorBrush x:Key="ControlStrongFillColorDefaultBrush" Color="#606060" />
+                    <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#606060" />
+                    <SolidColorBrush x:Key="SubtleFillColorSecondaryBrush" Color="#0E000000" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#0E000000" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#181818" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#181818" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#343434" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#343434" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#343434" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#343434" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#505050" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#505050" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#505050" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#505050" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="DeckCanvas" Color="#181818" />
+                    <SolidColorBrush x:Key="DeckSidebar" Color="#212121" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#F5262626" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#3B3B3B" />
+                    <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#3B3B3B" />
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#BBBBBB" />
+                    <SolidColorBrush x:Key="ControlStrongFillColorDefaultBrush" Color="#BBBBBB" />
+                    <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#BBBBBB" />
+                    <SolidColorBrush x:Key="SubtleFillColorSecondaryBrush" Color="#13FFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#13FFFFFF" />
+                    <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#F5F5F5" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#DDDDDD" />
+                    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#DDDDDD" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#DDDDDD" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#DDDDDD" />
+                    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#C3C3C3" />
+                    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#C3C3C3" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#C3C3C3" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#C3C3C3" />
+                    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentButtonForeground" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#181818" />
+                    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#181818" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#181818" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver" Color="#181818" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed" Color="#181818" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#181818" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="DeckCanvas" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DeckSidebar" Color="{ThemeResource SystemColorWindowColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
             <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
             <CornerRadius x:Key="CardCornerRadius">8</CornerRadius>
         </ResourceDictionary>

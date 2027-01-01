@@ -32,6 +32,7 @@ public sealed class UserSettings
 
 public static class SettingsStore
 {
+    public const string BackgroundArgument = "--background";
     private const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "LumoCodexDeck";
 
@@ -74,7 +75,14 @@ public static class SettingsStore
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: false);
-            return key?.GetValue(RunValueName) is string val && !string.IsNullOrWhiteSpace(val);
+            if (key?.GetValue(RunValueName) is not string val || string.IsNullOrWhiteSpace(val)) return false;
+            // 只迁移本程序旧版生成的自启命令，保留用户指定的其他路径或参数。
+            if (Environment.ProcessPath is string exe && string.Equals(val, $"\"{exe}\"", StringComparison.OrdinalIgnoreCase))
+            {
+                using var writable = Registry.CurrentUser.OpenSubKey(RunRegistryPath, writable: true);
+                writable?.SetValue(RunValueName, $"{val} {BackgroundArgument}");
+            }
+            return true;
         }
         catch
         {
@@ -93,7 +101,7 @@ public static class SettingsStore
             if (enabled)
             {
                 var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "CodexDeck.exe");
-                key.SetValue(RunValueName, $"\"{exePath}\"");
+                key.SetValue(RunValueName, $"\"{exePath}\" {BackgroundArgument}");
             }
             else
             {

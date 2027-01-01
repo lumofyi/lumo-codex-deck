@@ -680,6 +680,48 @@ private struct FlowTagsWrap: View {
 
 // MARK: - 2. 空间清理（磁盘瘦身与安全垃圾清理）
 
+private struct ToolkitTheme {
+    let skin: SkinPackage
+    let scheme: ColorScheme
+    var native: Bool { skin.id == "classic" }
+    var ink: Color { native ? CodexPalette.primaryInk(scheme) : .primary }
+    var muted: Color { native ? CodexPalette.mutedText(scheme) : .secondary }
+    var accent: Color { native ? ink : skin.accentColor }
+    var onAccent: Color { native ? CodexPalette.onPrimary(scheme) : .white }
+    var inset: Color { native ? CodexPalette.insetBg(scheme) : Color.primary.opacity(0.055) }
+    var border: Color { native ? CodexPalette.border(scheme) : Color.primary.opacity(0.12) }
+}
+
+private extension View {
+    @ViewBuilder func toolkitCard(_ theme: ToolkitTheme, selected: Bool = false, inset: Bool = false) -> some View {
+        if theme.native {
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            self.foregroundStyle(theme.ink)
+                .background(inset ? theme.inset : CodexPalette.cardBg(theme.scheme), in: shape)
+                .overlay(shape.strokeBorder(selected ? theme.ink.opacity(0.4) : theme.border))
+        } else {
+            self.surfaceCard(cornerRadius: 16, highlighted: selected, tint: theme.accent)
+        }
+    }
+}
+
+private struct ToolkitButton: ButtonStyle {
+    let theme: ToolkitTheme
+    var filled = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(filled ? theme.onAccent : theme.ink)
+            .padding(.horizontal, 13).frame(minHeight: 30)
+            .background(filled ? theme.accent : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(filled ? Color.clear : theme.border))
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.45)
+    }
+}
+
 struct DiskCleanerPaneView: View {
     @ObservedObject var model: AppModel
     @Environment(\.colorScheme) private var colorScheme
@@ -689,9 +731,7 @@ struct DiskCleanerPaneView: View {
         CodexCleanCategoryID.allCases.filter(\.defaultSelected)
     )
 
-    private var accent: Color { model.activeSkin.accentColor }
-    private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
-
+    private var theme: ToolkitTheme { ToolkitTheme(skin: model.activeSkin, scheme: colorScheme) }
     private let retentionOptions: [(days: Int, label: String)] = [
         (7, "7 天前"),
         (14, "14 天前"),
@@ -716,201 +756,126 @@ struct DiskCleanerPaneView: View {
     }
 
     private var cleanerContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // 顶部总览与保留天数控制栏
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("~/.codex 磁盘占用总览")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    if let scan = model.diskScanSummary {
-                        let chosenBytes = scan.categories
-                            .filter { selectedCategories.contains($0.category) }
-                            .reduce(Int64(0)) { $0 + $1.reclaimableBytes }
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(CodexCleanerService.formatBytes(scan.totalBytes))
-                                .font(.system(size: 24, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                            Text("已选可释放 \(CodexCleanerService.formatBytes(chosenBytes))")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(chosenBytes > 0 ? Color.green : Color.secondary)
-                        }
-                    } else {
-                        Text(model.diskScanning ? "正在扫描 ~/.codex 空间占用…" : "点击右侧开始扫描")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 7) {
-                    HStack(spacing: 2) {
-                        ForEach(retentionOptions, id: \.days) { opt in
-                            let sel = model.diskRetentionDays == opt.days
-                            Button(action: { model.scanDiskSpace(retentionDays: opt.days) }) {
-                                Text(opt.label)
-                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3.5)
-                                    .background(Capsule().fill(sel
-                                        ? (colorScheme == .dark ? Color.white.opacity(0.16) : Color.white.opacity(0.95))
-                                        : Color.clear))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-
-                    HStack(spacing: 7) {
-                        Button(action: { model.scanDiskSpace() }) {
-                            Label(model.diskScanning ? "扫描中…" : "重新扫描", systemImage: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(model.diskScanning || model.diskCleaning)
-
-                        if let scan = model.diskScanSummary {
-                            let targets = scan.categories.filter { selectedCategories.contains($0.category) && $0.reclaimableBytes > 0 }
-                            let totalSel = targets.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
-                            Button(action: { confirmAndClean(targets, totalBytes: totalSel) }) {
-                                Label(
-                                    model.diskCleaning ? "清理中…" : "一键释放 \(CodexCleanerService.formatBytes(totalSel))",
-                                    systemImage: "sparkles"
-                                )
-                                .font(.system(size: 11, weight: .semibold))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(accent)
-                            .controlSize(.small)
-                            .disabled(targets.isEmpty || model.diskCleaning || model.diskScanning)
-                        }
-                    }
-                }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 16) {
+                overview
+                protection
             }
-            .padding(14)
-            .surfaceCard(cornerRadius: 13)
-
-            if let status = model.diskActionStatus {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.green)
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .surfaceCard(cornerRadius: 10, highlighted: true, tint: .green)
-            }
-
-            // 分类占用明细表
+            if let status = model.diskActionStatus { Text(status).foregroundStyle(theme.muted) }
             if let scan = model.diskScanSummary {
-                let maxCat = max(Int64(1), scan.categories.map(\.totalBytes).max() ?? 1)
-                VStack(spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
                     ForEach(scan.categories) { item in
-                        cleanerCategoryRow(item, maxBytes: maxCat)
+                        cleanerCategoryRow(item, total: scan.totalReclaimableBytes)
                     }
                 }
             }
-
-            // 安全白名单声明条
-            HStack(spacing: 6) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.green)
-                Text("绝对保护清单：auth.json、accounts/、config.toml、AGENTS.md、skills/、plugins/、SQLite 数据库与 .app 程序本体永不删除，且自动跳过最近 10 分钟活跃文件。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surfaceCard(cornerRadius: 10)
         }
     }
 
-    private func cleanerCategoryRow(_ item: CodexCleanCategory, maxBytes: Int64) -> some View {
-        let isSelected = selectedCategories.contains(item.category)
-        let ratio = min(1.0, Double(item.totalBytes) / Double(maxBytes))
-        let catColor: Color = item.category == .oldSessions ? amber : accent
-
-        return HStack(spacing: 10) {
-            Button(action: {
-                if isSelected { selectedCategories.remove(item.category) }
-                else { selectedCategories.insert(item.category) }
-            }) {
-                Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 15))
-                    .foregroundStyle(isSelected ? catColor : .secondary)
+    private var overview: some View {
+        let scan = model.diskScanSummary
+        let categories: [CodexCleanCategory] = scan?.categories ?? []
+        let targets = categories.filter { selectedCategories.contains($0.category) && $0.reclaimableBytes > 0 }
+        let total = targets.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("可安全释放空间").foregroundStyle(theme.muted)
+                Text(scan.map { CodexCleanerService.formatBytes($0.totalReclaimableBytes) } ?? "—")
+                    .font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                Text("已选 \(targets.count) 类 · 约释放 \(CodexCleanerService.formatBytes(total))")
+                Text("清理将永久删除所选文件，无法撤回。")
+                    .foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-
-            Image(systemName: item.category.icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(catColor)
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(catColor.opacity(0.13)))
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.category.title)
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("\(item.totalItems) 项")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+            Spacer(minLength: 0)
+            VStack(spacing: 8) {
+                Button(model.diskCleaning ? "清理中…" : "一键安全清理") {
+                    confirmAndClean(targets, totalBytes: total)
                 }
-                Text(item.category.subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.07))
-                        Capsule().fill(catColor.opacity(0.8))
-                            .frame(width: max(3, geo.size.width * CGFloat(ratio)))
+                .buttonStyle(ToolkitButton(theme: theme, filled: true))
+                .disabled(targets.isEmpty)
+                Button(model.diskScanning ? "扫描中…" : "重新扫描") { model.scanDiskSpace() }
+                    .buttonStyle(ToolkitButton(theme: theme))
+                Menu(retentionOptions.first { $0.days == model.diskRetentionDays }?.label ?? "保留期") {
+                    ForEach(retentionOptions, id: \.days) { option in
+                        Button(option.label) { model.scanDiskSpace(retentionDays: option.days) }
                     }
-                }
-                .frame(height: 4)
-            }
-
-            Spacer(minLength: 8)
-
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(CodexCleanerService.formatBytes(item.totalBytes))
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                Text(item.reclaimableBytes > 0 ? "可释 \(CodexCleanerService.formatBytes(item.reclaimableBytes))" : "无可清项")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(item.reclaimableBytes > 0 ? Color.green : Color.secondary)
-            }
-            .frame(width: 96, alignment: .trailing)
-
-            Button("清理") {
-                confirmAndClean([item], totalBytes: item.reclaimableBytes)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.mini)
-            .disabled(item.reclaimableBytes <= 0 || model.diskCleaning)
+                }.frame(width: 100).help("选择清理范围并重新扫描")
+            }.fixedSize().disabled(model.diskScanning || model.diskCleaning)
         }
-        .padding(11)
-        .surfaceCard(cornerRadius: 14)
-        .lumoCardHover(cornerRadius: 14, tint: catColor)
+        .font(.system(size: 12))
+        .padding(16).frame(maxWidth: .infinity, minHeight: 154)
+        .toolkitCard(theme)
+    }
+
+    private var protection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("清理保护清单", systemImage: "lock.shield").font(.headline)
+            Text("保留以下凭据、配置和应用，跳过最近 10 分钟活跃的文件。")
+                .font(.system(size: 12)).foregroundStyle(theme.muted)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 6) {
+                ForEach(["auth.json", "accounts/", "config.toml", "AGENTS.md", "skills/", "plugins/", "*.sqlite", "*.app"], id: \.self) { name in
+                    Text(name).font(.system(size: 11, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.vertical, 4).frame(maxWidth: .infinity)
+                        .background(CodexPalette.cardBg(colorScheme).opacity(0.82), in: Capsule())
+                }
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, minHeight: 154, alignment: .leading)
+        .toolkitCard(theme, inset: true)
+    }
+
+    private func cleanerCategoryRow(_ item: CodexCleanCategory, total: Int64) -> some View {
+        let selected = selectedCategories.contains(item.category)
+        let ratio = Double(item.reclaimableBytes) / Double(max(1, total))
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                if selected { selectedCategories.remove(item.category) }
+                else { selectedCategories.insert(item.category) }
+            } label: {
+                HStack(alignment: .top, spacing: 4) {
+                    Text(item.category.title).font(.system(size: 13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 16)).foregroundStyle(selected ? theme.accent : theme.muted)
+                }.frame(minHeight: 32, alignment: .top).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityValue(selected ? "已选择" : "未选择")
+            .disabled(model.diskCleaning || model.diskScanning)
+            HStack {
+                Text(CodexCleanerService.formatBytes(item.reclaimableBytes)).bold()
+                Spacer(minLength: 2)
+                Text(ratio, format: .percent.precision(.fractionLength(1))).foregroundStyle(theme.muted)
+            }.font(.system(size: 12, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.8)
+            GeometryReader { geo in
+                Capsule().fill(theme.inset)
+                    .overlay(alignment: .leading) { Capsule().fill(theme.accent).frame(width: geo.size.width * ratio) }
+            }.frame(height: 5)
+            Text(item.category.subtitle).foregroundStyle(theme.muted)
+                .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44, alignment: .topLeading)
+            Spacer(minLength: 0)
+            Divider()
+            HStack {
+                Text("\(item.reclaimableItems) 项").foregroundStyle(theme.muted)
+                Spacer(minLength: 2)
+                if let path = item.reclaimablePaths.first {
+                    Button("Finder 查看") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    }.buttonStyle(.link).tint(theme.accent).help("定位首个可清理项目：\(path)")
+                }
+            }
+        }
+        .font(.system(size: 11.5)).padding(14)
+        .frame(maxWidth: .infinity, minHeight: 192, alignment: .topLeading)
+        .toolkitCard(theme, selected: selected)
+        .help("总占用 \(CodexCleanerService.formatBytes(item.totalBytes)) · 共 \(item.totalItems) 项")
     }
 
     private func confirmAndClean(_ targets: [CodexCleanCategory], totalBytes: Int64) {
         let names = targets.map(\.category.title).joined(separator: "、")
         let alert = NSAlert()
         alert.messageText = "确认释放 \(CodexCleanerService.formatBytes(totalBytes)) 磁盘空间？"
-        alert.informativeText = "将清理以下分类中超过保留期的旧缓存与临时文件：\n\(names)\n\n账号令牌（auth.json）、config.toml、AGENTS.md、技能插件与活跃会话均受保护，不会被修改。"
+        alert.informativeText = "将永久删除以下分类中超过保留期的文件，无法撤回：\n\(names)\n\n账号令牌（auth.json）、config.toml、AGENTS.md、技能插件与活跃会话均受保护，不会被修改。"
         alert.alertStyle = .warning
         alert.addButton(withTitle: "确认清理")
         alert.addButton(withTitle: "取消")
@@ -932,7 +897,8 @@ struct ConfigCenterPaneView: View {
     @State private var draftAgents: String = ""
     @State private var didSyncDraft = false
 
-    private var accent: Color { model.activeSkin.accentColor }
+    private var theme: ToolkitTheme { ToolkitTheme(skin: model.activeSkin, scheme: colorScheme) }
+    @State private var editingAgents = false
 
     var body: some View {
         Group {
@@ -958,225 +924,165 @@ struct ConfigCenterPaneView: View {
     }
 
     private var configContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let status = model.configActionStatus {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.green)
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .surfaceCard(cornerRadius: 10, highlighted: true, tint: .green)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 8) {
+                Button("config.toml 常用配置") { editingAgents = false }
+                    .buttonStyle(ToolkitButton(theme: theme, filled: !editingAgents))
+                Button("AGENTS.md 全局指令") { editingAgents = true }
+                    .buttonStyle(ToolkitButton(theme: theme, filled: editingAgents))
+                Spacer(minLength: 4)
+                Text("自动备份 .codexdeck.bak").font(.system(size: 11)).foregroundStyle(theme.muted)
+                Button("撤销修改") {
+                    guard let snap = model.configSnapshot else { return }
+                    if editingAgents { draftAgents = snap.agentsContent }
+                    else {
+                        draftModel = snap.model
+                        draftEffort = snap.reasoningEffort.isEmpty ? "high" : snap.reasoningEffort
+                    }
+                }.buttonStyle(ToolkitButton(theme: theme)).disabled(model.configSnapshot == nil)
+                Button("保存修改") {
+                    if editingAgents { model.saveAgentsMarkdown(draftAgents) }
+                    else { model.saveCoreModelConfig(model: draftModel, reasoningEffort: draftEffort) }
+                }.buttonStyle(ToolkitButton(theme: theme, filled: true))
             }
-
-            // 1. 默认模型与思考深度卡片
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("默认模型与思考深度（config.toml）", systemImage: "cpu.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    if let prov = model.configSnapshot?.modelProvider, !prov.isEmpty {
-                        Text("Provider: \(prov)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.primary.opacity(0.06)))
-                    }
-                    Button("保存配置") {
-                        model.saveCoreModelConfig(model: draftModel, reasoningEffort: draftEffort)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
-                }
-
-                HStack(spacing: 8) {
-                    Text("默认模型")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 58, alignment: .leading)
-                    if snapshotMode {
-                        Text(draftModel.isEmpty ? "gpt-6.3-astra" : draftModel)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-                    } else {
-                        TextField("例如 gpt-5.4 / gpt-6.3-astra", text: $draftModel)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .frame(width: 190)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            ForEach(CodexConfigService.commonModels, id: \.self) { m in
-                                let sel = draftModel == m
-                                Button(m) { draftModel = m }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 10, weight: sel ? .semibold : .regular, design: .monospaced))
-                                    .foregroundStyle(sel ? Color.white : Color.secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(sel ? accent : Color.primary.opacity(0.06)))
-                            }
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text("思考深度")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 58, alignment: .leading)
-                    HStack(spacing: 4) {
-                        ForEach(CodexConfigService.reasoningEffortOptions, id: \.value) { opt in
-                            let sel = draftEffort.lowercased() == opt.value
-                            Button(action: { draftEffort = opt.value }) {
-                                Text(opt.label)
-                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
-                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(sel
-                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
-                                        : Color.clear))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            if let status = model.configActionStatus { Text(status).foregroundStyle(theme.muted) }
+            if editingAgents { agentsEditor }
+            else {
+                HStack(alignment: .top, spacing: 18) {
+                    coreSettings
+                    serversPanel
                 }
             }
-            .padding(13)
-            .surfaceCard(cornerRadius: 13)
-
-            // 2. MCP 服务器开关中心
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Label("MCP 服务器管理（写回自动备份 config.toml）", systemImage: "puzzlepiece.extension.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Spacer()
-                    let servers = model.configSnapshot?.mcpServers ?? []
-                    let enabledCnt = servers.filter(\.enabled).count
-                    Text("已启用 \(enabledCnt) / \(servers.count)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                let servers = model.configSnapshot?.mcpServers ?? []
-                if servers.isEmpty {
-                    Text("当前 ~/.codex/config.toml 中未检测到 [mcp_servers.*] 配置项")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 8)
-                } else {
-                    let cols = [GridItem(.adaptive(minimum: 250, maximum: 390), spacing: 8)]
-                    LazyVGrid(columns: cols, spacing: 8) {
-                        ForEach(servers) { srv in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2.5) {
-                                    HStack(spacing: 5) {
-                                        Text(srv.name)
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .lineLimit(1)
-                                        Text(srv.transport)
-                                            .font(.system(size: 8.5, weight: .semibold))
-                                            .foregroundStyle(srv.transport == "HTTP" ? Color.purple : accent)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Capsule().fill((srv.transport == "HTTP" ? Color.purple : accent).opacity(0.13)))
-                                    }
-                                    Text(srv.target)
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer(minLength: 4)
-                                if snapshotMode {
-                                    Text(srv.enabled ? "已开启" : "已停用")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(srv.enabled ? Color.white : Color.secondary)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(Capsule().fill(srv.enabled ? Color.green : Color.primary.opacity(0.08)))
-                                } else {
-                                    Toggle("", isOn: Binding(
-                                        get: { srv.enabled },
-                                        set: { model.setMcpServerEnabled(srv.name, enabled: $0) }
-                                    ))
-                                    .labelsHidden()
-                                    .toggleStyle(.switch)
-                                    .controlSize(.mini)
-                                }
-                            }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.6))
-                        }
-                    }
-                }
-            }
-            .padding(13)
-            .surfaceCard(cornerRadius: 13)
-
-            // 3. 全局 AGENTS.md 编辑器 + 模板预设
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("全局 AGENTS.md 规则", systemImage: "doc.text.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text("\(draftAgents.count) 字符 · ≈\(max(0, draftAgents.count / 3)) tokens")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("保存 AGENTS.md") {
-                        model.saveAgentsMarkdown(draftAgents)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
-                }
-
-                HStack(spacing: 6) {
-                    Text("一键追加模板:")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    ForEach(CodexConfigService.agentsPresets) { preset in
-                        Button("+ \(preset.title)") {
-                            if !draftAgents.contains(preset.snippet.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                                draftAgents += preset.snippet
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                        .help(preset.subtitle)
-                    }
-                }
-
-                if snapshotMode {
-                    Text(draftAgents.isEmpty ? "（当前全局 AGENTS.md 为空）" : String(draftAgents.prefix(420)))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.primary.opacity(0.85))
-                        .padding(9)
-                        .frame(maxWidth: .infinity, minHeight: 90, alignment: .topLeading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-                } else {
-                    TextEditor(text: $draftAgents)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .frame(minHeight: 150, maxHeight: 240)
-                        .padding(4)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
-                }
-            }
-            .padding(13)
-            .surfaceCard(cornerRadius: 13)
         }
+    }
+
+    private var coreSettings: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("核心运行参数").font(.system(size: 16, weight: .semibold))
+                Spacer()
+                Text("TOML").font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.muted)
+            }
+            Text("修改后同步作用于 Codex Desktop 与 CLI").foregroundStyle(theme.muted)
+            Divider()
+            parameterLabel("默认模型", key: "model")
+            if snapshotMode {
+                Text(draftModel.isEmpty ? model.configSnapshot?.model ?? "—" : draftModel)
+            } else {
+                TextField("输入模型名称", text: $draftModel).textFieldStyle(.plain)
+                    .font(.system(size: 13, design: .monospaced)).padding(10)
+                    .background(theme.inset, in: RoundedRectangle(cornerRadius: 9))
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
+                ForEach(CodexConfigService.commonModels, id: \.self) { value in
+                    Button { draftModel = value } label: {
+                        Text(value).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                    }.buttonStyle(ToolkitButton(theme: theme, filled: draftModel == value))
+                }
+            }
+            Divider()
+            parameterLabel("推理深度", key: "model_reasoning_effort")
+            HStack(spacing: 3) {
+                ForEach(CodexConfigService.reasoningEffortOptions, id: \.value) { opt in
+                    Button { draftEffort = opt.value } label: {
+                        Text(opt.value).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                    }.buttonStyle(ToolkitButton(theme: theme, filled: draftEffort.lowercased() == opt.value))
+                        .help(opt.label)
+                }
+            }
+            if let provider = model.configSnapshot?.modelProvider, !provider.isEmpty {
+                Divider()
+                parameterLabel("模型提供方", key: provider)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12)).padding(20)
+        .frame(maxWidth: .infinity, minHeight: 430, alignment: .topLeading).toolkitCard(theme)
+    }
+
+    private func parameterLabel(_ title: String, key: String) -> some View {
+        HStack {
+            Text(title).font(.system(size: 13, weight: .medium))
+            Spacer()
+            Text(key).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.muted)
+        }
+    }
+
+    private var serversPanel: some View {
+        let servers = model.configSnapshot?.mcpServers ?? []
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("MCP 服务器管理").font(.system(size: 16, weight: .semibold))
+            Text("共 \(servers.count) 个服务 · \(servers.filter(\.enabled).count) 个已启用").foregroundStyle(theme.muted)
+            Divider()
+            if servers.isEmpty { Text("未检测到 MCP 服务器配置").foregroundStyle(theme.muted) }
+            ForEach(servers) { srv in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(srv.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                            Text(srv.transport).font(.system(size: 10, design: .monospaced))
+                                .padding(.horizontal, 7).padding(.vertical, 3).background(theme.inset, in: Capsule())
+                        }
+                        Text(srv.target).font(.system(size: 11, design: .monospaced)).foregroundStyle(theme.muted)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    Spacer(minLength: 0)
+                    if snapshotMode {
+                        Capsule().fill(srv.enabled ? theme.accent : theme.inset).frame(width: 32, height: 18)
+                            .overlay(alignment: srv.enabled ? .trailing : .leading) {
+                                Circle().fill(srv.enabled ? theme.onAccent : theme.muted).padding(2)
+                            }
+                    } else {
+                        Toggle(srv.name, isOn: Binding(
+                            get: { srv.enabled }, set: { model.setMcpServerEnabled(srv.name, enabled: $0) }
+                        )).labelsHidden().toggleStyle(.switch).tint(theme.accent).controlSize(.small)
+                    }
+                }
+                Divider()
+            }
+            Spacer(minLength: 0)
+            Text("开关即时保存至 config.toml · [mcp_servers]").foregroundStyle(theme.muted)
+        }
+        .font(.system(size: 12)).padding(20)
+        .frame(maxWidth: .infinity, minHeight: 430, alignment: .topLeading).toolkitCard(theme)
+    }
+
+    private var agentsEditor: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("全局 AGENTS.md 规则 · \(draftAgents.count) 字符 · 约 \(draftAgents.count / 3) tokens").font(.headline)
+            HStack(spacing: 6) {
+                Text("追加模板")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                ForEach(CodexConfigService.agentsPresets) { preset in
+                    Button("+ \(preset.title)") {
+                        if !draftAgents.contains(preset.snippet.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                            draftAgents += preset.snippet
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help(preset.subtitle)
+                }
+            }
+
+            if snapshotMode {
+                Text(draftAgents.isEmpty ? "（当前全局 AGENTS.md 为空）" : String(draftAgents.prefix(420)))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .padding(9)
+                    .frame(maxWidth: .infinity, minHeight: 90, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+            } else {
+                TextEditor(text: $draftAgents)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(minHeight: 350)
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+            }
+        }
+        .padding(20).toolkitCard(theme)
     }
 }
 
@@ -1184,12 +1090,11 @@ struct ConfigCenterPaneView: View {
 
 struct HealthCheckPaneView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
     var onNavigate: (DashboardViewMode) -> Void
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
-    private var accent: Color { model.activeSkin.accentColor }
-    private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
-
+    private var theme: ToolkitTheme { ToolkitTheme(skin: model.activeSkin, scheme: colorScheme) }
     var body: some View {
         Group {
             if snapshotMode {
@@ -1206,122 +1111,98 @@ struct HealthCheckPaneView: View {
         }
     }
 
+    @State private var exportError: String?
+
     private var healthContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let rep = model.healthReport {
-                let scoreColor: Color = rep.score >= 90 ? .green : (rep.score >= 70 ? amber : .red)
-                HStack(spacing: 14) {
-                    ZStack {
-                        RadarSweepRing(color: scoreColor, size: 70)
-                        CockpitEnergyRing(
-                            percentage: rep.score,
-                            label: "健康分",
-                            accent: scoreColor,
-                            secondaryAccent: scoreColor.opacity(0.72),
-                            size: 56,
-                            lineWidth: 5.5
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(rep.overallStatusText)
-                            .font(.system(size: 16, weight: .bold))
-                        Text("体检时间：\(AppFormat.time(rep.checkedAt)) · 共检查 \(rep.items.count) 项运行与目录状态")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    Button(action: { model.runHealthCheck() }) {
-                        Label(model.healthChecking ? "体检中…" : "重新体检", systemImage: "stethoscope")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
-                    .disabled(model.healthChecking)
-                }
-                .padding(15)
-                .surfaceCard(cornerRadius: 16, highlighted: rep.issueCount > 0, tint: rep.issueCount > 0 ? .red : accent)
-                .lumoStagger(index: 0)
-
-                if let status = model.healthActionStatus {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.green)
-                        Text(status)
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .surfaceCard(cornerRadius: 10, highlighted: true, tint: .green)
-                }
-
-                VStack(spacing: 8) {
-                    ForEach(rep.items) { item in
-                        healthItemRow(item)
-                    }
+        VStack(alignment: .leading, spacing: 16) {
+            if let report = model.healthReport {
+                healthOverview(report)
+                if let status = model.healthActionStatus { Text(status).foregroundStyle(theme.muted) }
+                if let exportError { Text(exportError).foregroundStyle(CodexPalette.crimson(colorScheme)) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 3), spacing: 16) {
+                    ForEach(report.items) { item in healthItemRow(item) }
                 }
             } else {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("正在执行 1 秒全项体检（进程 / 锁文件 / Worktree / 账号同步 / 缓存）…")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 220)
+                ProgressView("正在检查本地运行环境…").frame(maxWidth: .infinity, minHeight: 220)
             }
         }
     }
 
-    private func healthItemRow(_ item: HealthCheckItem) -> some View {
-        let color: Color = item.severity == .ok ? .green : (item.severity == .warning ? amber : .red)
-        let icon: String = item.severity == .ok ? "checkmark.circle.fill"
-            : (item.severity == .warning ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
-
-        return HStack(spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 2.5) {
-                Text(item.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(item.detail)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func healthOverview(_ report: CodexHealthReport) -> some View {
+        HStack(spacing: 18) {
+            ZStack {
+                Circle().stroke(theme.inset, lineWidth: 6)
+                Circle().trim(from: 0, to: CGFloat(report.score) / 100)
+                    .stroke(theme.accent, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(report.score)").font(.system(size: 22, weight: .semibold))
+            }.frame(width: 66, height: 66)
+            VStack(alignment: .leading, spacing: 9) {
+                Text("\(report.score) 分 · \(report.overallStatusText)").font(.system(size: 19, weight: .semibold))
+                Text("已检查 \(report.items.count) 项 · \(report.warningCount) 项可优化 · \(report.issueCount) 项待处理 · 上次检测 \(AppFormat.time(report.checkedAt))")
+                    .font(.system(size: 12)).foregroundStyle(theme.muted)
             }
-
-            Spacer(minLength: 8)
-
-            if let label = item.fixLabel {
-                Button(label) {
-                    switch item.fixKind {
-                    case .jumpToCleaner: onNavigate(.cleaner)
-                    case .jumpToAccounts: onNavigate(.poolGrid)
-                    default: model.applyHealthFix(item.fixKind)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(color)
-                .controlSize(.small)
-                .fixedSize()
-            } else {
-                Text("正常")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.green)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.green.opacity(0.12)))
-            }
+            Spacer(minLength: 0)
+            Button("导出诊断报告") { exportReport(report) }.buttonStyle(ToolkitButton(theme: theme))
+            Button(model.healthChecking ? "体检中…" : "一键全面体检") { model.runHealthCheck() }
+                .buttonStyle(ToolkitButton(theme: theme, filled: true)).disabled(model.healthChecking)
         }
-        .padding(12)
-        .surfaceCard(cornerRadius: 14, highlighted: item.severity == .issue, tint: item.severity == .issue ? .red : nil)
-        .lumoCardHover(cornerRadius: 14, tint: color)
+        .padding(20).toolkitCard(theme)
+    }
+
+    private func exportReport(_ report: CodexHealthReport) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "Codex 诊断报告.txt"
+        panel.message = "报告包含本地账号与运行环境信息，请妥善保管。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportError = nil
+        let summary = "Codex 系统体检 · \(report.checkedAt.formatted()) · \(report.score) 分"
+        let lines = report.items.map { "[\(statusText($0.severity))] \($0.title)\n\($0.detail)" }
+        do { try ([summary] + lines).joined(separator: "\n\n").write(to: url, atomically: true, encoding: .utf8) }
+        catch { exportError = "导出失败：\(error.localizedDescription)" }
+    }
+
+    private func statusText(_ severity: HealthSeverity) -> String {
+        switch severity {
+        case .ok: return "正常"
+        case .warning: return "可优化"
+        case .issue: return "待处理"
+        }
+    }
+
+    private func healthItemRow(_ item: HealthCheckItem) -> some View {
+        let color = item.severity == .ok ? CodexPalette.emerald(colorScheme)
+            : (item.severity == .issue ? CodexPalette.crimson(colorScheme) : theme.ink)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(item.title).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text(statusText(item.severity)).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(color).padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(color.opacity(0.1), in: Capsule()).fixedSize()
+            }
+            Text(item.detail).font(.system(size: 12)).foregroundStyle(theme.muted)
+                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Divider()
+            HStack {
+                Label(item.severity == .ok ? "检查通过" : "建议处理", systemImage: item.severity == .ok ? "checkmark.circle" : "exclamationmark.circle")
+                    .font(.system(size: 11)).foregroundStyle(theme.muted)
+                Spacer(minLength: 0)
+                if let label = item.fixLabel {
+                    Button(label) {
+                        switch item.fixKind {
+                        case .jumpToCleaner: onNavigate(.cleaner)
+                        case .jumpToAccounts: onNavigate(.poolGrid)
+                        default: model.applyHealthFix(item.fixKind)
+                        }
+                    }.buttonStyle(ToolkitButton(theme: theme, filled: true)).disabled(model.healthChecking)
+                }
+            }.frame(minHeight: 30)
+        }
+        .padding(18).frame(maxWidth: .infinity, minHeight: 186, alignment: .topLeading)
+        .toolkitCard(theme, selected: item.severity != .ok)
     }
 }
 
@@ -1333,555 +1214,202 @@ struct DesktopSettingsPaneView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lumoSnapshotMode) private var snapshotMode
 
-    private var accent: Color { model.activeSkin.accentColor }
-    private let amber = Color(red: 0.92, green: 0.58, blue: 0.12)
+    private var accent: Color { model.activeSkin.id == "classic" ? CodexPalette.primaryInk(colorScheme) : model.activeSkin.accentColor }
+    private var muted: Color { CodexPalette.mutedText(colorScheme) }
 
     var body: some View {
         Group {
-            if snapshotMode {
-                settingsContent
-                    .padding(16)
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    settingsContent
-                        .padding(16)
-                }
-            }
+            if snapshotMode { settingsContent } else { ScrollView { settingsContent } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var settingsContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 1. 外观与一键换肤（6 张主题预览卡片铺满横排）
-            appearanceAndSkinCard
-
-            // 2. 双列核心自动化卡片（免重启无感切号 + 每日定时自动唤醒）
-            HStack(alignment: .top, spacing: 12) {
-                seamlessAutomationCard
-                    .frame(maxWidth: .infinity, alignment: .top)
-                dailyWakeUpCard
-                    .frame(maxWidth: .infinity, alignment: .top)
+        HStack(alignment: .top, spacing: 20) {
+            VStack(spacing: 20) {
+                section("常规与交互") {
+                    setting("开机自动启动", "登录后自动启动并驻留菜单栏", model.loginItemEnabled, model.setLoginItem)
+                    setting("全局唤起快捷键 ⌘⇧C", "在任意应用中呼出或收起账号面板", model.globalHotkeyEnabled, model.setGlobalHotkey)
+                    setting("自动检查客户端更新", "在后台下载并校验更新包", model.autoCheckUpdates, model.setAutoCheckUpdates)
+                    row("Codex CLI 终端环境", model.cliInfo.statusSummary) {
+                        Button(model.cliInfo.isInstalled ? "启动终端" : "安装指引") { model.openCodexCLI() }
+                    }
+                }
+                appearance
+                section("通知与普通切号") {
+                    setting("Tibo 全员重置提醒", "接收全员额度回满预告和生效通知", model.tiboRemindersEnabled, model.setTiboReminders)
+                    setting("低额度切号提醒", "当前账号剩余不超过 10% 时通知", model.lowQuotaAlertsEnabled, model.setLowQuotaAlerts)
+                    setting("普通模式切号后自动重启桌面端", "仅在未启用无感通道时生效", model.autoRestart, model.setAutoRestart)
+                }
             }
-
-            // 3. 双列系统集成与提醒更新卡片（全部清晰展开，无需折叠隐藏）
-            HStack(alignment: .top, spacing: 12) {
-                systemAndCliCard
-                    .frame(maxWidth: .infinity, alignment: .top)
-                alertsAndUpdateCard
-                    .frame(maxWidth: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity)
+            VStack(spacing: 20) {
+                automation
+                about
             }
+            .frame(maxWidth: .infinity)
         }
+        .font(.system(size: 12))
+        .foregroundStyle(CodexPalette.primaryInk(colorScheme))
+        .buttonStyle(PreferencePill())
+        .padding(.horizontal, 28).padding(.vertical, 20)
     }
 
-    // MARK: Section 1 — Appearance & 6-Theme Gallery
-
-    private var appearanceAndSkinCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "paintpalette.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 28, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(accent.opacity(0.14)))
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("外观与一键换肤")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("当前：\(model.activeSkin.name)（\(model.activeSkin.subtitle)）· 菜单栏与主窗口实时同步，零重启生效")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 8)
-
-                if let onOpenSkinStore {
-                    Button(action: onOpenSkinStore) {
-                        Label("皮肤商店（+\(model.storeCatalogSkins.count)套）", systemImage: "arrow.down.circle.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
-                }
-
-                HStack(spacing: 2) {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        let sel = model.appearanceMode == mode
-                        Button(action: { model.setAppearanceMode(mode) }) {
-                            HStack(spacing: 4) {
-                                Image(systemName: mode.icon)
-                                    .font(.system(size: 10, weight: sel ? .semibold : .regular))
-                                Text(mode.title)
-                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
-                            }
-                            .foregroundStyle(sel ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
-                            .background(
-                                Capsule().fill(sel
-                                    ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
-                                    : Color.clear)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(2.5)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
-                .fixedSize()
+    private var appearance: some View {
+        section("外观与主题") {
+            HStack {
+                Text("客户端外观模式").fontWeight(.medium)
+                Spacer()
+                segments(AppAppearanceMode.allCases, model.appearanceMode, title: { $0.title }, select: model.setAppearanceMode)
             }
-
-            HStack(spacing: 9) {
+            let current = model.codexDesktopTheme
+            row("Codex 桌面端当前皮肤", "\(current.matchedPackName ?? current.codeThemeId)（\(current.appearanceTheme)）") {
+                if let onOpenSkinStore { Button("前往皮肤中心 →", action: onOpenSkinStore) }
+            }
+            HStack {
+                Text("客户端皮肤 · \(model.activeSkin.name)")
+                Spacer()
                 ForEach(model.allInstalledSkins.prefix(6)) { skin in
-                    let sel = model.activeSkin.id == skin.id
-                    Button(action: {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            model.selectSkin(skin)
-                        }
-                    }) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ZStack(alignment: .topTrailing) {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(skin.swatchGradient)
-                                    .frame(height: 30)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6)
-                                    )
-                                if sel {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
-                                        .padding(4)
+                    Button { model.selectSkin(skin) } label: {
+                        Circle().fill(skin.swatchGradient).frame(width: 21, height: 21)
+                            .overlay {
+                                if model.activeSkin.id == skin.id {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).shadow(radius: 2)
                                 }
                             }
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(skin.name)
-                                    .font(.system(size: 11, weight: sel ? .bold : .semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(skin.subtitle)
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(sel
-                                    ? skin.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.03))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(sel ? skin.accentColor : Color.primary.opacity(0.08), lineWidth: sel ? 1.5 : 0.6)
-                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).help(skin.name).accessibilityLabel(skin.name)
                 }
             }
         }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14)
     }
 
-    // MARK: Section 2A — Seamless Hot Switch & Auto Relay
-
-    private var seamlessAutomationCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "bolt.horizontal.circle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(model.isSeamlessHotSwitchActive ? Color.green : accent)
-                    .frame(width: 28, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill((model.isSeamlessHotSwitchActive ? Color.green : accent).opacity(0.14)))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("免重启无感切号")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("首次开启需重启一次 Codex，接入后零重启切号并支持自动调度")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 6)
-                settingsToggle(isOn: Binding(get: { model.seamlessModeEnabled }, set: { model.setSeamlessModeEnabled($0) }))
-            }
-
-            Divider().overlay(Color.primary.opacity(0.06))
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("调度策略")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+    private var automation: some View {
+        section("无感切号与自动接力") {
+            setting("启用免重启无感通道", "首次接入需重启一次 Codex 桌面端", model.seamlessModeEnabled) { model.setSeamlessModeEnabled($0) }
+            if model.seamlessModeEnabled {
+                HStack {
+                    Text(model.autoRelayStatusText ?? (model.isSeamlessHotSwitchActive ? "已接入 127.0.0.1:\(model.seamlessEngine.port)" : "尚未连接桌面端"))
+                        .font(.caption).foregroundStyle(muted)
                     Spacer()
-                    HStack(spacing: 3) {
-                        ForEach(AutoRelayStrategy.allCases, id: \.self) { strat in
-                            let sel = model.autoRelayStrategy == strat
-                            Button(action: { model.setAutoRelayStrategy(strat) }) {
-                                Text(strat.title)
-                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
-                                    .foregroundStyle(sel ? Color.white : Color.primary.opacity(0.8))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3.5)
-                                    .background(Capsule().fill(sel ? Color.green : Color.primary.opacity(0.065)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    if !model.isSeamlessHotSwitchActive { Button("立即接入") { model.setSeamlessModeEnabled(true) } }
                 }
-
-                Text(model.autoRelayStrategy.shortHint)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(model.isSeamlessHotSwitchActive ? Color.green : (model.seamlessModeEnabled ? amber : Color.secondary.opacity(0.4)))
-                        .frame(width: 6.5, height: 6.5)
-                    Text(model.autoRelayStatusText
-                         ?? (model.isSeamlessHotSwitchActive
-                             ? "已接入 127.0.0.1:\(model.seamlessEngine.port) · 防风控限频守护中"
-                             : (model.seamlessModeEnabled ? "尚未连接桌面端 · 点击右侧接入（会重启一次 Codex）" : "未开启无感通道，当前采用常规切号模式")))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    if model.seamlessModeEnabled && !model.isSeamlessHotSwitchActive {
-                        Button("立即接入") { model.setSeamlessModeEnabled(true) }
-                            .buttonStyle(.borderedProminent)
-                            .tint(accent)
-                            .controlSize(.small)
-                    }
-                }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
             }
-            .opacity(model.seamlessModeEnabled ? 1.0 : 0.65)
-        }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14)
-    }
-
-    // MARK: Section 2B — Daily Scheduled Wake-Up
-
-    private var dailyWakeUpCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Image(systemName: "alarm.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(model.dailyWakeUpEnabled ? amber : .secondary)
-                    .frame(width: 28, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill((model.dailyWakeUpEnabled ? amber : Color.secondary).opacity(0.14)))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("每日定时自动唤醒")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(model.dailyWakeUpEnabled
-                         ? "每天 \(model.dailyWakeUpTimeFormatted) 轻触额度 · 下次 \(model.nextWakeUpLabel)"
-                         : "按设定时刻提前启动 5 小时窗口倒计时并提醒使用")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("默认接力策略").fontWeight(.medium)
+                    Spacer()
+                    segments(AutoRelayStrategy.allCases, model.autoRelayStrategy, title: { $0.title }, select: model.setAutoRelayStrategy)
                 }
-
-                Spacer(minLength: 6)
-                settingsToggle(isOn: Binding(get: { model.dailyWakeUpEnabled }, set: { model.setDailyWakeUpEnabled($0) }))
+                Text(model.autoRelayStrategy.shortHint).font(.caption).foregroundStyle(muted)
             }
-
-            Divider().overlay(Color.primary.opacity(0.06))
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    Text("唤醒时间")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    let presets: [(id: String, h: Int, m: Int)] = [("07:00", 7, 0), ("08:00", 8, 0), ("09:00", 9, 0)]
-                    ForEach(presets, id: \.id) { preset in
-                        let sel = model.dailyWakeUpHour == preset.h && model.dailyWakeUpMinute == preset.m
-                        Button(action: { model.setDailyWakeUpTime(hour: preset.h, minute: preset.m) }) {
-                            Text(preset.id)
-                                .font(.system(size: 10.5, weight: sel ? .semibold : .regular, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(sel ? Color.white : Color.primary.opacity(0.8))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
-                                .background(Capsule().fill(sel ? amber : Color.primary.opacity(0.065)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if snapshotMode {
-                        Text(model.dailyWakeUpTimeFormatted)
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.07)))
-                    } else {
-                        Menu {
-                            ForEach(0..<24, id: \.self) { hour in
-                                ForEach([0, 30], id: \.self) { minute in
-                                    let tLabel = String(format: "%02d:%02d", hour, minute)
-                                    Button(action: { model.setDailyWakeUpTime(hour: hour, minute: minute) }) {
-                                        Text(model.dailyWakeUpHour == hour && model.dailyWakeUpMinute == minute ? "✓ \(tLabel)" : tLabel)
-                                    }
-                                }
+            row("每日定时自动唤醒", model.dailyWakeUpEnabled ? "下次唤醒 · \(model.nextWakeUpLabel)" : "提前启动 5 小时额度窗口") {
+                if snapshotMode { Text(model.dailyWakeUpTimeFormatted) } else {
+                    Menu(model.dailyWakeUpTimeFormatted) {
+                        ForEach(0..<24, id: \.self) { hour in
+                            ForEach([0, 30], id: \.self) { minute in
+                                Button(String(format: "%02d:%02d", hour, minute)) { model.setDailyWakeUpTime(hour: hour, minute: minute) }
                             }
-                        } label: {
-                            HStack(spacing: 3) {
-                                Text(model.dailyWakeUpTimeFormatted)
-                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                    .monospacedDigit()
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(Color.primary.opacity(0.07)))
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                    }
+                    }.frame(width: 76).accessibilityLabel("唤醒时间")
                 }
-
-                HStack(spacing: 8) {
-                    HStack(spacing: 2) {
-                        ForEach(WakeUpTargetScope.allCases, id: \.self) { scope in
-                            let sel = model.dailyWakeUpScope == scope
-                            Button(action: { model.setDailyWakeUpScope(scope) }) {
-                                Text(scope.shortLabel)
-                                    .font(.system(size: 10.5, weight: sel ? .semibold : .regular))
-                                    .foregroundStyle(sel ? Color.primary : Color.secondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3.5)
-                                    .background(Capsule().fill(sel
-                                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.95))
-                                        : Color.clear))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(2)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-
-                    Spacer()
-
-                    Button(action: { model.triggerWakeUpNow() }) {
-                        Label(model.isWakingUp ? "唤醒中…" : "立即唤醒", systemImage: "bolt.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(amber)
-                    .controlSize(.small)
+                toggle("每日定时自动唤醒", model.dailyWakeUpEnabled, model.setDailyWakeUpEnabled)
+            }
+            HStack {
+                segments(WakeUpTargetScope.allCases, model.dailyWakeUpScope, title: { $0.shortLabel }, select: model.setDailyWakeUpScope)
+                Spacer()
+                Button(model.isWakingUp ? "唤醒中…" : "立即唤醒") { model.triggerWakeUpNow() }
                     .disabled(model.isWakingUp || model.accounts.isEmpty)
-                }
-
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(model.dailyWakeUpEnabled ? amber : Color.secondary.opacity(0.4))
-                        .frame(width: 6.5, height: 6.5)
-                    Text(model.dailyWakeUpLastStatus.map { "最近记录：\($0)" } ?? "暂未执行唤醒 · 点击上方按钮可随时立即测试")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(9)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.04)))
             }
-            .opacity(model.dailyWakeUpEnabled ? 1.0 : 0.65)
+            if let status = model.dailyWakeUpLastStatus { Text(status).foregroundStyle(muted).font(.caption) }
         }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14)
     }
 
-    // MARK: Section 3A — System Integration & CLI
-
-    private var systemAndCliCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "macwindow")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                Text("系统集成与终端")
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .padding(.bottom, 8)
-
-            desktopToggleRow(
-                icon: "power",
-                title: "登录时自动启动",
-                subtitle: "开机后静默常驻顶部菜单栏，持续守护号池与定时唤醒",
-                isOn: Binding(get: { model.loginItemEnabled }, set: { model.setLoginItem($0) })
-            )
-            rowDivider
-            desktopToggleRow(
-                icon: "command",
-                title: "全局快捷键 ⌘⇧C",
-                subtitle: "在任意应用界面一键呼出或收起账号面板",
-                isOn: Binding(get: { model.globalHotkeyEnabled }, set: { model.setGlobalHotkey($0) })
-            )
-            rowDivider
-            desktopToggleRow(
-                icon: "arrow.triangle.2.circlepath",
-                title: "普通模式切号后自动重启桌面端",
-                subtitle: "仅在未开启无感切号通道时生效，确保新凭据立即加载",
-                isOn: Binding(get: { model.autoRestart }, set: { model.setAutoRestart($0) })
-            )
-            rowDivider
-
-            HStack(spacing: 10) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("Codex CLI 终端环境")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(model.cliInfo.statusSummary)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Button(model.cliInfo.isInstalled ? "启动终端" : "安装指引") {
-                    model.openCodexCLI()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.top, 9)
-        }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14)
-    }
-
-    // MARK: Section 3B — Alerts & Software Update
-
-    private var alertsAndUpdateCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(amber)
-                Text("通知提醒与软件更新")
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .padding(.bottom, 8)
-
-            desktopToggleRow(
-                icon: "sparkles",
-                title: "Tibo 全员重置提醒",
-                subtitle: "官方发布全员回满预告或正式生效时推送系统通知",
-                isOn: Binding(get: { model.tiboRemindersEnabled }, set: { model.setTiboReminders($0) })
-            )
-            rowDivider
-            desktopToggleRow(
-                icon: "exclamationmark.triangle",
-                title: "低额度切号提醒",
-                subtitle: "当前账号剩余 ≤ 10% 时发送通知并推荐充裕备用号",
-                isOn: Binding(get: { model.lowQuotaAlertsEnabled }, set: { model.setLowQuotaAlerts($0) })
-            )
-            rowDivider
-            desktopToggleRow(
-                icon: "arrow.down.circle",
-                title: "后台自动检查更新",
-                subtitle: "静默拉取并校验签名更新包，点击或下次启动自动升级",
-                isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
-            )
-            rowDivider
-
-            HStack(spacing: 10) {
-                Image(systemName: "shippingbox")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text("软件版本 v\(UpdateService.currentVersion)")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text(model.updateStatusText ?? (model.readyUpdateVersion.map { "v\($0) 已下载校验完成" } ?? "当前已是最新版本"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
+    private var about: some View {
+        section("关于 Lumo CodexDeck") {
+            row("Lumo CodexDeck · v\(UpdateService.currentVersion)", model.updateStatusText ?? model.readyUpdateVersion.map { "v\($0) 已下载校验完成" } ?? "简光 lumofyi.com 出品") {
                 if model.readyUpdateVersion != nil {
                     Button("立即更新") { model.installReadyUpdateIfAvailable() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(accent)
-                        .controlSize(.small)
                 } else {
-                    Button(model.isCheckingUpdate ? "检查中…" : "检查更新") {
-                        model.checkForUpdates(userInitiated: true)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(model.isCheckingUpdate || model.isDownloadingUpdate)
+                    Button(model.isCheckingUpdate ? "检查中…" : "检查更新") { model.checkForUpdates(userInitiated: true) }
+                        .disabled(model.isCheckingUpdate || model.isDownloadingUpdate)
                 }
             }
-            .padding(.top, 9)
+            Label("登录令牌、账单统计与会话索引保存在本机。", systemImage: "lock.shield")
+                .foregroundStyle(muted).padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(CodexPalette.insetBg(colorScheme), in: RoundedRectangle(cornerRadius: 10))
+            HStack {
+                Text("macOS · SwiftUI").foregroundStyle(muted)
+                Spacer()
+                Button("官方网站") { model.openExternalURL("https://lumofyi.com") }
+                Button("GitHub 开源仓库") { model.openExternalURL("https://github.com/lumofyi/lumo-codex-deck") }
+            }.buttonStyle(.plain)
         }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14)
     }
 
-    // MARK: Shared Row Helpers
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text(title).font(.system(size: 16, weight: .semibold))
+            Rectangle().fill(CodexPalette.border(colorScheme)).frame(height: 1)
+            content()
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).surfaceCard(cornerRadius: 16)
+    }
 
-    private func desktopToggleRow(icon: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 24)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private func row<Content: View>(_ title: String, _ detail: String, @ViewBuilder control: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail).font(.system(size: 11)).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
-            settingsToggle(isOn: isOn)
+            Spacer(minLength: 0)
+            control()
         }
-        .padding(.vertical, 8)
     }
 
-    @ViewBuilder
-    private func settingsToggle(isOn: Binding<Bool>) -> some View {
+    private func setting(_ title: String, _ detail: String, _ value: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        row(title, detail) { toggle(title, value, set) }
+    }
+
+    @ViewBuilder private func toggle(_ title: String, _ value: Bool, _ set: @escaping (Bool) -> Void) -> some View {
         if snapshotMode {
-            Text(isOn.wrappedValue ? "开" : "关")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(isOn.wrappedValue ? Color.white : Color.secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(isOn.wrappedValue ? accent : Color.primary.opacity(0.09)))
+            Capsule().fill(value ? accent : CodexPalette.sidebarSelectedBg(colorScheme)).frame(width: 34, height: 20)
+                .overlay(alignment: value ? .trailing : .leading) { Circle().fill(value ? CodexPalette.onPrimary(colorScheme) : .white).padding(2) }
         } else {
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
+            Toggle(title, isOn: Binding(get: { value }, set: set)).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(accent)
         }
     }
 
-    private var rowDivider: some View {
-        Divider().overlay(Color.primary.opacity(0.06))
+    private func segments<T: Hashable>(_ items: [T], _ selected: T, title: @escaping (T) -> String, select: @escaping (T) -> Void) -> some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                Button(title(item)) { select(item) }
+                    .buttonStyle(PreferencePill(selected: selected == item, segment: true))
+                    .accessibilityAddTraits(item == selected ? .isSelected : [])
+            }
+        }.padding(3).background(CodexPalette.insetBg(colorScheme), in: Capsule())
     }
 }
 
-// MARK: - 6. 皮肤中心与可下载皮肤商店（内置 6 套 + 云端 8 套免费皮肤包一键下载安装 + 自定义壁纸 + 导入/导出）
+private struct PreferencePill: ButtonStyle {
+    var selected = false
+    var segment = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: segment ? 11 : 12, weight: .medium))
+            .lineLimit(1).fixedSize()
+            .foregroundStyle(selected ? CodexPalette.onPrimary(scheme) : CodexPalette.primaryInk(scheme))
+            .padding(.horizontal, segment ? 9 : 13).padding(.vertical, 6)
+            .background(selected ? CodexPalette.primaryInk(scheme) : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(segment || selected ? .clear : CodexPalette.border(scheme)))
+            .contentShape(Capsule())
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.65 : 1)
+    }
+}
+
+// MARK: - 皮肤中心
 
 struct SkinCenterPaneView: View {
     @ObservedObject var model: AppModel
@@ -1894,7 +1422,7 @@ struct SkinCenterPaneView: View {
     @State private var importV1Name: String = ""
     @State private var importV1Code: String = ""
 
-    private var accent: Color { model.activeSkin.accentColor }
+    private var accent: Color { model.activeSkin.id == "classic" ? CodexPalette.primaryInk(colorScheme) : model.activeSkin.accentColor }
     private let categories = ["全部", "极客暗黑", "治愈浅色", "国风雅韵"]
 
     private var filteredStoreSkins: [SkinPackage] {
@@ -1911,29 +1439,7 @@ struct SkinCenterPaneView: View {
 
     var body: some View {
         Group {
-            if snapshotMode {
-                VStack(alignment: .leading, spacing: 12) {
-                    skinModeSwitcherBar
-                    if activeTab == 0 {
-                        codexSkinsCenterContent
-                    } else {
-                        skinCenterContent
-                    }
-                }
-                .padding(16)
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        skinModeSwitcherBar
-                        if activeTab == 0 {
-                            codexSkinsCenterContent
-                        } else {
-                            skinCenterContent
-                        }
-                    }
-                    .padding(16)
-                }
-            }
+            if snapshotMode { content } else { ScrollView { content } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -1944,52 +1450,31 @@ struct SkinCenterPaneView: View {
         }
     }
 
-    private var skinModeSwitcherBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 3) {
-                Button(action: { activeTab = 0 }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles.rectangle.stack.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("GPT Codex 官方皮肤")
-                            .font(.system(size: 11.5, weight: activeTab == 0 ? .semibold : .medium))
-                    }
-                    .foregroundStyle(activeTab == 0 ? Color.white : Color.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(activeTab == 0 ? accent : Color.clear))
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    Button("GPT Codex 桌面皮肤") { activeTab = 0 }
+                        .buttonStyle(PreferencePill(selected: activeTab == 0, segment: true))
+                        .accessibilityAddTraits(activeTab == 0 ? .isSelected : [])
+                    Button("本客户端皮肤") { activeTab = 1 }
+                        .buttonStyle(PreferencePill(selected: activeTab == 1, segment: true))
+                        .accessibilityAddTraits(activeTab == 1 ? .isSelected : [])
+                }.padding(3).background(CodexPalette.insetBg(colorScheme), in: Capsule())
+                Spacer(minLength: 0)
+                if activeTab == 0 {
+                    Button("导入 codex-theme-v1 口令") { showImportV1Sheet.toggle() }
+                    Button("恢复官方默认") { model.resetCodexDesktopThemeToDefault() }
+                    Button("重启 Codex 生效") { model.restartCodexDesktopForSkin() }
+                        .buttonStyle(PreferencePill(selected: true))
                 }
-                .buttonStyle(.plain)
-
-                Button(action: { activeTab = 1 }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "macwindow")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("本工具外观皮肤")
-                            .font(.system(size: 11.5, weight: activeTab == 1 ? .semibold : .medium))
-                    }
-                    .foregroundStyle(activeTab == 1 ? Color.white : Color.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(activeTab == 1 ? accent : Color.clear))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(3)
-            .background(Capsule().fill(Color.primary.opacity(0.065)))
-
-            Spacer()
-
-            Text(activeTab == 0
-                 ? "官方 config.toml [desktop] + codex-theme-v1 协议 · 零改包、零封号风险"
-                 : "支持自选毛玻璃壁纸与 .lumoskin.json 皮肤包")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            }.buttonStyle(PreferencePill())
+            if activeTab == 0 { codexSkinsCenterContent } else { skinCenterContent }
         }
+        .padding(.horizontal, 28).padding(.vertical, 16)
     }
 
-    // MARK: - Tab 0: Official GPT Codex Desktop Skins Store
+    private let themeColumns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 3)
 
     private var codexSkinsCenterContent: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -2000,40 +1485,14 @@ struct SkinCenterPaneView: View {
             }
 
             if let status = model.codexSkinStatus {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.green)
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .surfaceCard(cornerRadius: 10, highlighted: true, tint: .green)
+                Text(status).font(.callout).foregroundStyle(CodexPalette.mutedText(colorScheme))
             }
-
-            // 已安装 Codex 皮肤（内置 6 套 + 已下载/导入）
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Label("已安装 Codex 皮肤（\(model.allInstalledCodexPacks.count) 套）", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text("点「应用到 Codex」写入官方配置，或点「口令」在 Codex 设置→外观→导入直接粘贴")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-
-                let cols = [GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 10)]
-                LazyVGrid(columns: cols, spacing: 10) {
-                    ForEach(model.allInstalledCodexPacks) { pack in
-                        codexThemePackCard(pack: pack, isStoreCard: false)
-                    }
+            LazyVGrid(columns: themeColumns, spacing: 16) {
+                ForEach(model.allInstalledCodexPacks) { pack in
+                    codexThemePackCard(pack: pack, isStoreCard: false)
                 }
             }
 
-            // 云端精选 Codex 皮肤商店（免费下载安装）
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
                     Label("GPT Codex 精选皮肤商店（免费下载安装）", systemImage: "bag.fill")
@@ -2069,8 +1528,7 @@ struct SkinCenterPaneView: View {
                     .disabled(model.codexSkinCatalogLoading)
                 }
 
-                let storeCols = [GridItem(.adaptive(minimum: 205, maximum: 280), spacing: 10)]
-                LazyVGrid(columns: storeCols, spacing: 10) {
+                LazyVGrid(columns: themeColumns, spacing: 16) {
                     ForEach(filteredCodexStorePacks) { pack in
                         codexThemePackCard(pack: pack, isStoreCard: true)
                     }
@@ -2080,74 +1538,22 @@ struct SkinCenterPaneView: View {
     }
 
     private var codexCurrentThemeHeroCard: some View {
-        let cur = model.codexDesktopTheme
-        let curPack = cur.matchedPackId.flatMap { id in model.allInstalledCodexPacks.first(where: { $0.id == id }) }
-            ?? CodexThemePack(
-                id: "current", name: cur.matchedPackName ?? "当前 Codex 外观", subtitle: "",
-                category: "", author: "", version: "1.0",
-                variant: cur.appearanceTheme == "light" ? "light" : "dark",
-                codeThemeId: cur.codeThemeId,
-                accent: cur.accent ?? "#339CFF",
-                surface: cur.surface ?? (cur.appearanceTheme == "light" ? "#FFFFFF" : "#181818"),
-                ink: cur.ink ?? (cur.appearanceTheme == "light" ? "#1A1C1F" : "#FFFFFF"),
-                contrast: 58, opaqueWindows: true,
-                diffAdded: "#40C977", diffRemoved: "#FA423E", skill: "#AD7BF9",
-                badgeText: nil, downloadUrl: nil
-            )
-
-        return HStack(spacing: 14) {
-            MiniCodexPreview(pack: curPack)
-                .frame(width: 152, height: 90)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(cur.matchedPackName ?? "Codex 官方当前配置")
-                        .font(.system(size: 15.5, weight: .bold))
-                    Text("代码高亮: \(cur.codeThemeId)")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(accent.opacity(0.14)))
-                    Text(cur.appearanceTheme == "light" ? "浅色" : (cur.appearanceTheme == "dark" ? "暗黑" : "跟随系统"))
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                }
-
-                Text("直接管理你本机 ChatGPT / Codex 桌面端的官方界面与代码配色（~/.codex/config.toml），写前自动备份。")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 8) {
-                    Button(action: { model.restartCodexDesktopForSkin() }) {
-                        Label("重启 Codex 立即生效", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .controlSize(.small)
-
-                    Button(action: { withAnimation(.easeOut(duration: 0.15)) { showImportV1Sheet.toggle() } }) {
-                        Label("导入 codex-theme-v1 口令", systemImage: "square.and.arrow.down")
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("恢复官方默认") { model.resetCodexDesktopThemeToDefault() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
-                .padding(.top, 2)
-            }
-
-            Spacer(minLength: 0)
+        let current = model.codexDesktopTheme
+        return HStack(spacing: 10) {
+            Circle().fill(CodexPalette.emerald(colorScheme)).frame(width: 8, height: 8)
+            Text("当前 Codex 桌面端：\(current.matchedPackName ?? current.codeThemeId)")
+                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                .help("代码高亮：\(current.codeThemeId)")
+            Text(current.appearanceTheme).font(.system(size: 11, design: .monospaced))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(CodexPalette.cardBg(colorScheme), in: Capsule())
+            Spacer()
+            Label("写入前备份已有配置 · config.toml.codexdeck.bak", systemImage: "shield")
+                .font(.system(size: 11)).foregroundStyle(CodexPalette.mutedText(colorScheme))
         }
-        .padding(14)
-        .surfaceCard(cornerRadius: 14, highlighted: true, tint: accent)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(CodexPalette.insetBg(colorScheme), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(CodexPalette.border(colorScheme)))
     }
 
     private var codexImportV1Card: some View {
@@ -2190,91 +1596,42 @@ struct SkinCenterPaneView: View {
         let isInstalled = model.isCodexPackInstalled(pack.id)
         let isDownloading = model.downloadingCodexPackId == pack.id
 
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
-                MiniCodexPreview(pack: pack)
-                    .frame(height: 88)
-                if isApplied {
-                    Label("Codex 已应用", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(pack.accentColor))
-                        .padding(6)
-                } else if let badge = pack.badgeText {
-                    Text(badge)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.50)))
-                        .padding(6)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(pack.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text(pack.isDark ? "暗黑" : "浅色")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.06)))
-                }
-                Text(pack.subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
+        return VStack(alignment: .leading, spacing: 12) {
+            MiniCodexPreview(pack: pack).frame(height: 118).accessibilityHidden(true)
             HStack(spacing: 5) {
-                if isInstalled {
-                    Button(action: { model.applyCodexDesktopPack(pack) }) {
-                        Text(isApplied ? "重新写入 Codex" : "应用到 Codex")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(pack.accentColor)
-                    .controlSize(.small)
-                } else {
-                    Button(action: { model.downloadAndApplyCodexPack(pack, applyNow: true) }) {
-                        Label(isDownloading ? "下载中…" : "下载并安装", systemImage: "arrow.down.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(pack.accentColor)
-                    .controlSize(.small)
-                    .disabled(isDownloading)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(pack.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(pack.subtitle)
+                    Text("\(pack.surface) · \(pack.ink) · \(pack.accent)")
+                        .font(.system(size: 11, design: .monospaced)).lineLimit(1).minimumScaleFactor(0.75)
+                        .foregroundStyle(CodexPalette.mutedText(colorScheme))
                 }
-
-                Button(action: { model.copyCodexThemeV1String(pack) }) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 10))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("复制官方 codex-theme-v1 口令（在 Codex 设置→外观→导入直接粘贴，零重启生效）")
-
-                if !isStoreCard && !pack.isBuiltIn {
-                    Button(action: { model.uninstallCodexCustomPack(pack) }) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 10))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("卸载该已下载皮肤包")
-                }
+                Spacer(minLength: 0)
+                Text(isApplied ? "当前使用中" : pack.variant)
+                    .font(.system(size: 10, weight: .medium)).fixedSize()
+                    .foregroundStyle(isApplied ? CodexPalette.emerald(colorScheme) : CodexPalette.mutedText(colorScheme))
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .background(isApplied ? CodexPalette.emeraldBg(colorScheme) : CodexPalette.insetBg(colorScheme), in: Capsule())
             }
+            Rectangle().fill(CodexPalette.border(colorScheme)).frame(height: 1)
+            HStack(spacing: 8) {
+                Button("导出主题口令") { model.copyCodexThemeV1String(pack) }
+                    .buttonStyle(.plain).font(.system(size: 11)).help("复制 codex-theme-v1 口令到剪贴板")
+                Spacer(minLength: 0)
+                if !isStoreCard && !pack.isBuiltIn {
+                    Button { model.uninstallCodexCustomPack(pack) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.plain).help("卸载皮肤包").accessibilityLabel("卸载皮肤包")
+                }
+                if isInstalled {
+                    Button(isApplied ? "已应用" : "应用") { model.applyCodexDesktopPack(pack) }
+                        .buttonStyle(PreferencePill(selected: !isApplied)).help(isApplied ? "重新写入 Codex" : "应用到 Codex")
+                } else {
+                    Button(isDownloading ? "下载中…" : "下载安装") { model.downloadAndApplyCodexPack(pack, applyNow: true) }
+                        .buttonStyle(PreferencePill(selected: true)).disabled(isDownloading)
+                }
+            }.lineLimit(1)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(cornerRadius: 15, highlighted: isApplied, tint: isApplied ? pack.accentColor : nil)
-        .lumoCardHover(cornerRadius: 15, tint: pack.accentColor)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(cornerRadius: 16, highlighted: isApplied)
     }
 
     private var skinCenterContent: some View {
@@ -2669,74 +2026,40 @@ private struct MiniWindowPreview: View {
     }
 }
 
-/// 真实还原 GPT Codex 桌面端效果的迷你预览图（展示 surface 底色、ink 文字色、accent 高亮按钮、diffAdded/diffRemoved 代码差异与 skill 技能标签色）
+/// 用主题包实际配色绘制侧栏和输入框，预览不受客户端当前外观影响。
 private struct MiniCodexPreview: View {
     let pack: CodexThemePack
 
     var body: some View {
-        ZStack {
-            pack.surfaceColor
-            HStack(spacing: 5) {
-                // 模拟 Codex 左侧线程列表
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 2.5) {
-                        Circle().fill(Color.red.opacity(0.8)).frame(width: 4, height: 4)
-                        Circle().fill(Color.yellow.opacity(0.8)).frame(width: 4, height: 4)
-                        Circle().fill(Color.green.opacity(0.8)).frame(width: 4, height: 4)
-                    }
-                    RoundedRectangle(cornerRadius: 2).fill(pack.accentColor.opacity(0.85)).frame(height: 5.5)
-                    RoundedRectangle(cornerRadius: 2).fill(pack.inkColor.opacity(0.22)).frame(height: 4)
-                    RoundedRectangle(cornerRadius: 2).fill(pack.inkColor.opacity(0.15)).frame(height: 4)
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 2).fill(pack.skillColor.opacity(0.7)).frame(width: 22, height: 4)
+        let line = pack.inkColor.opacity(0.10)
+        let accent = pack.id.hasPrefix("codex-default-") ? pack.inkColor : pack.accentColor
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    ForEach(0..<3) { _ in Circle().fill(pack.inkColor.opacity(0.18)).frame(width: 6, height: 6) }
                 }
-                .padding(5)
-                .frame(width: 38)
-                .background(pack.inkColor.opacity(pack.isDark ? 0.05 : 0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                // 模拟 Codex 对话 + 代码 Diff + Skill 徽标
-                VStack(alignment: .leading, spacing: 4.5) {
-                    // 用户气泡与技能标签
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 3).fill(pack.inkColor.opacity(0.75)).frame(width: 42, height: 5)
-                        RoundedRectangle(cornerRadius: 3).fill(pack.skillColor.opacity(0.85)).frame(width: 24, height: 5)
-                        Spacer()
-                    }
-                    // 代码块 + Diff 绿增红删
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffAddedColor).frame(width: 6, height: 4)
-                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffAddedColor.opacity(0.45)).frame(height: 4)
-                        }
-                        HStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffRemovedColor).frame(width: 6, height: 4)
-                            RoundedRectangle(cornerRadius: 1.5).fill(pack.diffRemovedColor.opacity(0.40)).frame(width: 56, height: 4)
-                        }
-                        RoundedRectangle(cornerRadius: 1.5).fill(pack.inkColor.opacity(0.24)).frame(width: 68, height: 3.5)
-                    }
-                    .padding(5)
-                    .background(pack.inkColor.opacity(pack.isDark ? 0.06 : 0.045))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                    Spacer(minLength: 0)
-
-                    // 底部输入框与发送高亮按钮
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 3).fill(pack.inkColor.opacity(0.10)).frame(height: 11)
-                        RoundedRectangle(cornerRadius: 3).fill(pack.accentColor).frame(width: 18, height: 11)
-                    }
-                }
-                .padding(.vertical, 2)
+                RoundedRectangle(cornerRadius: 4).fill(line).frame(height: 10)
+                RoundedRectangle(cornerRadius: 4).fill(line).frame(width: 38, height: 8)
+                RoundedRectangle(cornerRadius: 4).fill(line).frame(width: 32, height: 8)
+                Spacer()
             }
-            .padding(6)
+            .padding(8).frame(width: 62).background(pack.inkColor.opacity(0.035))
+            Rectangle().fill(line).frame(width: 1)
+            VStack(alignment: .leading, spacing: 6) {
+                RoundedRectangle(cornerRadius: 4).fill(accent).frame(maxWidth: 96).frame(height: 10)
+                RoundedRectangle(cornerRadius: 4).fill(line).frame(maxWidth: 144).frame(height: 8)
+                Spacer()
+                HStack(spacing: 3) {
+                    Text(">_ Ask Codex…").font(.system(size: 10, design: .monospaced)).lineLimit(1)
+                        .foregroundStyle(pack.inkColor.opacity(0.65))
+                    Spacer(minLength: 0)
+                    Circle().fill(accent).frame(width: 16, height: 16)
+                }
+                .padding(8).background(pack.inkColor.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(line))
+            }.padding(10)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(pack.accentColor.opacity(0.38), lineWidth: 0.9)
-        )
+        .background(pack.surfaceColor).clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(line))
     }
 }
-
-

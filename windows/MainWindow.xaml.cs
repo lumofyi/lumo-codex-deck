@@ -46,7 +46,6 @@ public sealed partial class MainWindow : Window
     private string _wideNavTab = "workbench"; // workbench | pool | analytics | settings
     private string _analyticsRange = "month"; // today | week | month
     private int _analyticsDailyWindow = 30;
-    private AppThemeSkin _themeSkin = AppThemeSkin.Classic;
     private SkinPackage _activeSkin = SkinStoreService.BuiltInSkins[0];
     private List<SkinPackage> _installedCustomSkins = new();
     private List<SkinPackage> _storeCatalogSkins = SkinStoreService.BundledStoreCatalog.ToList();
@@ -79,8 +78,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
 
-        // 严格遵循 Windows 11 Fluent 2 紧凑面板尺寸
-        AppWindow.Resize(new SizeInt32(420, 740));
+        RootGrid.ActualThemeChanged += (_, _) => RefreshDeckBrushes();
         ExtendsContentIntoTitleBar = true;
 
         try
@@ -105,10 +103,9 @@ public sealed partial class MainWindow : Window
         _settings = SettingsStore.Load();
         _usageMode = SettingsStore.ParseMode(_settings.UsageMode);
         _insightsTab = string.Equals(_settings.InsightsTab, "quota", StringComparison.OrdinalIgnoreCase) ? "quota" : "usage";
-        _isWideMode = _settings.WideDashboardMode;
+        _isWideMode = true;
         _installedCustomSkins = SkinStoreService.LoadInstalledCustomSkins();
         _activeSkin = SkinStoreService.ResolveActiveSkin(_settings.ThemeSkin);
-        _themeSkin = ThemeSkinCatalog.ParseSkin(_activeSkin.Id);
         _appearanceMode = ThemeSkinCatalog.ParseAppearance(_settings.AppearanceMode);
         _cliInfo = CodexService.DetectCodexCli();
 
@@ -130,7 +127,7 @@ public sealed partial class MainWindow : Window
         InitWakeUpControls();
         _suppressToggleEvents = false;
 
-        TrayIcon.LeftClickCommand = new SimpleCommand(ToggleWindowVisibility);
+        TrayIcon.LeftClickCommand = new SimpleCommand(ShowMainWindow);
 
         ApplyModeUI();
         ApplyInsightsTabUI();
@@ -151,6 +148,16 @@ public sealed partial class MainWindow : Window
         _localWatchTimer.Tick += (_, _) => _ = PollLocalExhaustionSignalAsync();
         _localWatchTimer.Start();
 
+        // 从任务栏恢复最小化窗口时回到主界面，普通焦点切换保留紧凑模式。
+        bool minimized = false;
+        AppWindow.Changed += (_, change) =>
+        {
+            if (!change.DidPresenterChange || AppWindow.Presenter is not OverlappedPresenter presenter) return;
+            var restored = minimized && presenter.State != OverlappedPresenterState.Minimized;
+            minimized = presenter.State == OverlappedPresenterState.Minimized;
+            if (restored && !_isWideMode) DispatcherQueue.TryEnqueue(ShowMainWindow);
+        };
+
         Closed += (_, _) =>
         {
             _wakeUpTimer.Stop();
@@ -167,12 +174,39 @@ public sealed partial class MainWindow : Window
             _ = CheckUpdatesAsync(userInitiated: false);
     }
 
-    private void ToggleWindowVisibility()
+    internal void StartInTray()
     {
+        // 先让托盘控件随可视树加载，期间不抢占输入焦点。
+        AppWindow.IsShownInSwitchers = false;
+        RootGrid.Loaded += HideAfterTrayLoaded;
+        AppWindow.Show(false);
+    }
+
+    private void HideAfterTrayLoaded(object sender, RoutedEventArgs e)
+    {
+        RootGrid.Loaded -= HideAfterTrayLoaded;
+        AppWindow.Hide();
+    }
+
+    internal void ShowMainWindow()
+    {
+        RootGrid.Loaded -= HideAfterTrayLoaded;
+        AppWindow.IsShownInSwitchers = true;
+        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized)
+            presenter.Restore();
+        if (!_isWideMode)
+        {
+            if (SettingsView.Visibility == Visibility.Visible) _wideNavTab = "settings";
+            _isWideMode = true;
+            SettingsBackBtn.Visibility = Visibility.Collapsed;
+            ApplyWindowLayoutMode(resizeWindow: true);
+            RenderAccounts(_accounts);
+        }
+        AppWindow.Show();
         Activate();
     }
 
-    private void OnTrayShowClicked(object sender, RoutedEventArgs e) => Activate();
+    private void OnTrayShowClicked(object sender, RoutedEventArgs e) => ShowMainWindow();
 
     private void OnQuitClicked(object sender, RoutedEventArgs e)
     {
@@ -185,8 +219,6 @@ public sealed partial class MainWindow : Window
     private void OnToggleWideModeClicked(object sender, RoutedEventArgs e)
     {
         _isWideMode = !_isWideMode;
-        _settings.WideDashboardMode = _isWideMode;
-        SettingsStore.Save(_settings);
         ApplyWindowLayoutMode(resizeWindow: true);
         RenderAccounts(_accounts);
     }
@@ -277,9 +309,7 @@ public sealed partial class MainWindow : Window
 
     private void OnNavSettingsClicked(object sender, RoutedEventArgs e)
     {
-        _wideNavTab = "settings";
         OnOpenSettingsClicked(sender, e);
-        RefreshWideSidebarSelection();
     }
 
     private void RefreshWideSidebarSelection()
@@ -322,7 +352,6 @@ public sealed partial class MainWindow : Window
     private void SelectSkinPackage(SkinPackage skin)
     {
         _activeSkin = skin;
-        _themeSkin = ThemeSkinCatalog.ParseSkin(skin.Id);
         _settings.ThemeSkin = skin.Id;
         SettingsStore.Save(_settings);
         ApplyThemeAndSkin();
@@ -358,6 +387,32 @@ public sealed partial class MainWindow : Window
     private void OnAppearanceLightClicked(object sender, RoutedEventArgs e) => SetAppearanceMode(AppAppearanceMode.Light);
     private void OnAppearanceDarkClicked(object sender, RoutedEventArgs e) => SetAppearanceMode(AppAppearanceMode.Dark);
 
+    // 动态卡片共用画刷实例，切换外观时原地更新，保留输入状态和滚动位置。
+    private readonly Dictionary<string, SolidColorBrush> _deckBrushes = new();
+    private SolidColorBrush Ink => DeckBrush("TextFillColorPrimaryBrush");
+    private SolidColorBrush MutedInk => DeckBrush("TextFillColorSecondaryBrush");
+
+    private Color DeckColor(string key)
+    {
+        var theme = RootGrid.ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
+        var palette = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries[theme];
+        return ((SolidColorBrush)palette[key]).Color;
+    }
+
+    private SolidColorBrush DeckBrush(string key)
+    {
+        if (!_deckBrushes.TryGetValue(key, out var brush))
+            _deckBrushes[key] = brush = new SolidColorBrush(DeckColor(key));
+        return brush;
+    }
+
+    private void RefreshDeckBrushes()
+    {
+        foreach (var (key, brush) in _deckBrushes)
+            brush.Color = DeckColor(key);
+        DrawQuotaCanvas();
+    }
+
     private void ApplyThemeAndSkin()
     {
         var skin = _activeSkin;
@@ -392,6 +447,7 @@ public sealed partial class MainWindow : Window
             };
         }
 
+        RefreshDeckBrushes();
         SidebarSkinLabel.Text = skin.Name;
         SettingsSkinSubtitleText.Text = $"{skin.Name} · {skin.Subtitle}";
         SidebarAppearanceBtn.Content = _appearanceMode switch
@@ -469,11 +525,9 @@ public sealed partial class MainWindow : Window
         var summary = _tokenSummary;
         var bd = summary.BreakdownFor(_analyticsRange);
         var fc = summary.Forecast;
-        var palette = ThemeSkinCatalog.PaletteFor(_themeSkin);
-        var accentBrush = new SolidColorBrush(ParseHexColor(palette.AccentHex));
-        var secondBrush = new SolidColorBrush(ParseHexColor(palette.SecondaryHex));
-        var amberBrush = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30));
-        var greenBrush = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74));
+        var classic = string.Equals(_activeSkin.Id, "classic", StringComparison.OrdinalIgnoreCase);
+        var accentBrush = classic ? Ink : new SolidColorBrush(ParseHexColor(_activeSkin.AccentHex));
+        var secondBrush = classic ? Ink : new SolidColorBrush(ParseHexColor(_activeSkin.SecondaryHex));
 
         var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
         AnalyticsTodayBtn.Style = _analyticsRange == "today" ? accentStyle : null;
@@ -516,8 +570,8 @@ public sealed partial class MainWindow : Window
                 Height = h,
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = isToday ? accentBrush : (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"],
-                Opacity = isToday ? 1.0 : (d.TotalTokens > 0 ? 0.35 : 0.12)
+                Background = isToday ? accentBrush : DeckBrush("ControlStrongFillColorDefaultBrush"),
+                Opacity = isToday ? 1.0 : (d.TotalTokens > 0 ? 0.58 : 0.15)
             };
             ToolTipService.SetToolTip(bar, $"{TokenStatsService.ShortDayLabel(d.DayKey)} · {TokenStatsService.FormatTokens(d.TotalTokens)} · {TokenStatsService.FormatUsd(d.EstimatedCostUsd)} ({TokenStatsService.FormatCny(d.EstimatedCostUsd)})");
             Grid.SetColumn(bar, i);
@@ -540,8 +594,8 @@ public sealed partial class MainWindow : Window
                 Height = h,
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = isPeak ? secondBrush : (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"],
-                Opacity = isPeak ? 1.0 : (hourItem.TotalTokens > 0 ? 0.35 : 0.12)
+                Background = isPeak ? secondBrush : DeckBrush("ControlStrongFillColorDefaultBrush"),
+                Opacity = isPeak ? 1.0 : (hourItem.TotalTokens > 0 ? 0.58 : 0.15)
             };
             ToolTipService.SetToolTip(bar, $"{hourItem.Hour:D2}:00–{hourItem.Hour:D2}:59 · {TokenStatsService.FormatTokens(hourItem.TotalTokens)} · {TokenStatsService.FormatUsd(hourItem.EstimatedCostUsd)}");
             Grid.SetColumn(bar, i);
@@ -555,7 +609,7 @@ public sealed partial class MainWindow : Window
         foreach (var p in bd.Projects.Take(8))
             AnaProjectsList.Children.Add(BuildAnalyticsRankRow(p.DisplayName, $"{p.SessionCount} 会话", p.TotalTokens, p.EstimatedCostUsd, p.EstimatedCostUsd / denom, accentBrush, p.ProjectPath));
         if (bd.Projects.Count == 0)
-            AnaProjectsList.Children.Add(new TextBlock { Text = "该周期内暂无项目记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            AnaProjectsList.Children.Add(new TextBlock { Text = "该周期内暂无项目记录", FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
 
         AnaAccountsTitle.Text = $"账号分布（共 {bd.Accounts.Count} 个）";
         AnaAccountsList.Children.Clear();
@@ -566,21 +620,21 @@ public sealed partial class MainWindow : Window
                 ? matched.DisplayName
                 : (a.AccountKey is "" or "unknown" ? "未归属会话" : $"历史账号 · {a.AccountKey.Split(':').Last()[..Math.Min(8, a.AccountKey.Split(':').Last().Length)]}");
             var tag = matched?.PlanDisplay ?? $"{a.SessionCount} 会话";
-            var brush = matched?.Number == 2 ? greenBrush : accentBrush;
+            var brush = matched?.Number == 2 ? secondBrush : accentBrush;
             AnaAccountsList.Children.Add(BuildAnalyticsRankRow(title, tag, a.TotalTokens, a.EstimatedCostUsd, a.EstimatedCostUsd / denom, brush, matched?.Email));
         }
         if (bd.Accounts.Count == 0)
-            AnaAccountsList.Children.Add(new TextBlock { Text = "该周期内暂无账号记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            AnaAccountsList.Children.Add(new TextBlock { Text = "该周期内暂无账号记录", FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
 
         AnaModelsTitle.Text = $"模型分布（共 {bd.Models.Count} 种）";
         AnaModelsList.Children.Clear();
         foreach (var m in bd.Models.Take(8))
         {
             var pct = (int)Math.Round(Math.Clamp(m.EstimatedCostUsd / denom, 0, 1) * 100);
-            AnaModelsList.Children.Add(BuildAnalyticsRankRow(m.DisplayName, $"{pct}%", m.TotalTokens, m.EstimatedCostUsd, m.EstimatedCostUsd / denom, amberBrush, null));
+            AnaModelsList.Children.Add(BuildAnalyticsRankRow(m.DisplayName, $"{pct}%", m.TotalTokens, m.EstimatedCostUsd, m.EstimatedCostUsd / denom, secondBrush, null));
         }
         if (bd.Models.Count == 0)
-            AnaModelsList.Children.Add(new TextBlock { Text = "该周期内暂无模型记录", FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            AnaModelsList.Children.Add(new TextBlock { Text = "该周期内暂无模型记录", FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") });
     }
 
     private UIElement BuildAnalyticsRankRow(string title, string tag, long tokens, double costUsd, double share, Brush color, string? tooltip)
@@ -592,27 +646,30 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
 
-        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var left = new Grid { ColumnSpacing = 5 };
+        left.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         left.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
         left.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(5, 1, 5, 1),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
-            Child = new TextBlock { Text = tag, FontSize = 9.5, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] }
+            Background = DeckBrush("SubtleFillColorSecondaryBrush"),
+            Child = new TextBlock { Text = tag, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") }
         });
+        Grid.SetColumn(left.Children[1], 1);
         Grid.SetColumn(left, 0);
         row.Children.Add(left);
 
-        var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(tokens), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+        var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(tokens), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, Foreground = DeckBrush("TextFillColorSecondaryBrush") };
         Grid.SetColumn(tokTb, 1);
         row.Children.Add(tokTb);
 
-        var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(costUsd), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = color };
+        var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(costUsd), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = color };
         Grid.SetColumn(usdTb, 2);
         row.Children.Add(usdTb);
 
-        var cnyTb = new TextBlock { Text = TokenStatsService.FormatCny(costUsd), FontSize = 10, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] };
+        var cnyTb = new TextBlock { Text = TokenStatsService.FormatCny(costUsd), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, Foreground = DeckBrush("TextFillColorTertiaryBrush") };
         Grid.SetColumn(cnyTb, 3);
         row.Children.Add(cnyTb);
 
@@ -622,11 +679,19 @@ public sealed partial class MainWindow : Window
         return wrap;
     }
 
+    private void ResizePanel(int width, int height)
+    {
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1.0;
+        AppWindow.Resize(new SizeInt32(Math.Min(area.Width, (int)Math.Round(width * scale)),
+            Math.Min(area.Height, (int)Math.Round(height * scale))));
+    }
+
     private void ApplyWindowLayoutMode(bool resizeWindow)
     {
         if (_isWideMode)
         {
-            WinSidebarColDef.Width = new GridLength(168, GridUnitType.Pixel);
+            WinSidebarColDef.Width = new GridLength(204, GridUnitType.Pixel);
             WinSidebarBorder.Visibility = Visibility.Visible;
             if (_wideNavTab == "pool")
             {
@@ -644,7 +709,7 @@ public sealed partial class MainWindow : Window
                     LeftContentStack.Children.Remove(SecondaryCardsHost);
                 if (!ReferenceEquals(RightScrollViewer.Content, SecondaryCardsHost))
                     RightScrollViewer.Content = SecondaryCardsHost;
-                LeftColumnDef.Width = new GridLength(370, GridUnitType.Pixel);
+                LeftColumnDef.Width = new GridLength(390, GridUnitType.Pixel);
                 RightColumnDef.Width = new GridLength(1, GridUnitType.Star);
                 RightScrollViewer.Visibility = Visibility.Visible;
             }
@@ -652,7 +717,7 @@ public sealed partial class MainWindow : Window
             CockpitHeroBorder.Visibility = _wideNavTab == "workbench" ? Visibility.Visible : Visibility.Collapsed;
             RefreshWideSidebarSelection();
             UpdateCockpitHero();
-            if (resizeWindow) AppWindow.Resize(new SizeInt32(1080, 720));
+            if (resizeWindow) ResizePanel(1140, 764);
         }
         else
         {
@@ -667,7 +732,7 @@ public sealed partial class MainWindow : Window
             RightColumnDef.Width = new GridLength(0, GridUnitType.Pixel);
             RightScrollViewer.Visibility = Visibility.Collapsed;
             WideModeIcon.Glyph = "\uE740";
-            if (resizeWindow) AppWindow.Resize(new SizeInt32(420, 740));
+            if (resizeWindow) ResizePanel(440, 740);
         }
     }
 
@@ -711,6 +776,11 @@ public sealed partial class MainWindow : Window
     {
         _cliInfo = CodexService.DetectCodexCli();
         RefreshCliUI();
+        if (_isWideMode)
+        {
+            _wideNavTab = "settings";
+            RefreshWideSidebarSelection();
+        }
         SettingsBackBtn.Visibility = _isWideMode ? Visibility.Collapsed : Visibility.Visible;
         HideAllRightViews();
         SettingsView.Visibility = Visibility.Visible;
@@ -1041,8 +1111,8 @@ public sealed partial class MainWindow : Window
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(16),
                 BorderThickness = new Thickness(1),
-                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"]
+                Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+                BorderBrush = DeckBrush("CardStrokeColorDefaultBrush")
             };
             var stack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(new TextBlock
@@ -1055,7 +1125,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = "通过官方设备码登录即可切换账号与监控额度",
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = DeckBrush("TextFillColorSecondaryBrush"),
                 HorizontalAlignment = HorizontalAlignment.Center
             });
             var btn = new Button
@@ -1103,7 +1173,7 @@ public sealed partial class MainWindow : Window
             {
                 Text = "没有符合当前筛选条件的账号",
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = DeckBrush("TextFillColorSecondaryBrush"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 14, 0, 14)
             });
@@ -1130,12 +1200,9 @@ public sealed partial class MainWindow : Window
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12),
             BorderThickness = new Thickness(1),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = acc.NeedsRelogin
-                ? new SolidColorBrush(Colors.IndianRed)
-                : (isPendingRestart
-                    ? new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
-                    : (Brush)Application.Current.Resources[isVisuallyActive ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush"])
+            Background = DeckBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = acc.NeedsRelogin || isPendingRestart || isVisuallyActive
+                ? Ink : DeckBrush("CardStrokeColorDefaultBrush")
         };
 
         var root = new StackPanel { Spacing = 8 };
@@ -1147,8 +1214,9 @@ public sealed partial class MainWindow : Window
 
         var infoStack = new StackPanel { Spacing = 2 };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        titleRow.Children.Add(new TextBlock
+        infoStack.Children.Add(new TextBlock
         {
+            TextTrimming = TextTrimming.CharacterEllipsis,
             Text = $"{acc.DisplayName}  ·  {acc.PlanDisplay}",
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
             VerticalAlignment = VerticalAlignment.Center
@@ -1160,13 +1228,13 @@ public sealed partial class MainWindow : Window
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(6, 1, 6, 1),
                 VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromArgb(36, 224, 138, 30)),
+                Background = DeckBrush("SubtleFillColorSecondaryBrush"),
                 Child = new TextBlock
                 {
                     Text = "★ 优先",
-                    FontSize = 10,
+                    FontSize = 11,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                    Foreground = Ink
                 }
             });
         }
@@ -1176,29 +1244,30 @@ public sealed partial class MainWindow : Window
             {
                 Content = $"重置卡×{acc.ResetCredits}",
                 Padding = new Thickness(6, 1, 6, 1),
-                FontSize = 10,
+                FontSize = 11,
                 CornerRadius = new CornerRadius(10),
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                Foreground = Ink
             };
             ToolTipService.SetToolTip(creditBtn, "点击使用重置卡立即回满额度");
             creditBtn.Click += async (_, _) => await PromptRedeemResetCreditAsync(acc);
             titleRow.Children.Add(creditBtn);
         }
-        infoStack.Children.Add(titleRow);
+        if (titleRow.Children.Count > 0) infoStack.Children.Add(titleRow);
         infoStack.Children.Add(new TextBlock
         {
             Text = acc.Email,
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Foreground = DeckBrush("TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
         if (acc.NeedsRelogin)
         {
             infoStack.Children.Add(new TextBlock
             {
+                TextWrapping = TextWrapping.Wrap,
                 Text = $"⚠ {acc.AuthIssue ?? "登录已失效"} · 请重新登录",
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = new SolidColorBrush(Colors.IndianRed)
+                Foreground = Ink
             });
         }
         Grid.SetColumn(infoStack, 0);
@@ -1217,7 +1286,7 @@ public sealed partial class MainWindow : Window
             {
                 Content = "● 桌面运行中",
                 Padding = new Thickness(9, 4, 9, 4),
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74))
+                Foreground = Ink
             };
             ToolTipService.SetToolTip(syncBtn, "桌面端实际运行此账号；点击静默将本地 auth.json 对齐回此账号");
             syncBtn.Click += async (_, _) =>
@@ -1235,13 +1304,13 @@ public sealed partial class MainWindow : Window
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 3, 8, 3),
                 VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromArgb(36, 224, 138, 30)),
+                Background = DeckBrush("SubtleFillColorSecondaryBrush"),
                 Child = new TextBlock
                 {
                     Text = "待重启生效",
                     FontSize = 11,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
+                    Foreground = Ink
                 }
             };
             rightActions.Children.Add(pendingBadge);
@@ -1253,13 +1322,13 @@ public sealed partial class MainWindow : Window
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 3, 8, 3),
                 VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromArgb(32, 34, 197, 94)),
+                Background = DeckBrush("SubtleFillColorSecondaryBrush"),
                 Child = new TextBlock
                 {
                     Text = _usageMode == UsageMode.Cli ? "● CLI 当前" : "● 当前",
                     FontSize = 11,
                     FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74))
+                    Foreground = Ink
                 }
             };
             rightActions.Children.Add(badge);
@@ -1335,19 +1404,12 @@ public sealed partial class MainWindow : Window
             Text = label,
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+            Foreground = DeckBrush("TextFillColorSecondaryBrush")
         };
         Grid.SetColumn(labelText, 0);
         grid.Children.Add(labelText);
 
-        var barColor = remaining switch
-        {
-            <= 10 => new SolidColorBrush(Colors.IndianRed),
-            <= 25 => new SolidColorBrush(Colors.DarkOrange),
-            _ => isActive
-                ? new SolidColorBrush(Color.FromArgb(255, 22, 163, 74))
-                : (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"]
-        };
+        var barColor = isActive || remaining is <= 25 ? Ink : MutedInk;
 
         var bar = new ProgressBar
         {
@@ -1363,13 +1425,13 @@ public sealed partial class MainWindow : Window
 
         var pctText = new TextBlock
         {
-            Text = remaining is int v ? $"{v}%" : "--",
+            Text = remaining is int v ? $"{(v <= 10 ? "! " : "")}{v}%" : "--",
             FontSize = 11,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             HorizontalTextAlignment = TextAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = remaining is null
-                ? (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                ? DeckBrush("TextFillColorSecondaryBrush")
                 : barColor
         };
         Grid.SetColumn(pctText, 2);
@@ -1379,9 +1441,9 @@ public sealed partial class MainWindow : Window
         var resetText = new TextBlock
         {
             Text = resetStr,
-            FontSize = 10.5,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"]
+            Foreground = DeckBrush("TextFillColorTertiaryBrush")
         };
         Grid.SetColumn(resetText, 3);
         grid.Children.Add(resetText);
@@ -1541,8 +1603,8 @@ public sealed partial class MainWindow : Window
         TokenBarChartGrid.ColumnDefinitions.Clear();
         var chrono = summary.Days7.AsEnumerable().Reverse().ToList();
         var maxTok = Math.Max(1L, summary.MaxDailyTokens7d);
-        var accentBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
-        var mutedBrush = (Brush)Application.Current.Resources["ControlStrongFillColorDefaultBrush"];
+        var accentBrush = DeckBrush("AccentFillColorDefaultBrush");
+        var mutedBrush = DeckBrush("ControlStrongFillColorDefaultBrush");
 
         for (int i = 0; i < chrono.Count; i++)
         {
@@ -1569,10 +1631,10 @@ public sealed partial class MainWindow : Window
             col.Children.Add(new TextBlock
             {
                 Text = TokenStatsService.ShortDayLabel(day.DayKey),
-                FontSize = 9.5,
+                FontSize = 11,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 FontWeight = isSelected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = (Brush)Application.Current.Resources[isSelected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"]
+                Foreground = DeckBrush(isSelected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush")
             });
 
             var capturedKey = day.DayKey;
@@ -1593,7 +1655,7 @@ public sealed partial class MainWindow : Window
             TokenModelBreakdownPanel.Children.Add(new Border
             {
                 Height = 1,
-                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+                Background = DeckBrush("DividerStrokeColorDefaultBrush")
             });
             var mTotal = Math.Max(1L, activeModels.Sum(m => m.TotalTokens));
             foreach (var m in activeModels)
@@ -1605,19 +1667,19 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
 
-                var nameTb = new TextBlock { Text = m.DisplayName, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
+                var nameTb = new TextBlock { Text = m.DisplayName, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
                 Grid.SetColumn(nameTb, 0);
                 row.Children.Add(nameTb);
 
-                var pctTb = new TextBlock { Text = $"{pct}%", FontSize = 10, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] };
+                var pctTb = new TextBlock { Text = $"{pct}%", FontSize = 11, Foreground = DeckBrush("TextFillColorTertiaryBrush") };
                 Grid.SetColumn(pctTb, 1);
                 row.Children.Add(pctTb);
 
-                var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(m.TotalTokens), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+                var tokTb = new TextBlock { Text = TokenStatsService.FormatTokens(m.TotalTokens), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, Foreground = DeckBrush("TextFillColorSecondaryBrush") };
                 Grid.SetColumn(tokTb, 2);
                 row.Children.Add(tokTb);
 
-                var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(m.EstimatedCostUsd), FontSize = 10.5, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = accentBrush };
+                var usdTb = new TextBlock { Text = TokenStatsService.FormatUsd(m.EstimatedCostUsd), FontSize = 11, HorizontalTextAlignment = TextAlignment.Right, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = accentBrush };
                 Grid.SetColumn(usdTb, 3);
                 row.Children.Add(usdTb);
 
@@ -1665,7 +1727,7 @@ public sealed partial class MainWindow : Window
                 FontSize = 11,
                 HorizontalTextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = isToday ? accentBrush : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = isToday ? accentBrush : DeckBrush("TextFillColorSecondaryBrush")
             };
             Grid.SetColumn(cLbl, 3);
             row.Children.Add(cLbl);
@@ -1901,7 +1963,7 @@ public sealed partial class MainWindow : Window
         double XFor(double ts) => Math.Clamp((ts - _currentQuotaSeries.StartAt) / span, 0.0, 1.0) * w;
         double YFor(int rem) => topPad + (1.0 - Math.Clamp(rem / 100.0, 0.0, 1.0)) * plotH;
 
-        var gridBrush = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"];
+        var gridBrush = DeckBrush("DividerStrokeColorDefaultBrush");
         foreach (var level in new[] { 100, 50, 0 })
         {
             var y = YFor(level);
@@ -1914,15 +1976,16 @@ public sealed partial class MainWindow : Window
             });
         }
 
-        var greenBrush = new SolidColorBrush(Color.FromArgb(255, 22, 163, 74));
+        var trendBrush = Ink;
+        Color Tint(byte alpha) => Color.FromArgb(alpha, Ink.Color.R, Ink.Color.G, Ink.Color.B);
         var fillBrush = new LinearGradientBrush
         {
             StartPoint = new Point(0, 0),
             EndPoint = new Point(0, 1),
             GradientStops =
             {
-                new GradientStop { Color = Color.FromArgb(64, 22, 163, 74), Offset = 0 },
-                new GradientStop { Color = Color.FromArgb(6, 22, 163, 74), Offset = 1 }
+                new GradientStop { Color = Tint(64), Offset = 0 },
+                new GradientStop { Color = Tint(6), Offset = 1 }
             }
         };
 
@@ -1932,7 +1995,7 @@ public sealed partial class MainWindow : Window
             QuotaChartCanvas.Children.Add(new Line
             {
                 X1 = rx, X2 = rx, Y1 = YFor(100), Y2 = YFor(0),
-                Stroke = new SolidColorBrush(Color.FromArgb(90, 22, 163, 74)),
+                Stroke = new SolidColorBrush(Tint(90)),
                 StrokeThickness = 1,
                 StrokeDashArray = new DoubleCollection { 2, 2 }
             });
@@ -1957,7 +2020,7 @@ public sealed partial class MainWindow : Window
             }
 
             var area = new Polygon { Fill = fillBrush };
-            var line = new Polyline { Stroke = greenBrush, StrokeThickness = 1.8 };
+            var line = new Polyline { Stroke = trendBrush, StrokeThickness = 1.8 };
             area.Points.Add(new Point(coords[0].X, YFor(0)));
             foreach (var p in coords)
             {
@@ -1975,8 +2038,8 @@ public sealed partial class MainWindow : Window
             var peakDot = new Ellipse
             {
                 Width = 6, Height = 6,
-                Fill = greenBrush,
-                Stroke = new SolidColorBrush(Colors.White),
+                Fill = trendBrush,
+                Stroke = DeckBrush("DeckCanvas"),
                 StrokeThickness = 1
             };
             Canvas.SetLeft(peakDot, rx - 3);
@@ -1989,7 +2052,9 @@ public sealed partial class MainWindow : Window
             var dot = new Ellipse
             {
                 Width = 6, Height = 6,
-                Fill = new SolidColorBrush(minPt.Remaining <= 15 ? Colors.IndianRed : Color.FromArgb(255, 224, 138, 30))
+                Fill = DeckBrush("DeckCanvas"),
+                Stroke = Ink,
+                StrokeThickness = minPt.Remaining <= 15 ? 2.5 : 1.5
             };
             Canvas.SetLeft(dot, XFor(minPt.Timestamp) - 3);
             Canvas.SetTop(dot, YFor(minPt.Remaining) - 3);
@@ -2003,10 +2068,10 @@ public sealed partial class MainWindow : Window
             QuotaChartCanvas.Children.Add(new Line
             {
                 X1 = hx, X2 = hx, Y1 = topPad, Y2 = topPad + plotH,
-                Stroke = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Stroke = DeckBrush("TextFillColorSecondaryBrush"),
                 StrokeThickness = 0.9
             });
-            var dot = new Ellipse { Width = 7, Height = 7, Fill = greenBrush };
+            var dot = new Ellipse { Width = 7, Height = 7, Fill = trendBrush };
             Canvas.SetLeft(dot, hx - 3.5);
             Canvas.SetTop(dot, hy - 3.5);
             QuotaChartCanvas.Children.Add(dot);
@@ -2115,7 +2180,7 @@ public sealed partial class MainWindow : Window
             TiboHistoryPanel.Children.Add(new Border
             {
                 Height = 1,
-                Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"]
+                Background = DeckBrush("DividerStrokeColorDefaultBrush")
             });
             foreach (var ev in _tiboHistory.Take(2))
             {
@@ -2137,10 +2202,10 @@ public sealed partial class MainWindow : Window
                 row.Children.Add(new TextBlock
                 {
                     Text = $"{AppFormat.RelativeAge(ev.Date)} ↗",
-                    FontSize = 10.5,
+                    FontSize = 11,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+                    Foreground = DeckBrush("TextFillColorSecondaryBrush")
                 });
                 btn.Content = row;
                 if (!string.IsNullOrWhiteSpace(ev.UrlString))
@@ -2177,6 +2242,7 @@ public sealed partial class MainWindow : Window
         try
         {
             dialog.XamlRoot = Content.XamlRoot;
+            dialog.RequestedTheme = RootGrid.ActualTheme;
             return await dialog.ShowAsync();
         }
         finally
@@ -2488,8 +2554,8 @@ public sealed partial class MainWindow : Window
         }
 
         HeaderWakeUpIcon.Foreground = enabled
-            ? new SolidColorBrush(Color.FromArgb(255, 224, 138, 30))
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            ? Ink
+            : MutedInk;
         ToolTipService.SetToolTip(HeaderWakeUpBtn, enabled
             ? $"每日自动唤醒已开启（{hhmm} · 下次 {nextLabel}）"
             : "每日自动唤醒（未开启）· 点击前往设置");

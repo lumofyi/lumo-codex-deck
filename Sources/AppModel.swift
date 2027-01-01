@@ -824,6 +824,17 @@ final class AppModel: ObservableObject {
             return self.cachedSeamlessAttached && engine.isServerProcessAlive() && !CodexService.runningChatGPTApps().isEmpty
         }
         if startAutomatically {
+            // 仅为本应用原先创建、未带自定义参数的登录项补上后台标记。
+            if loginItemEnabled, let executable = Bundle.main.executableURL?.path,
+               let data = try? Data(contentsOf: initialPlist),
+               var item = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+               item["Label"] as? String == agentLabel,
+               item["ProgramArguments"] as? [String] == [executable] {
+                item["ProgramArguments"] = [executable, "--background"]
+                if let updated = try? PropertyListSerialization.data(fromPropertyList: item, format: .xml, options: 0) {
+                    try? updated.write(to: initialPlist, options: .atomic)
+                }
+            }
             reconcileSeamlessOnStartup()
             observeDesktopTermination()
             refreshRuntimeState()
@@ -2519,7 +2530,7 @@ final class AppModel: ObservableObject {
                 let executablePath = Bundle.main.executableURL?.path ?? CommandLine.arguments[0]
                 let plist: [String: Any] = [
                     "Label": agentLabel,
-                    "ProgramArguments": [executablePath],
+                    "ProgramArguments": [executablePath, "--background"],
                     "RunAtLoad": true,
                     "ProcessType": "Interactive",
                     "LimitLoadToSessionType": "Aqua"

@@ -5,12 +5,7 @@
     xmlns:tb="using:H.NotifyIcon"
     Title="Lumo CodexDeck">
 
-    <!-- 严格遵循 Windows 11 Fluent 2 设计标准：Mica Alt 材质 -->
-    <Window.SystemBackdrop>
-        <MicaBackdrop Kind="BaseAlt" />
-    </Window.SystemBackdrop>
-
-    <Grid x:Name="RootGrid" Padding="14,32,14,12" ColumnSpacing="12">
+    <Grid x:Name="RootGrid" Background="{ThemeResource DeckCanvas}" Padding="14,32,14,12" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="WinSidebarColDef" Width="0" />
             <ColumnDefinition Width="*" />
@@ -36,69 +31,75 @@
             </tb:TaskbarIcon.ContextFlyout>
         </tb:TaskbarIcon>
 
-        <!-- 宽屏模式左侧悬浮内嵌 Fluent 2 导航浮岛（方案 A 3.0） -->
+        <!-- 宽屏导航栏，低高度时允许独立滚动 -->
         <Border x:Name="WinSidebarBorder" Grid.Column="0" Visibility="Collapsed"
-                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                Background="{ThemeResource DeckSidebar}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1" CornerRadius="14" Padding="10">
-            <Grid RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+                BorderThickness="1" CornerRadius="8" Padding="10">
+            <ScrollViewer x:Name="SidebarScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
+                <Grid RowSpacing="8" MinHeight="{Binding ViewportHeight, ElementName=SidebarScroll}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Spacing="3">
-                    <TextBlock Text="核心运营" FontSize="9.5" FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,2" />
-                    <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavAnalyticsBtn" Content="账单分析" Click="OnNavAnalyticsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavSessionsBtn" Content="会话记录" Click="OnNavSessionsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
+                    <StackPanel Grid.Row="0" Spacing="3">
+                        <StackPanel.Resources>
+                            <SolidColorBrush x:Key="ButtonBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent" />
+                        </StackPanel.Resources>
+                        <TextBlock Text="工作区" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,2,0,2" />
+                        <Button x:Name="NavWorkbenchBtn" Content="工作台" Click="OnNavWorkbenchClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavPoolBtn" Content="号池管理" Click="OnNavPoolClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavAnalyticsBtn" Content="账单分析" Click="OnNavAnalyticsClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavSessionsBtn" Content="会话记录" Click="OnNavSessionsClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
 
-                    <TextBlock Text="实用工具" FontSize="9.5" FontWeight="SemiBold"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,8,0,2" />
-                    <Button x:Name="NavSkinsBtn" Content="皮肤中心" Click="OnNavSkinsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavCleanerBtn" Content="空间清理" Click="OnNavCleanerClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavConfigBtn" Content="配置中心" Click="OnNavConfigClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                    <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" CornerRadius="8" />
-                </StackPanel>
+                        <TextBlock Text="工具与设置" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="6,8,0,2" />
+                        <Button x:Name="NavSkinsBtn" Content="皮肤中心" Click="OnNavSkinsClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavCleanerBtn" Content="空间清理" Click="OnNavCleanerClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavConfigBtn" Content="配置中心" Click="OnNavConfigClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavHealthBtn" Content="系统体检" Click="OnNavHealthClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                        <Button x:Name="NavSettingsBtn" Content="偏好设置" Click="OnNavSettingsClicked"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="12,8" CornerRadius="8" />
+                    </StackPanel>
 
-                <StackPanel Grid.Row="2" Spacing="8">
-                    <!-- 左侧栏快捷一键换肤条 -->
-                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                            CornerRadius="8" Padding="8,7">
-                        <StackPanel Spacing="6">
-                            <Grid>
-                                <TextBlock x:Name="SidebarSkinLabel" Text="Codex 原生" FontSize="10" FontWeight="SemiBold"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                <Button x:Name="SidebarAppearanceBtn" Content="◐" Click="OnCycleAppearanceClicked"
-                                        HorizontalAlignment="Right" Padding="6,1" FontSize="10" CornerRadius="8"
-                                        ToolTipService.ToolTip="切换明暗外观（跟随系统 / 浅色 / 深色）" />
-                            </Grid>
-                            <StackPanel x:Name="SidebarSkinSwatches" Orientation="Horizontal" Spacing="5" />
-                        </StackPanel>
-                    </Border>
+                    <StackPanel Grid.Row="2" Spacing="8">
+                        <!-- 左侧栏快捷一键换肤条 -->
+                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="8" Padding="8,7">
+                            <StackPanel Spacing="6">
+                                <Grid>
+                                    <TextBlock x:Name="SidebarSkinLabel" Margin="0,0,34,0" TextTrimming="CharacterEllipsis" Text="Codex 原生" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Button x:Name="SidebarAppearanceBtn" Content="◐" Click="OnCycleAppearanceClicked"
+                                            HorizontalAlignment="Right" Padding="6,1" FontSize="11" CornerRadius="8"
+                                            ToolTipService.ToolTip="切换明暗外观（跟随系统 / 浅色 / 深色）" />
+                                </Grid>
+                                <StackPanel x:Name="SidebarSkinSwatches" Orientation="Horizontal" Spacing="5" />
+                            </StackPanel>
+                        </Border>
 
-                    <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                            CornerRadius="8" Padding="8,7">
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="账号池总余量" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <TextBlock x:Name="SidebarPoolSummaryText" Text="--" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Grid>
+                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="8" Padding="8,7">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="账号池总余量" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="SidebarPoolSummaryText" Text="--" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
         </Border>
 
         <!-- 主面板 -->
@@ -132,19 +133,19 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <Button x:Name="WideModeBtn" Grid.Column="2" Click="OnToggleWideModeClicked" Padding="7" CornerRadius="14"
-                        ToolTipService.ToolTip="切换宽屏双栏工作台 / 紧凑托盘模式">
+                <Button x:Name="WideModeBtn" Grid.Column="2" Click="OnToggleWideModeClicked" Padding="7" CornerRadius="8"
+                        ToolTipService.ToolTip="切换宽屏双栏工作台 / 紧凑模式">
                     <FontIcon x:Name="WideModeIcon" Glyph="&#xE740;" FontSize="12" />
                 </Button>
-                <Button x:Name="HeaderWakeUpBtn" Grid.Column="3" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                <Button x:Name="HeaderWakeUpBtn" Grid.Column="3" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="8"
                         ToolTipService.ToolTip="每日自动唤醒设置">
                     <FontIcon x:Name="HeaderWakeUpIcon" Glyph="&#xE823;" FontSize="12" />
                 </Button>
-                <Button Grid.Column="4" Click="OnAddAccountClicked" Padding="7" CornerRadius="14"
+                <Button Grid.Column="4" Click="OnAddAccountClicked" Padding="7" CornerRadius="8"
                         ToolTipService.ToolTip="绑定新账号（官方设备码登录）">
                     <FontIcon Glyph="&#xE710;" FontSize="12" />
                 </Button>
-                <Button Grid.Column="5" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="14"
+                <Button Grid.Column="5" Click="OnOpenSettingsClicked" Padding="7" CornerRadius="8"
                         ToolTipService.ToolTip="设置与自动更新">
                     <FontIcon Glyph="&#xE713;" FontSize="12" />
                 </Button>
@@ -174,8 +175,8 @@
             <!-- 2.5 宽屏 3.0 能量驾驶舱 Hero 卡片（与 macOS 方案 A 对齐） -->
             <Border x:Name="CockpitHeroBorder" Grid.Row="2" Visibility="Collapsed"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="14" Padding="14,12">
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="14,12">
                 <Grid ColumnSpacing="14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -183,19 +184,19 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Grid Width="64" Height="64" VerticalAlignment="Center">
-                        <ProgressRing x:Name="CockpitHeroRing" Width="64" Height="64" IsIndeterminate="False" Minimum="0" Maximum="100" Value="100" />
-                        <TextBlock x:Name="CockpitHeroPctText" Text="--" FontSize="15" FontWeight="Bold"
+                        <ProgressRing x:Name="CockpitHeroRing" Foreground="{ThemeResource TextFillColorPrimaryBrush}" Width="64" Height="64" IsIndeterminate="False" Minimum="0" Maximum="100" Value="100" />
+                        <TextBlock x:Name="CockpitHeroPctText" Text="--" FontSize="15" FontWeight="SemiBold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock x:Name="CockpitHeroTitleText" Text="尚未绑定账号" FontSize="17" FontWeight="Bold" />
-                        <TextBlock x:Name="CockpitHeroSubText" Text="点击右上角绑定账号，开启零阈值自动无感接力"
+                        <TextBlock x:Name="CockpitHeroTitleText" TextTrimming="CharacterEllipsis" Text="尚未绑定账号" FontSize="17" FontWeight="SemiBold" />
+                        <TextBlock x:Name="CockpitHeroSubText" TextWrapping="Wrap" Text="点击右上角绑定账号，开启零阈值自动无感接力"
                                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="4">
                         <TextBlock x:Name="CockpitHeroForecastText" Text="" FontSize="12" FontWeight="SemiBold"
-                                   HorizontalTextAlignment="Right" Foreground="#E08A1E" />
-                        <TextBlock x:Name="CockpitHeroStrategyText" Text="策略：重置优先 · 零阈值" FontSize="10.5"
+                                   HorizontalTextAlignment="Right" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="CockpitHeroStrategyText" Text="策略：重置优先 · 零阈值" FontSize="11"
                                    HorizontalTextAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </Grid>
@@ -217,7 +218,7 @@
                         <!-- 状态提示条（仅异常或操作反馈时展示） -->
                         <Border x:Name="BannerBorder" Visibility="Collapsed"
                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="10,7">
                             <TextBlock x:Name="BannerText" TextWrapping="Wrap"
                                        Style="{StaticResource CaptionTextBlockStyle}" />
@@ -226,14 +227,14 @@
                         <!-- 低额度智能推荐切换条 -->
                         <Border x:Name="RecommendBanner" Visibility="Collapsed"
                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="10,7">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="RecommendBannerText" VerticalAlignment="Center"
-                                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="#E08A1E"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                            TextTrimming="CharacterEllipsis" />
                                 <Button Grid.Column="1" Content="一键切换" Click="OnSwitchRecommendedClicked"
                                         Style="{StaticResource AccentButtonStyle}" Padding="10,3" FontSize="11" />
@@ -250,12 +251,12 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="3">
-                                    <Button x:Name="FilterAllBtn" Content="全部" Click="OnFilterAllClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="FilterAvailBtn" Content="可用" Click="OnFilterAvailClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="FilterExhaustedBtn" Content="已耗尽" Click="OnFilterExhaustedClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="FilterAllBtn" Content="全部" Click="OnFilterAllClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="FilterAvailBtn" Content="可用" Click="OnFilterAvailClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="FilterExhaustedBtn" Content="已耗尽" Click="OnFilterExhaustedClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
                                 </StackPanel>
                                 <Button x:Name="AccountSortBtn" Grid.Column="1" Content="最快重置 ⌄" Click="OnCycleAccountSortClicked"
-                                        Padding="7,2" FontSize="10.5" CornerRadius="10"
+                                        Padding="7,2" FontSize="11" CornerRadius="10"
                                         ToolTipService.ToolTip="点击切换排序（最快重置 / 默认顺位 / 余量最多）" />
                             </Grid>
                         </StackPanel>
@@ -287,28 +288,28 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="InsightsTabUsageBtn" Content="用量费用" Click="OnInsightsTabUsageClicked"
-                                            Padding="9,3" FontSize="11" CornerRadius="12" />
+                                            Padding="9,3" FontSize="11" CornerRadius="8" />
                                     <Button x:Name="InsightsTabQuotaBtn" Content="电量趋势" Click="OnInsightsTabQuotaClicked"
-                                            Padding="9,3" FontSize="11" CornerRadius="12" />
+                                            Padding="9,3" FontSize="11" CornerRadius="8" />
                                 </StackPanel>
 
                                 <!-- 用量费用 Tab 右侧周期切换 -->
                                 <StackPanel x:Name="UsageRangeControls" Grid.Column="2" Orientation="Horizontal" Spacing="2">
-                                    <Button x:Name="RangeTodayBtn" Content="今日" Click="OnTokenRangeTodayClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="RangeWeekBtn" Content="7天" Click="OnTokenRangeWeekClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="RangeMonthBtn" Content="本月" Click="OnTokenRangeMonthClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="RangeTodayBtn" Content="今日" Click="OnTokenRangeTodayClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="RangeWeekBtn" Content="7天" Click="OnTokenRangeWeekClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="RangeMonthBtn" Content="本月" Click="OnTokenRangeMonthClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
                                 </StackPanel>
 
                                 <!-- 电量趋势 Tab 右侧窗口与周期切换 -->
                                 <StackPanel x:Name="QuotaRangeControls" Grid.Column="2" Visibility="Collapsed" Orientation="Horizontal" Spacing="2">
                                     <Button x:Name="QuotaMetric5hBtn" Content="5h" Visibility="Collapsed"
-                                            Click="OnQuotaMetric5hClicked" Padding="6,2" FontSize="10" CornerRadius="10" />
+                                            Click="OnQuotaMetric5hClicked" Padding="6,2" FontSize="11" CornerRadius="10" />
                                     <Button x:Name="QuotaMetricWeekBtn" Content="周" Visibility="Collapsed"
-                                            Click="OnQuotaMetricWeekClicked" Padding="6,2" FontSize="10" CornerRadius="10" />
+                                            Click="OnQuotaMetricWeekClicked" Padding="6,2" FontSize="11" CornerRadius="10" />
                                     <Button x:Name="QuotaRange24hBtn" Content="24H"
-                                            Click="OnQuotaRange24hClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                            Click="OnQuotaRange24hClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
                                     <Button x:Name="QuotaRange7dBtn" Content="7天"
-                                            Click="OnQuotaRange7dClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                            Click="OnQuotaRange7dClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
                                 </StackPanel>
                             </Grid>
 
@@ -323,7 +324,7 @@
                                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                             CornerRadius="10" Padding="6,1" VerticalAlignment="Center"
                                             ToolTipService.ToolTip="Prompt Cache 命中率（缓存输入费率约为标准输入的 10%）">
-                                        <TextBlock x:Name="CacheRateText" FontSize="10"
+                                        <TextBlock x:Name="CacheRateText" FontSize="11"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </Border>
                                 </StackPanel>
@@ -334,13 +335,13 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom">
-                                        <TextBlock x:Name="TokenCountText" Text="--" FontSize="19" FontWeight="Bold" />
+                                        <TextBlock x:Name="TokenCountText" Text="--" FontSize="19" FontWeight="SemiBold" />
                                         <TextBlock Text="Tokens" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,2"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom"
                                                 ToolTipService.ToolTip="按 OpenAI 官方 API 公开费率估算（非实际扣费，展示订阅回本价值）">
-                                        <TextBlock x:Name="TokenUsdText" Text="≈ $0.00" FontSize="15" FontWeight="Bold"
+                                        <TextBlock x:Name="TokenUsdText" Text="≈ $0.00" FontSize="15" FontWeight="SemiBold"
                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         <TextBlock x:Name="TokenCnyText" Text="(¥0)" FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,1"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -355,7 +356,7 @@
 
                                 <!-- 展开/收起每日明细按钮 -->
                                 <Button x:Name="Toggle7dButton" Content="展开 7 天明细 ⌄" HorizontalAlignment="Right"
-                                        Click="OnToggle7dClicked" Padding="6,2" FontSize="10.5"
+                                        Click="OnToggle7dClicked" Padding="6,2" FontSize="11"
                                         Background="Transparent" BorderThickness="0" />
 
                                 <!-- 可展开近 7 天明细 -->
@@ -383,7 +384,7 @@
                                     <Border x:Name="QuotaMinBadge" Visibility="Collapsed"
                                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                             CornerRadius="10" Padding="6,1" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QuotaMinBadgeText" FontSize="10" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="QuotaMinBadgeText" FontSize="11" FontWeight="SemiBold" />
                                     </Border>
                                 </StackPanel>
 
@@ -401,20 +402,20 @@
                                             PointerMoved="OnQuotaChartPointerMoved"
                                             PointerExited="OnQuotaChartPointerExited" />
                                     <Grid Grid.Row="1">
-                                        <TextBlock x:Name="QuotaAxisStart" FontSize="9.5"
+                                        <TextBlock x:Name="QuotaAxisStart" FontSize="11"
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        <TextBlock x:Name="QuotaAxisMid" FontSize="9.5" HorizontalAlignment="Center"
+                                        <TextBlock x:Name="QuotaAxisMid" FontSize="11" HorizontalAlignment="Center"
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                        <TextBlock x:Name="QuotaAxisEnd" FontSize="9.5" HorizontalAlignment="Right"
+                                        <TextBlock x:Name="QuotaAxisEnd" FontSize="11" HorizontalAlignment="Right"
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                     </Grid>
                                 </Grid>
 
                                 <Grid x:Name="QuotaSummaryRow" Visibility="Collapsed">
-                                    <TextBlock x:Name="QuotaSummaryLeft" FontSize="10.5"
+                                    <TextBlock x:Name="QuotaSummaryLeft" FontSize="11"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock x:Name="QuotaSummaryRight" FontSize="10.5" HorizontalAlignment="Right"
-                                               FontWeight="SemiBold" Foreground="#16A34A" />
+                                    <TextBlock x:Name="QuotaSummaryRight" FontSize="11" HorizontalAlignment="Right"
+                                               FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </Grid>
                             </StackPanel>
                         </StackPanel>
@@ -437,12 +438,12 @@
                                 <Border Grid.Column="1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                         CornerRadius="10" Padding="7,2"
                                         ToolTipService.ToolTip="未来 24 小时全员重置预测概率（第三方预测，仅供参考）">
-                                    <TextBlock x:Name="TiboProb24Text" Text="24H --" FontSize="10.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="TiboProb24Text" Text="24H --" FontSize="11" FontWeight="SemiBold" />
                                 </Border>
                                 <Border Grid.Column="2" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                         CornerRadius="10" Padding="7,2"
                                         ToolTipService.ToolTip="未来 48 小时全员重置预测概率（第三方预测，仅供参考）">
-                                    <TextBlock x:Name="TiboProb48Text" Text="48H --" FontSize="10.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="TiboProb48Text" Text="48H --" FontSize="11" FontWeight="SemiBold" />
                                 </Border>
                             </Grid>
 
@@ -458,7 +459,7 @@
 
                             <TextBlock x:Name="TiboDeadlineText" Visibility="Collapsed"
                                        Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
-                                       Foreground="#E08A1E" />
+                                       Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
 
                             <StackPanel x:Name="TiboHistoryPanel" Spacing="4" />
                         </StackPanel>
@@ -467,12 +468,12 @@
                     <!-- 底部自动更新就绪卡片（后台预下载校验通过后展示，带更新日志） -->
                     <Border x:Name="BottomUpdateCard" Visibility="Collapsed"
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1" CornerRadius="8" Padding="12">
                         <StackPanel Spacing="8">
                             <Grid>
                                 <TextBlock x:Name="BottomUpdateTitle" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="已下载就绪" HorizontalAlignment="Right" FontSize="10.5"
+                                <TextBlock Text="已下载就绪" HorizontalAlignment="Right" FontSize="11"
                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                             </Grid>
                             <TextBlock x:Name="BottomUpdateNotes" TextWrapping="Wrap"
@@ -540,9 +541,9 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                    <Button x:Name="AnalyticsTodayBtn" Content="今日" Click="OnAnalyticsRangeTodayClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
-                    <Button x:Name="AnalyticsWeekBtn" Content="7天" Click="OnAnalyticsRangeWeekClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
-                    <Button x:Name="AnalyticsMonthBtn" Content="本月" Click="OnAnalyticsRangeMonthClicked" Padding="10,4" FontSize="11" CornerRadius="12" />
+                    <Button x:Name="AnalyticsTodayBtn" Content="今日" Click="OnAnalyticsRangeTodayClicked" Padding="10,4" FontSize="11" CornerRadius="8" />
+                    <Button x:Name="AnalyticsWeekBtn" Content="7天" Click="OnAnalyticsRangeWeekClicked" Padding="10,4" FontSize="11" CornerRadius="8" />
+                    <Button x:Name="AnalyticsMonthBtn" Content="本月" Click="OnAnalyticsRangeMonthClicked" Padding="10,4" FontSize="11" CornerRadius="8" />
                 </StackPanel>
             </Grid>
 
@@ -559,33 +560,33 @@
                         <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
                             <StackPanel Spacing="3">
-                                <TextBlock x:Name="AnaKpi1Title" Text="本月折算价值" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="AnaKpi1Value" Text="$0.00" FontSize="18" FontWeight="Bold" />
-                                <TextBlock x:Name="AnaKpi1Sub" Text="缓存省下 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="AnaKpi1Title" Text="本月折算价值" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi1Value" Text="$0.00" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AnaKpi1Sub" Text="缓存省下 --" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                         <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="#E08A1E" BorderThickness="1" CornerRadius="8" Padding="11">
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
                             <StackPanel Spacing="3">
-                                <TextBlock Text="本月预计价值（实际）" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="AnaKpi2Value" Text="$0.00" FontSize="18" FontWeight="Bold" Foreground="#E08A1E" />
-                                <TextBlock x:Name="AnaKpi2Sub" Text="日均 -- · 周预告 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="本月预计价值" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi2Value" Text="$0.00" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <TextBlock x:Name="AnaKpi2Sub" Text="日均 -- · 周预告 --" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                         <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
                             <StackPanel Spacing="3">
-                                <TextBlock Text="累计 Token" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="AnaKpi3Value" Text="--" FontSize="18" FontWeight="Bold" />
-                                <TextBlock x:Name="AnaKpi3Sub" Text="缓存命中 --" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="累计 Token" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi3Value" Text="--" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AnaKpi3Sub" Text="缓存命中 --" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                         <Border Grid.Column="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="11">
                             <StackPanel Spacing="3">
-                                <TextBlock Text="活跃项目 / 会话" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="AnaKpi4Value" Text="0 个项目" FontSize="18" FontWeight="Bold" />
-                                <TextBlock x:Name="AnaKpi4Sub" Text="0 个会话" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="活跃项目 / 会话" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="AnaKpi4Value" Text="0 个项目" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AnaKpi4Sub" Text="0 个会话" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -602,8 +603,8 @@
                                 <Grid>
                                     <TextBlock x:Name="AnaDailyTitle" Text="时间分布 · 每日价值趋势" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right">
-                                        <Button x:Name="AnaWin7Btn" Content="7天" Click="OnAnalyticsWin7Clicked" Padding="7,1" FontSize="10" CornerRadius="8" />
-                                        <Button x:Name="AnaWin30Btn" Content="30天" Click="OnAnalyticsWin30Clicked" Padding="7,1" FontSize="10" CornerRadius="8" />
+                                        <Button x:Name="AnaWin7Btn" Content="7天" Click="OnAnalyticsWin7Clicked" Padding="7,1" FontSize="11" CornerRadius="8" />
+                                        <Button x:Name="AnaWin30Btn" Content="30天" Click="OnAnalyticsWin30Clicked" Padding="7,1" FontSize="11" CornerRadius="8" />
                                     </StackPanel>
                                 </Grid>
                                 <Grid x:Name="AnaDailyChartGrid" Height="82" ColumnSpacing="2" />
@@ -615,7 +616,7 @@
                             <StackPanel Spacing="8">
                                 <Grid>
                                     <TextBlock x:Name="AnaHourlyTitle" Text="时段分布 · 24 小时活跃热力" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="AnaHourlyPeak" Text="" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#E08A1E" />
+                                    <TextBlock x:Name="AnaHourlyPeak" Text="" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                                 </Grid>
                                 <Grid x:Name="AnaHourlyChartGrid" Height="82" ColumnSpacing="2" />
                             </StackPanel>
@@ -685,10 +686,10 @@
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="SessionSearchBox" PlaceholderText="全文检索提示词、项目、技能名或 MCP…" TextChanged="OnSessionSearchChanged" FontSize="11.5" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
-                    <Button x:Name="SessSortRecentBtn" Content="最近" Click="OnSessSortRecentClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
-                    <Button x:Name="SessSortCostBtn" Content="最贵" Click="OnSessSortCostClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
-                    <Button x:Name="SessSortSpeedBtn" Content="最快" Click="OnSessSortSpeedClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
-                    <Button x:Name="SessSortDurBtn" Content="最久" Click="OnSessSortDurClicked" Padding="8,3" FontSize="10.5" CornerRadius="10" />
+                    <Button x:Name="SessSortRecentBtn" Content="最近" Click="OnSessSortRecentClicked" Padding="8,3" FontSize="11" CornerRadius="10" />
+                    <Button x:Name="SessSortCostBtn" Content="最贵" Click="OnSessSortCostClicked" Padding="8,3" FontSize="11" CornerRadius="10" />
+                    <Button x:Name="SessSortSpeedBtn" Content="最快" Click="OnSessSortSpeedClicked" Padding="8,3" FontSize="11" CornerRadius="10" />
+                    <Button x:Name="SessSortDurBtn" Content="最久" Click="OnSessSortDurClicked" Padding="8,3" FontSize="11" CornerRadius="10" />
                 </StackPanel>
             </Grid>
             <Grid Grid.Row="2" ColumnSpacing="12">
@@ -720,16 +721,16 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="3">
                         <TextBlock Text="~/.codex 磁盘瘦身与垃圾清理" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <TextBlock x:Name="CleanerHeaderSummary" Text="正在扫描空间占用…" FontSize="16" FontWeight="Bold" />
+                        <TextBlock x:Name="CleanerHeaderSummary" Text="正在扫描空间占用…" FontSize="16" FontWeight="SemiBold" />
                         <TextBlock x:Name="CleanerStatusText" Text="受保护清单：auth.json / config.toml / AGENTS.md / skills / 数据库永不删除"
                                    Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="6" HorizontalAlignment="Right">
                         <StackPanel Orientation="Horizontal" Spacing="3">
-                            <Button x:Name="CleanRet7Btn" Content="7天前" Click="OnCleanRet7Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
-                            <Button x:Name="CleanRet14Btn" Content="14天前" Click="OnCleanRet14Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
-                            <Button x:Name="CleanRet30Btn" Content="30天前" Click="OnCleanRet30Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
-                            <Button x:Name="CleanRet0Btn" Content="全部可清" Click="OnCleanRet0Clicked" Padding="8,2" FontSize="10.5" CornerRadius="10" />
+                            <Button x:Name="CleanRet7Btn" Content="7天前" Click="OnCleanRet7Clicked" Padding="8,2" FontSize="11" CornerRadius="10" />
+                            <Button x:Name="CleanRet14Btn" Content="14天前" Click="OnCleanRet14Clicked" Padding="8,2" FontSize="11" CornerRadius="10" />
+                            <Button x:Name="CleanRet30Btn" Content="30天前" Click="OnCleanRet30Clicked" Padding="8,2" FontSize="11" CornerRadius="10" />
+                            <Button x:Name="CleanRet0Btn" Content="全部可清" Click="OnCleanRet0Clicked" Padding="8,2" FontSize="11" CornerRadius="10" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
                             <Button Content="重新扫描" Click="OnRescanDiskClicked" Padding="10,4" FontSize="11" />
@@ -793,8 +794,8 @@
                             <Grid>
                                 <TextBlock Text="全局 AGENTS.md 规则编辑器" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                    <Button Content="+ 简体中文规范" Click="OnAppendAgentsZhClicked" Padding="8,3" FontSize="10.5" />
-                                    <Button Content="+ 改完必测规范" Click="OnAppendAgentsVerifyClicked" Padding="8,3" FontSize="10.5" />
+                                    <Button Content="+ 简体中文规范" Click="OnAppendAgentsZhClicked" Padding="8,3" FontSize="11" />
+                                    <Button Content="+ 改完必测规范" Click="OnAppendAgentsVerifyClicked" Padding="8,3" FontSize="11" />
                                     <Button Content="保存 AGENTS.md" Style="{StaticResource AccentButtonStyle}" Click="OnSaveAgentsClicked" Padding="10,4" FontSize="11" />
                                 </StackPanel>
                             </Grid>
@@ -820,7 +821,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="HealthScoreText" Text="--" FontSize="28" FontWeight="Bold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="HealthScoreText" Text="--" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                         <TextBlock x:Name="HealthOverallText" Text="正在执行 1 秒系统体检…" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock x:Name="HealthStatusText" Text="扫描孤儿进程、残留锁、久置 Worktree、账号同步与缓存膨胀"
@@ -881,7 +882,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="SettingsBackBtn" Click="OnCloseSettingsClicked" Padding="7" CornerRadius="14" ToolTipService.ToolTip="返回主面板">
+                <Button x:Name="SettingsBackBtn" Click="OnCloseSettingsClicked" Padding="7" CornerRadius="8" ToolTipService.ToolTip="返回主面板">
                     <FontIcon Glyph="&#xE72B;" FontSize="12" />
                 </Button>
                 <TextBlock Grid.Column="1" Text="偏好设置" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
@@ -919,13 +920,13 @@
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3">
                                     <Button x:Name="StrategyResetFirstBtn" Content="重置优先" Click="OnStrategyResetFirstClicked"
-                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            Padding="8,2" FontSize="11" CornerRadius="10"
                                             ToolTipService.ToolTip="用完(0%)自动切，空闲优先消耗最快重置号" />
                                     <Button x:Name="StrategyPriorityBtn" Content="顺位优先" Click="OnStrategyPriorityClicked"
-                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            Padding="8,2" FontSize="11" CornerRadius="10"
                                             ToolTipService.ToolTip="用完(0%)自动切，空闲优先消耗星标/顺位靠前账号" />
                                     <Button x:Name="StrategyDepletedBtn" Content="用完再切" Click="OnStrategyDepletedClicked"
-                                            Padding="8,2" FontSize="10.5" CornerRadius="10"
+                                            Padding="8,2" FontSize="11" CornerRadius="10"
                                             ToolTipService.ToolTip="仅当前账号用完(0%)时自动无感切至备用号" />
                                 </StackPanel>
                             </Grid>
@@ -988,7 +989,7 @@
                                             Click="OnWakeUpNowClicked" Padding="10,3" FontSize="11" CornerRadius="10" />
                                 </Grid>
 
-                                <TextBlock x:Name="WakeUpLastStatusText" Visibility="Collapsed" FontSize="10.5"
+                                <TextBlock x:Name="WakeUpLastStatusText" Visibility="Collapsed" FontSize="11"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                             </StackPanel>
                         </StackPanel>
@@ -1009,9 +1010,9 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                    <Button x:Name="AppearSystemBtn" Content="自动" Click="OnAppearanceSystemClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="AppearLightBtn" Content="浅色" Click="OnAppearanceLightClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
-                                    <Button x:Name="AppearDarkBtn" Content="深色" Click="OnAppearanceDarkClicked" Padding="7,2" FontSize="10.5" CornerRadius="10" />
+                                    <Button x:Name="AppearSystemBtn" Content="自动" Click="OnAppearanceSystemClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="AppearLightBtn" Content="浅色" Click="OnAppearanceLightClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
+                                    <Button x:Name="AppearDarkBtn" Content="深色" Click="OnAppearanceDarkClicked" Padding="7,2" FontSize="11" CornerRadius="10" />
                                 </StackPanel>
                             </Grid>
                             <StackPanel x:Name="SettingsSkinSwatches" Orientation="Horizontal" Spacing="8" />
@@ -1023,7 +1024,7 @@
                         <Grid>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="开机自动启动" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="登录 Windows 时自动运行" Style="{StaticResource CaptionTextBlockStyle}"
+                                <TextBlock Text="登录 Windows 时在后台运行" Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="StartupToggle" HorizontalAlignment="Right"
