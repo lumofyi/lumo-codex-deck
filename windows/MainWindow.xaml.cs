@@ -650,14 +650,15 @@ public sealed partial class MainWindow : Window
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         left.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis });
-        left.Children.Add(new Border
+        var tagBorder = new Border
         {
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(5, 1, 5, 1),
             Background = DeckBrush("SubtleFillColorSecondaryBrush"),
             Child = new TextBlock { Text = tag, FontSize = 11, Foreground = DeckBrush("TextFillColorSecondaryBrush") }
-        });
-        Grid.SetColumn(left.Children[1], 1);
+        };
+        Grid.SetColumn(tagBorder, 1);
+        left.Children.Add(tagBorder);
         Grid.SetColumn(left, 0);
         row.Children.Add(left);
 
